@@ -4,10 +4,10 @@ from pathlib import Path
 
 import streamlit as st
 
-# นำเข้าฟังก์ชันสร้าง PDF 25 หน้าจากไฟล์ worksheet_generator.py
 from worksheet_generator import (
-    ANIMALS_COLOR_DIR,
-    OUTPUT_PDF,
+    APP_DIR,
+    DEFAULT_OUTPUT_PDF,
+    SDCARD_DIR,
     build_25_page_specs,
     generate_25_page_worksheet,
     scan_color_animal_files,
@@ -21,10 +21,8 @@ st.set_page_config(
 
 
 def render_pdf_pages_to_images(pdf_bytes: bytes) -> list[bytes]:
-    """แปลงหน้า PDF เป็นรูปภาพ PNG เพื่อแสดงตัวอย่างบนหน้าเว็บ (รองรับ pymupdf หรือ pdf2image)"""
+    """Convert PDF pages into PNG byte arrays for browser preview."""
     images: list[bytes] = []
-
-    # วิธีที่ 1: ใช้ PyMuPDF (fitz) หากติดตั้งไว้
     try:
         import fitz  # type: ignore
 
@@ -37,7 +35,6 @@ def render_pdf_pages_to_images(pdf_bytes: bytes) -> list[bytes]:
     except Exception:
         pass
 
-    # วิธีที่ 2: ใช้ pdf2image หากติดตั้งไว้
     try:
         from pdf2image import convert_from_bytes  # type: ignore
 
@@ -54,43 +51,83 @@ def render_pdf_pages_to_images(pdf_bytes: bytes) -> list[bytes]:
 
 
 def main():
-    st.title("🐾 25-Page Math Worksheet Generator (Unique Layouts)")
+    st.title("🐾 25-Page Math Worksheet Generator")
     st.caption(
-        "สร้างใบงานคณิตศาสตร์ภาษาอังกฤษ 25 หน้า รูปแบบไม่ซ้ำกันทุกหน้า "
-        "ไม่ซ้ำภาพในหน้าเดียวกัน และมีกล่องเขียนคำตอบ"
+        "English Math Worksheets (25 Pages) • Unique Layout Every Page • "
+        "No Repeated Image on the Same Page • Answer Boxes Included"
     )
 
     specs = build_25_page_specs()
-    color_files = scan_color_animal_files()
 
     with st.sidebar:
-        st.header("⚙️ ตั้งค่าการสร้างใบงาน")
+        st.header("⚙️ Settings & Uploads")
         seed = st.number_input(
-            "Random Seed (เปลี่ยนเลขเพื่อสุ่มภาพ/โจทย์ใหม่)",
+            "Random Seed",
             min_value=1,
             max_value=999999,
             value=2026,
             step=1,
         )
 
-        st.markdown("**โฟลเดอร์รูปภาพหลัก:**")
-        st.code(str(ANIMALS_COLOR_DIR), language="text")
-        st.info(f"พบไฟล์ภาพในโฟลเดอร์: {len(color_files)} ไฟล์")
+        st.subheader("🖼️ Upload Animal Images (Optional)")
+        uploaded_images = st.file_uploader(
+            "Upload PNG/JPG/WEBP images",
+            type=["png", "jpg", "jpeg", "webp"],
+            accept_multiple_files=True,
+        )
 
-        generate_btn = st.button("🚀 สร้างไฟล์ PDF (25 หน้า)", type="primary", use_container_width=True)
+        st.subheader("🔤 Upload Font (.ttf) (Optional)")
+        uploaded_font = st.file_uploader(
+            "Upload .ttf font file",
+            type=["ttf"],
+            accept_multiple_files=False,
+        )
 
-    # สร้างหรือโหลดไฟล์ PDF ล่าสุด
+        detected_files = scan_color_animal_files()
+        total_images = len(detected_files) + (len(uploaded_images) if uploaded_images else 0)
+        st.info(
+            f"Repo/Local images: {len(detected_files)} | "
+            f"Uploaded images: {len(uploaded_images) if uploaded_images else 0} | "
+            f"Total available: {total_images}"
+        )
+        st.caption(
+            f"Checked folders: `{APP_DIR / 'assets/animals/color'}` & `{SDCARD_DIR / 'assets/animals/color'}`"
+        )
+
+        generate_btn = st.button("🚀 Generate 25-Page PDF", type="primary", use_container_width=True)
+
     if "pdf_bytes" not in st.session_state or generate_btn:
-        with st.spinner("กำลังสร้างใบงานคณิตศาสตร์ 25 หน้า..."):
+        with st.spinner("Generating 25-page math worksheet PDF..."):
             with tempfile.TemporaryDirectory() as tmpdir:
-                tmp_pdf = Path(tmpdir) / "math_25_pages_unique_layouts_en.pdf"
-                generate_25_page_worksheet(output_path=tmp_pdf, seed=int(seed))
+                tmp_path = Path(tmpdir)
+                extra_dirs: list[Path] = []
+
+                if uploaded_images:
+                    up_img_dir = tmp_path / "uploaded_color"
+                    up_img_dir.mkdir(parents=True, exist_ok=True)
+                    for idx, up_img in enumerate(uploaded_images):
+                        safe_name = Path(up_img.name).name or f"image_{idx}.png"
+                        (up_img_dir / safe_name).write_bytes(up_img.getbuffer())
+                    extra_dirs.append(up_img_dir)
+
+                custom_font_file: Path | None = None
+                if uploaded_font is not None:
+                    safe_font = Path(uploaded_font.name).name or "custom_font.ttf"
+                    custom_font_file = tmp_path / safe_font
+                    custom_font_file.write_bytes(uploaded_font.getbuffer())
+
+                tmp_pdf = tmp_path / "math_25_pages_unique_layouts_en.pdf"
+                generate_25_page_worksheet(
+                    output_path=tmp_pdf,
+                    seed=int(seed),
+                    extra_image_dirs=extra_dirs if extra_dirs else None,
+                    custom_font_path=custom_font_file,
+                )
                 pdf_bytes = tmp_pdf.read_bytes()
 
-                # บันทึกสำเนาลงเครื่องหากมีโฟลเดอร์ output
                 try:
-                    OUTPUT_PDF.parent.mkdir(parents=True, exist_ok=True)
-                    OUTPUT_PDF.write_bytes(pdf_bytes)
+                    DEFAULT_OUTPUT_PDF.parent.mkdir(parents=True, exist_ok=True)
+                    DEFAULT_OUTPUT_PDF.write_bytes(pdf_bytes)
                 except Exception:
                     pass
 
@@ -101,11 +138,10 @@ def main():
     pdf_bytes = st.session_state["pdf_bytes"]
     preview_images: list[bytes] = st.session_state.get("preview_images", [])
 
-    # ปุ่มดาวน์โหลด PDF
     col_dl, col_info = st.columns([1.4, 2.6])
     with col_dl:
         st.download_button(
-            label="📥 ดาวน์โหลด PDF ทั้ง 25 หน้า",
+            label="📥 Download 25-Page PDF",
             data=pdf_bytes,
             file_name=f"math_25_pages_seed_{st.session_state.get('active_seed', seed)}.pdf",
             mime="application/pdf",
@@ -113,12 +149,11 @@ def main():
             use_container_width=True,
         )
     with col_info:
-        st.success(f"พร้อมดาวน์โหลดแล้ว ({len(pdf_bytes):,} bytes) — Seed ปัจจุบัน: {st.session_state.get('active_seed', seed)}")
+        st.success(
+            f"PDF Ready ({len(pdf_bytes):,} bytes) • Seed: {st.session_state.get('active_seed', seed)}"
+        )
 
-    st.divider()
-
-    # แสดงตารางสรุปหัวข้อทั้ง 25 หน้า
-    with st.expander("📋 ดูสารบัญหัวข้อและรูปแบบทั้ง 25 หน้า", expanded=False):
+    with st.expander("📋 View 25-Page Outline", expanded=False):
         st.dataframe(
             [
                 {
@@ -133,14 +168,12 @@ def main():
             hide_index=True,
         )
 
-    # ส่วนดูตัวอย่างแต่ละหน้าบนหน้าเว็บ
-    st.subheader("👁️ ตัวอย่างหน้าใบงาน (Page Preview)")
-    page_num = st.slider("เลือกหน้าที่ต้องการดูตัวอย่าง", min_value=1, max_value=25, value=1)
+    st.subheader("👁️ Page Preview")
+    page_num = st.slider("Select Page (1–25)", min_value=1, max_value=25, value=1)
     current_spec = specs[page_num - 1]
 
     st.markdown(
-        f"**หน้า {current_spec.page_num}/25** | **หัวข้อ:** `{current_spec.title}` "
-        f"| **Layout ID:** `{current_spec.layout_id}`"
+        f"**Page {current_spec.page_num} / 25** • **Topic:** `{current_spec.title}` • **Layout ID:** `{current_spec.layout_id}`"
     )
     st.caption(current_spec.instruction)
 
@@ -152,8 +185,8 @@ def main():
         )
     else:
         st.warning(
-            "ยังไม่สามารถเรนเดอร์ภาพตัวอย่างหน้า PDF ได้ในสภาพแวดล้อมนี้ "
-            "(แนะนำให้ติดตั้ง `pymupdf` เพิ่มใน `requirements.txt`) แต่ยังสามารถกดปุ่มดาวน์โหลดไฟล์ PDF ได้ตามปกติ"
+            "Page image preview could not be rendered in this environment. "
+            "Ensure `pymupdf` is listed in `requirements.txt`, or download the PDF directly."
         )
 
 
