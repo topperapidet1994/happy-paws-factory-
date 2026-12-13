@@ -23,16 +23,61 @@ try:
 
     _CLONE_ENGINE_IMPORT_ERROR = ""
 except Exception as _ce_err:
-    _CLONE_ENGINE_IMPORT_ERROR = str(_ce_err)
+    _CLONE_ENGINE_IMPORT_ERROR = f"{type(_ce_err).__name__}: {_ce_err}"
     ClonedPageTemplate = object  # type: ignore[misc,assignment]
 
     def apply_editable_code_to_template(*args, **kwargs):
         """Fallback when clone_engine is unavailable or missing helper functions."""
-        return args[0], f"ไม่สามารถโหลดฟังก์ชันจาก clone_engine.py ได้: {_CLONE_ENGINE_IMPORT_ERROR}"
+        return args[0], f"ไม่สามารถโหลดฟังก์ชันจาก clone_engine.py ได้ ({_CLONE_ENGINE_IMPORT_ERROR})"
 
-    def clone_worksheet_exact(*args, **kwargs):
-        """Fallback when clone_engine is unavailable."""
-        raise RuntimeError(f"clone_engine.py โหลดไม่สำเร็จ: {_CLONE_ENGINE_IMPORT_ERROR}")
+    def clone_worksheet_exact(image_bytes: bytes, mime_type: str = "image/png", gemini_api_key: str = "", preferred_model: str = "auto"):
+        """Fallback when clone_engine is unavailable so the app still runs and shows the import error."""
+        from dataclasses import dataclass, field
+        from PIL import Image
+        import io
+
+        @dataclass
+        class _FallbackEl:
+            el_type: str = "text"
+            x: float = 80.0
+            y: float = 80.0
+            w: float = 400.0
+            h: float = 40.0
+            text: str = ""
+            num_val: int | None = None
+            count: int = 1
+            font_size: float = 13.0
+            bold: bool = False
+            align: str = "left"
+            stroke_hex: str = "#0F172A"
+            fill_hex: str = ""
+            dashed: bool = False
+            src: tuple[str, str | None] = ("bear", None)
+            crop_bytes: bytes | None = None
+
+        @dataclass
+        class _FallbackTpl:
+            width_px: int = 800
+            height_px: int = 1000
+            title: str = "Fallback Worksheet"
+            border_stroke_hex: str = "#0F172A"
+            elements: list[_FallbackEl] = field(default_factory=list)
+            analysis_source: str = "Import Fallback"
+            diagnostic_msg: str = ""
+
+        try:
+            im = Image.open(io.BytesIO(image_bytes))
+            iw, ih = im.size
+        except Exception:
+            iw, ih = 800, 1000
+
+        return _FallbackTpl(
+            width_px=iw,
+            height_px=ih,
+            elements=[_FallbackEl(text="ตรวจสอบไฟล์ clone_engine.py บน GitHub", x=80.0, y=100.0, w=700.0, h=40.0)],
+            analysis_source="Import Fallback (clone_engine error)",
+            diagnostic_msg=_CLONE_ENGINE_IMPORT_ERROR,
+        )
 
     def edit_cloned_element(*args, **kwargs):
         """Fallback when clone_engine is unavailable."""
