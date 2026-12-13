@@ -176,8 +176,12 @@ except Exception:
             except Exception as exc:
                 last_err = f"{m_id}: {str(exc)[:90]}"
         return None, f"เรียก Gemini ไม่สำเร็จ ({last_err or 'fallback'})"
-            (".png", ".jpg", ".jpeg", ".webp")
-        )
+    (
+        ".png",
+        ".jpg",
+        ".jpeg",
+        ".webp",
+    )
         is_ttf = lower_p.endswith(".ttf")
         if not (is_asset_img or is_ttf):
             continue
