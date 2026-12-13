@@ -319,12 +319,11 @@ def generate_single_page_data(
     low, high = _number_range(cfg)
     layout_id = page_num * 3 + variant_index + rng.randint(0, 5)
 
-    # Vary title & instruction slightly when repeating a single chosen topic so every page looks fresh
     title_variants = [
         base_title,
-        f"{base_title} — Set {variant_index + 1}",
+        f"{base_title} - Set {variant_index + 1}",
         f"{base_title} (Practice {page_num})",
-        f"{base_title} • Fun Challenge",
+        f"{base_title} - Challenge",
     ]
     chosen_title = title_variants[variant_index % len(title_variants)] if variant_index > 0 else base_title
 
@@ -464,7 +463,7 @@ def generate_single_page_data(
                 "answer": f"{correct_label} ({correct[0]})",
             })
 
-    else:  # picture_value / sel_value
+    else:
         srcs = pick_unique_sources(3, rng, pool)
         vals = rng.sample(range(1, 8), 3)
         legend = [{"src": srcs[k], "val": vals[k]} for k in range(3)]
@@ -866,10 +865,16 @@ def draw_page_chrome(
     c.setLineWidth(1.2)
     c.roundRect(margin_x, hy - header_h, content_w, header_h, radius=8, stroke=1, fill=1)
 
-    display_title = f"[ANSWER KEY — Page {page.page_num}] {page.title}" if is_answer_overlay else page.title
+    if is_answer_overlay:
+        display_title = f"[ANSWER KEY — Page {page.page_num}] {page.title}"
+        title_font_sz = 14.5 if len(display_title) > 52 else 16.0
+    else:
+        display_title = page.title
+        title_font_sz = 16.5 if len(display_title) > 42 else 18.5
+
     c.setFillColor(accent)
-    c.setFont(font_name, 16.5 if is_answer_overlay else 18.5)
-    c.drawCentredString(margin_x + content_w / 2.0, hy - 24, display_title[:78])
+    c.setFont(font_name, title_font_sz)
+    c.drawCentredString(margin_x + content_w / 2.0, hy - 24, display_title)
 
     c.setFillColor(colors.HexColor("#1E293B"))
     c.setFont("Helvetica-Bold" if is_answer_overlay else "Helvetica", 9.5)
@@ -1050,7 +1055,12 @@ def render_page_items(
             draw_animal_cluster(c, item["right_src"], x + half_w + 14, ry + 18, half_w - 12, rh - 24, item["right_n"])
             c.setFillColor(accent)
             c.setFont("Helvetica-Bold", 8.5)
-            c.drawString(x + 8, ry + 6, "Circle/Write Greater number:" if ask_g else "Circle/Write Less number:")
+            prompt_txt = (
+                f"Write GREATER number ({item['left_n']} or {item['right_n']}):"
+                if ask_g
+                else f"Write LESS number ({item['left_n']} or {item['right_n']}):"
+            )
+            c.drawString(x + 8, ry + 6, prompt_txt)
             draw_answer_box(
                 c,
                 x + w - 64,
@@ -1264,12 +1274,10 @@ def render_square_cover_png(
     cover = Image.new("RGB", (size_px, size_px), bg_color)
     draw = ImageDraw.Draw(cover)
 
-    # Top hero banner
     draw.rounded_rectangle([36, 36, size_px - 36, 275], radius=28, fill=navy)
     draw.rounded_rectangle([64, 56, 390, 102], radius=14, fill=gold)
     draw.text((82, 65), "HAPPY PAWS LEARNING", fill=navy, font=font_badge)
 
-    # Highlight "No Prep Printable" prominently
     draw.rounded_rectangle([412, 56, 765, 102], radius=14, fill=crimson)
     draw.text((434, 65), "NO PREP PRINTABLE", fill=white, font=font_badge)
 
@@ -1283,7 +1291,6 @@ def render_square_cover_png(
         font=font_sub,
     )
 
-    # Side-by-side page previews
     preview_top, preview_h = 300, 540
     card_w = (size_px - 112) // 2
     for idx in range(2):
@@ -1302,7 +1309,6 @@ def render_square_cover_png(
             py = preview_top + (preview_h - pg_img.height) // 2
             cover.paste(pg_img, (px, py))
 
-    # Bottom summary card
     topic_box_y = 865
     draw.rounded_rectangle(
         [36, topic_box_y, size_px - 36, size_px - 36],
@@ -1313,7 +1319,7 @@ def render_square_cover_png(
     )
     unique_titles = []
     for p in pages:
-        clean_t = p.title.split(" — ")[0].split(" (Practice")[0]
+        clean_t = p.title.split(" - ")[0].split(" (Practice")[0]
         if clean_t not in unique_titles:
             unique_titles.append(clean_t)
 
@@ -1365,7 +1371,7 @@ def build_tpt_listing_kit(cfg: WorksheetConfig, pages: list[PageData]) -> dict[s
     grade_tag = GRADE_LEVELS.get(cfg.grade_level, GRADE_LEVELS["Kindergarten (Ages 5-6)"])["grade_tag"]
     topic_names = []
     for p in pages:
-        clean_t = p.title.split(" — ")[0].split(" (Practice")[0]
+        clean_t = p.title.split(" - ")[0].split(" (Practice")[0]
         if clean_t not in topic_names:
             topic_names.append(clean_t)
     topics_bullet = "\n".join(f"• {t}" for t in topic_names)
