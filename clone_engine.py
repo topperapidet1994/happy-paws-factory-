@@ -138,6 +138,90 @@ def _clamp(val: float, low: float = 0.0, high: float = 1000.0) -> float:
     return max(low, min(high, num))
 
 
+def _boxes_overlap(
+    a: CloneElement,
+    b: CloneElement,
+    pad: float = 6.0,
+) -> bool:
+    """Return True if two elements overlap with an optional spacing margin."""
+    ax0, ay0, ax1, ay1 = a.x - pad, a.y - pad, a.x + a.w + pad, a.y + a.h + pad
+    bx0, by0, bx1, by1 = b.x, b.y, b.x + b.w, b.y + b.h
+    return not (ax1 <= bx0 or bx1 <= ax0 or ay1 <= by0 or by1 <= ay0)
+
+
+def enforce_non_overlapping_layout(
+    elements: list[CloneElement],
+    margin: float = 24.0,
+    gap: float = 8.0,
+) -> list[CloneElement]:
+    """Arrange elements cleanly inside page bounds (0..1000) so non-container items do not overlap."""
+    if not elements:
+        return []
+
+    out = [copy.deepcopy(el) for el in elements]
+    max_x = 1000.0 - margin
+    max_y = 1000.0 - margin
+
+    # 1. Clamp dimensions and positions inside page margins first.
+    for el in out:
+        el.w = _clamp(el.w, 16.0, max_x - margin)
+        el.h = _clamp(el.h, 14.0, max_y - margin)
+        el.x = _clamp(el.x, margin, max_x - el.w)
+        el.y = _clamp(el.y, margin, max_y - el.h)
+
+    # 2. Separate non-box elements (text, number, answer_box, line, image, image_group)
+    #    in reading order (top-to-bottom, left-to-right) so none overlap.
+    placed_non_boxes: list[CloneElement] = []
+    ordered_indices = sorted(
+        range(len(out)),
+        key=lambda i: (round(out[i].y / 28.0), out[i].x, out[i].y),
+    )
+
+    for idx in ordered_indices:
+        el = out[idx]
+        if el.el_type == "box":
+            continue
+
+        # Shift down/right if colliding with already-placed foreground elements.
+        guard = 0
+        while guard < 120:
+            guard += 1
+            collided = False
+            for prev in placed_non_boxes:
+                if _boxes_overlap(el, prev, pad=gap):
+                    collided = True
+                    # Try pushing below prev first; if out of vertical space, push to next row/right.
+                    cand_y = prev.y + prev.h + gap
+                    if cand_y + el.h <= max_y:
+                        el.y = cand_y
+                    else:
+                        el.y = margin
+                        el.x = min(max_x - el.w, prev.x + prev.w + gap)
+                    el.x = _clamp(el.x, margin, max_x - el.w)
+                    el.y = _clamp(el.y, margin, max_y - el.h)
+                    break
+            if not collided:
+                break
+
+        placed_non_boxes.append(el)
+
+    # 3. Expand outer container boxes so they wrap any non-box elements that started inside them.
+    for el in out:
+        if el.el_type != "box":
+            continue
+        bx0, by0 = el.x, el.y
+        bx1, by1 = el.x + el.w, el.y + el.h
+        for child in placed_non_boxes:
+            cx, cy = child.x + child.w * 0.5, child.y + child.h * 0.5
+            if (bx0 - 25.0) <= cx <= (bx1 + 25.0) and (by0 - 25.0) <= cy <= (by1 + 25.0):
+                bx1 = max(bx1, min(max_x, child.x + child.w + 10.0))
+                by1 = max(by1, min(max_y, child.y + child.h + 10.0))
+        el.w = max(el.w, bx1 - bx0)
+        el.h = max(el.h, by1 - by0)
+
+    return out
+
+
 def _hex_to_rl_color(hex_str: str | None, fallback: colors.Color = colors.HexColor("#0F172A")) -> colors.Color:
     """Convert a hex color string to a ReportLab Color safely."""
     if not hex_str:
@@ -496,6 +580,8 @@ def clone_worksheet_exact(
         fb.diagnostic_msg = diag_msg
         return fb
 
+    elements = enforce_non_overlapping_layout(elements)
+
     return ClonedPageTemplate(
         width_px=iw,
         height_px=ih,
@@ -607,11 +693,11 @@ def apply_editable_code_to_template(
         height_px=base_page.height_px,
         title=str(parsed.get("title", base_page.title) or base_page.title),
         border_stroke_hex=str(parsed.get("border_stroke_hex", base_page.border_stroke_hex) or base_page.border_stroke_hex),
-        elements=new_elements,
+        elements=enforce_non_overlapping_layout(new_elements),
         analysis_source=base_page.analysis_source,
         diagnostic_msg=base_page.diagnostic_msg,
     )
-    return updated, f"อัปเดตโครงสร้างเรียบร้อย ({len(new_elements)} ชิ้นส่วน)"
+    return updated, f"อัปเดตโครงสร้างและจัดวางไม่ให้ทับกันเรียบร้อย ({len(updated.elements)} ชิ้นส่วน)"
 
 
 def edit_worksheet_with_gemini_prompt(
@@ -699,6 +785,7 @@ def edit_cloned_element(
     if new_src is not None:
         el.src = new_src
         el.crop_bytes = None
+    updated.elements = enforce_non_overlapping_layout(updated.elements)
     return updated
 
 
