@@ -435,6 +435,103 @@ def edit_cloned_element(
     return updated
 
 
+def template_to_editable_code(tpl: ClonedPageTemplate) -> str:
+    """Serialize a ClonedPageTemplate into clean editable JSON code."""
+    payload = {
+        "title": tpl.title,
+        "border_stroke_hex": tpl.border_stroke_hex,
+        "elements": [
+            {
+                "el_type": el.el_type,
+                "x": round(el.x, 1),
+                "y": round(el.y, 1),
+                "w": round(el.w, 1),
+                "h": round(el.h, 1),
+                "text": el.text,
+                "num_val": el.num_val,
+                "count": el.count,
+                "font_size": el.font_size,
+                "bold": el.bold,
+                "align": el.align,
+                "stroke_hex": el.stroke_hex,
+                "fill_hex": el.fill_hex,
+                "dashed": el.dashed,
+                "image_name": el.src[0] if isinstance(el.src, tuple) else str(el.src),
+            }
+            for el in tpl.elements
+        ],
+    }
+    return json.dumps(payload, ensure_ascii=False, indent=2)
+
+
+def apply_editable_code_to_template(
+    base_tpl: ClonedPageTemplate,
+    code_text: str,
+    image_lookup: dict[str, tuple[str, str | None]],
+) -> tuple[ClonedPageTemplate, str]:
+    """Parse edited code back into a ClonedPageTemplate so edits render immediately."""
+    parsed = _parse_json_loose(code_text)
+    if not isinstance(parsed, dict):
+        return base_tpl, "รูปแบบโค้ด JSON ไม่ถูกต้อง กรุณาตรวจสอบเครื่องหมายจุลภาคหรือปีกกา"
+
+    new_tpl = copy.deepcopy(base_tpl)
+    new_tpl.title = str(parsed.get("title") or new_tpl.title).strip()
+    new_tpl.border_stroke_hex = str(parsed.get("border_stroke_hex") or new_tpl.border_stroke_hex).strip()
+
+    raw_els = parsed.get("elements")
+    if not isinstance(raw_els, list) or not raw_els:
+        return base_tpl, "ไม่พบรายการ elements ในโค้ด"
+
+    rebuilt: list[CloneElement] = []
+    for idx_e, item in enumerate(raw_els):
+        if not isinstance(item, dict):
+            continue
+        el_type = str(item.get("el_type") or "text").strip().lower()
+        if el_type not in ("box", "answer_box", "line", "text", "number", "image", "image_group"):
+            el_type = "text"
+
+        txt = str(item.get("text") or "")
+        raw_num = item.get("num_val")
+        try:
+            num_v = int(raw_num) if raw_num is not None else None
+        except Exception:
+            num_v = None
+        if num_v is not None and not txt:
+            txt = str(num_v)
+
+        img_name = str(item.get("image_name") or "").strip()
+        if img_name and img_name in image_lookup:
+            chosen_src = image_lookup[img_name]
+        elif idx_e < len(base_tpl.elements):
+            chosen_src = base_tpl.elements[idx_e].src
+        else:
+            chosen_src = ("bear", None)
+
+        rebuilt.append(
+            CloneElement(
+                el_type=el_type,
+                x=_clamp_norm(item.get("x"), 50),
+                y=_clamp_norm(item.get("y"), 50),
+                w=max(8.0, _clamp_norm(item.get("w"), 100)),
+                h=max(8.0, _clamp_norm(item.get("h"), 30)),
+                text=txt,
+                num_val=num_v,
+                count=max(1, min(25, int(item.get("count") or 1))),
+                font_size=max(7.0, min(42.0, float(item.get("font_size") or 12.0))),
+                bold=bool(item.get("bold", False)),
+                align=str(item.get("align") or "center").lower(),
+                stroke_hex=str(item.get("stroke_hex") or "#0F172A"),
+                fill_hex=str(item.get("fill_hex") or ""),
+                dashed=bool(item.get("dashed", el_type == "answer_box")),
+                src=chosen_src,
+                crop_bytes=None,
+            )
+        )
+
+    new_tpl.elements = rebuilt
+    return new_tpl, f"อัปเดตจากโค้ดสำเร็จ ({len(rebuilt)} ชิ้นส่วน)"
+
+
 def mutate_cloned_pages(
     base_tpl: ClonedPageTemplate,
     categories_map: dict[str, list[Path]],
@@ -458,7 +555,15 @@ def mutate_cloned_pages(
             page_copy.border_stroke_hex = accent_hex
 
         img_els = [el for el in page_copy.elements if el.el_type in ("image", "image_group")]
-        new_srcs = pick_unique_sources(max(1, len(img_els)), rng, pool) if swap_images else []
+        if swap_images and pool:
+            new_srcs = [
+                (p.stem, str(p))
+                for p in rng.choices(pool, k=max(1, len(img_els)))
+            ]
+        elif swap_images:
+            new_srcs = pick_unique_sources(max(1, len(img_els)), rng, [])
+        else:
+            new_srcs = []
 
         img_cursor = 0
         for el in page_copy.elements:
@@ -483,6 +588,7 @@ def mutate_cloned_pages(
                     el.count = rng.randint(1, min(12, max(5, el.count + 2)))
                 elif el.el_type == "text" and any(op in el.text for op in ("+", "-", "=")):
                     def _rep_num(match):
+                        """Replace numeric literals with randomized values."""
                         orig = int(match.group(0))
                         return str(rng.randint(1, max(9, min(20, orig + 3))))
 
