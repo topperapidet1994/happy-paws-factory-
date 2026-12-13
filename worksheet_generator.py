@@ -15,9 +15,6 @@ from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas
 
 
-# ==============================================================================
-# 1. Paths, Grades, Subjects, Frames & Fonts
-# ==============================================================================
 APP_DIR = Path(__file__).resolve().parent
 SDCARD_DIR = Path("/sdcard/worksheet_factory")
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"}
@@ -45,57 +42,18 @@ FRAME_OPTIONS = {
 }
 
 TOPICS = {
-    # Math
-    "counting": (
-        "[Math] Counting & Number Sense",
-        "Count the pictures in each box and write the number.",
-    ),
-    "comparing": (
-        "[Math] Comparing Numbers (>, <, =)",
-        "Count both sides and write >, <, or = in the middle box.",
-    ),
-    "matching": (
-        "[Math] Match Pictures to Numbers",
-        "Count the pictures on the left and draw a line to the matching number.",
-    ),
-    "greater_less": (
-        "[Math] Greater Than or Less Than",
-        "Compare the two groups and write the requested number in the box.",
-    ),
-    "addition": (
-        "[Math] Picture Addition",
-        "Count and add both picture groups together, then write the sum.",
-    ),
-    "subtraction": (
-        "[Math] Picture Subtraction",
-        "Start with the first group, take away the second, and write what is left.",
-    ),
-    "pattern": (
-        "[Math] Picture Patterns (Choose Picture)",
-        "Look at the pattern and circle the picture choice (A, B, or C) that comes next.",
-    ),
-    "picture_value": (
-        "[Math] Picture Value Grid",
-        "Use the picture values at the top to solve each box.",
-    ),
-    # Science
-    "science_habitat": (
-        "[Science] Animal & Picture Group Count",
-        "Observe the picture groups and record the total count in each box.",
-    ),
-    "science_compare": (
-        "[Science] Compare Nature Groups (>, <, =)",
-        "Compare the two picture groups and write >, <, or = in the box.",
-    ),
-    # SEL & Life Skills
-    "sel_feelings": (
-        "[SEL] Daily Check-In & Group Tally",
-        "Count each picture set and write the number in the box.",
-    ),
-    "sel_pattern": (
-        "[SEL] Routine & Pattern Choices",
-        "Follow the visual sequence and circle A, B, or C for what comes next.",
-    ),
+    "counting": ("[Math] Counting & Number Sense", "Count the pictures in each box and write the number."),
+    "comparing": ("[Math] Comparing Numbers (>, <, =)", "Count both sides and write >, <, or = in the middle box."),
+    "matching": ("[Math] Match Pictures to Numbers", "Count the pictures on the left and draw a line to the matching number."),
+    "greater_less": ("[Math] Greater Than or Less Than", "Compare the two groups and write the requested number in the box."),
+    "addition": ("[Math] Picture Addition", "Count and add both picture groups together, then write the sum."),
+    "subtraction": ("[Math] Picture Subtraction", "Start with the first group, take away the second, and write what is left."),
+    "pattern": ("[Math] Picture Patterns (Choose Picture)", "Look at the pattern and circle the picture choice (A, B, or C) that comes next."),
+    "picture_value": ("[Math] Picture Value Grid", "Use the picture values at the top to solve each box."),
+    "science_habitat": ("[Science] Animal & Picture Group Count", "Observe the picture groups and record the total count in each box."),
+    "science_compare": ("[Science] Compare Nature Groups (>, <, =)", "Compare the two picture groups and write >, <, or = in the box."),
+    "sel_feelings": ("[SEL] Daily Check-In & Group Tally", "Count each picture set and write the number in the box."),
+    "sel_pattern": ("[SEL] Routine & Pattern Choices", "Follow the visual sequence and circle A, B, or C for what comes next."),
 }
 
 PALETTES = [
@@ -145,7 +103,6 @@ class PageData:
 
 
 def discover_available_fonts(extra_font_path: Path | str | None = None) -> dict[str, str]:
-    """Return mapping of display label -> file path for discovered .ttf fonts."""
     fonts: dict[str, str] = {}
     search_files: list[Path] = []
 
@@ -192,9 +149,6 @@ def register_display_font(
     return "Helvetica-Bold"
 
 
-# ==============================================================================
-# 2. Categorized Image Scanner
-# ==============================================================================
 def scan_categorized_images(
     extra_category_dirs: dict[str, Path] | None = None,
 ) -> dict[str, list[Path]]:
@@ -306,9 +260,6 @@ def pick_unique_sources(
     return selected
 
 
-# ==============================================================================
-# 3. Structured Problem Generator
-# ==============================================================================
 def _number_range(cfg: WorksheetConfig) -> tuple[int, int]:
     g = GRADE_LEVELS.get(cfg.grade_level, GRADE_LEVELS["Kindergarten (Ages 5-6)"])
     d = DIFFICULTY_PROFILES.get(cfg.difficulty, DIFFICULTY_PROFILES["Medium"])
@@ -439,14 +390,11 @@ def generate_single_page_data(
             a, b, c_dist = srcs[3 * i], srcs[3 * i + 1], srcs[3 * i + 2]
             pattern_type = i % 3
             if pattern_type == 0:
-                seq = [a, b, a, b]
-                correct = a
+                seq, correct = [a, b, a, b], a
             elif pattern_type == 1:
-                seq = [a, a, b, a]
-                correct = a
+                seq, correct = [a, a, b, a], a
             else:
-                seq = [a, b, b, a]
-                correct = b
+                seq, correct = [a, b, b, a], b
 
             choices = [a, b, c_dist]
             rng.shuffle(choices)
@@ -460,7 +408,7 @@ def generate_single_page_data(
                 "answer": f"{correct_label} ({correct[0]})",
             })
 
-    else:  # picture_value
+    else:
         srcs = pick_unique_sources(3, rng, pool)
         vals = rng.sample(range(1, 8), 3)
         legend = [{"src": srcs[k], "val": vals[k]} for k in range(3)]
@@ -515,7 +463,6 @@ def rebind_page_to_categories(
     selected_categories: list[str],
     seed_salt: int = 0,
 ) -> PageData:
-    """Re-pick images for a page from the currently selected image categories in real time."""
     updated = copy.deepcopy(page)
     pool = get_pool_for_categories(categories_map, selected_categories)
     rng = random.Random(updated.page_num * 97 + seed_salt)
@@ -568,9 +515,6 @@ def rebind_page_to_categories(
     return updated
 
 
-# ==============================================================================
-# 4. Real Targeted Patch Engine
-# ==============================================================================
 def apply_real_patch_to_pages(
     pages: list[PageData],
     page_num: int,
@@ -673,9 +617,6 @@ def apply_real_patch_to_pages(
     return updated, f"อัปเดตหน้า {page_num} ข้อ {item_num} เรียบร้อยแล้ว"
 
 
-# ==============================================================================
-# 5. Drawing Primitives & Renderers (Overlay Answer Key Mode Supported)
-# ==============================================================================
 def draw_fallback_animal(c: canvas.Canvas, x: float, y: float, w: float, h: float):
     c.saveState()
     c.setStrokeColor(colors.HexColor("#1E293B"))
@@ -1131,7 +1072,7 @@ def render_page_items(
                 draw_animal_image(c, c_src, cx + 3, cy + 3, ch_w - 6, ch_h - 14)
             c.restoreState()
 
-    else:  # picture_value
+    else:
         legend = page.extra.get("legend", [])
         legend_h = 78.0
         legend_y = top_y - legend_h
@@ -1190,9 +1131,6 @@ def render_page_items(
             c.restoreState()
 
 
-# ==============================================================================
-# 6. Export Functions (Full PDF, Overlay Answer Key, 4-Page Preview, 1:1 Cover)
-# ==============================================================================
 def render_pdf_from_pages(
     pages: list[PageData],
     cfg: WorksheetConfig,
@@ -1211,7 +1149,6 @@ def render_pdf_from_pages(
 
     allowed = set(page_subset) if page_subset else None
     total_count = len(pages)
-
     selected_pages = [p for p in pages if allowed is None or p.page_num in allowed]
 
     for p in selected_pages:
