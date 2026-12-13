@@ -1,5 +1,6 @@
 import inspect
 import json
+import math
 import os
 import re
 import tempfile
@@ -103,15 +104,22 @@ def _save_uploaded_files(uploaded_files, subdir: str) -> list[Path]:
     return saved
 
 
-def _render_pdf_to_png_bytes_list(pdf_bytes: bytes, zoom: float = 1.4) -> list[bytes]:
+def _render_pdf_to_png_bytes_list(
+    pdf_bytes: bytes,
+    zoom: float = 1.2,
+    page_indices: list[int] | None = None,
+) -> list[tuple[int, bytes]]:
     if not fitz or not pdf_bytes:
         return []
     doc = fitz.open(stream=pdf_bytes, filetype="pdf")
-    out: list[bytes] = []
+    out: list[tuple[int, bytes]] = []
     mat = fitz.Matrix(zoom, zoom)
-    for page in doc:
-        pix = page.get_pixmap(matrix=mat, alpha=False)
-        out.append(pix.tobytes("png"))
+    total = len(doc)
+    indices = page_indices if page_indices is not None else list(range(total))
+    for idx in indices:
+        if 0 <= idx < total:
+            pix = doc[idx].get_pixmap(matrix=mat, alpha=False)
+            out.append((idx + 1, pix.tobytes("png")))
     doc.close()
     return out
 
@@ -168,8 +176,8 @@ def _safe_apply_patch(pages, page_num, item_num, action_type, custom_text, num_a
 
 st.title("🐾 Happy Paws Learning — No Prep Math Worksheet Factory")
 st.caption(
-    '8.5" x 11" US Letter • อัปโหลดภาพตัวอย่างเพื่อยึดตำแหน่งเดิม เปลี่ยนเฉพาะภาพโจทย์และกรอบ • '
-    "ปก 1:1 + พรีวิว TpT 4 หน้า + เฉลยครบชุด"
+    '8.5" x 11" US Letter • อัปโหลดใบงานตัวอย่างแล้วกดเลียนแบบสร้างใหม่ได้ถึง 100 หน้า • '
+    "เปลี่ยนภาพโจทย์และกรอบไม่ซ้ำต้นฉบับ • พรีวิวครบ + เฉลย + ปก 1:1"
 )
 
 # ---------------------------------------------------------------------------
@@ -203,16 +211,16 @@ with st.sidebar:
         selected_topics = all_t_keys
 
     st.divider()
-    st.header("2. รูปแบบกรอบ & การตั้งค่าชุด")
+    st.header("2. รูปแบบกรอบ & จำนวนหน้า (สูงสุด 100 หน้า)")
     frame_style = st.selectbox("สไตล์กรอบ (Frame Style)", list(FRAME_OPTIONS.keys()), index=0)
     difficulty = st.selectbox("ระดับความยาก (Difficulty)", list(DIFFICULTY_PROFILES.keys()), index=1)
-    total_pages = st.slider("จำนวนหน้าใบงาน (Worksheet Pages)", min_value=1, max_value=30, value=25)
+    total_pages = st.slider("จำนวนหน้าใบงาน (Worksheet Pages)", min_value=1, max_value=100, value=25)
     seed = st.number_input("Seed (สุ่มโจทย์ซ้ำได้)", min_value=1, max_value=999999, value=2026)
     topic_order_mode = st.selectbox("การเรียงลำดับหน้า", ["Varied Every Page", "Grouped by Topic"], index=0)
     include_answer_key = st.checkbox("รวมหน้าเฉลย (Answer Key Overlay)", value=True)
 
     st.divider()
-    st.header("3. ภาพตัวอย่าง (Reference Layout)")
+    st.header("3. อัปโหลดใบงานตัวอย่าง & เลียนแบบ")
     use_ref_layout = st.checkbox(
         "ยึดตำแหน่งและสัดส่วนจากภาพตัวอย่าง (เปลี่ยนเฉพาะภาพโจทย์ & กรอบ)",
         value=False,
@@ -223,7 +231,7 @@ with st.sidebar:
         disabled=not use_ref_layout,
     )
     ref_upload = st.file_uploader(
-        "อัปโหลดภาพตัวอย่างใบงาน (PNG / JPG)",
+        "อัปโหลดภาพใบงานตัวอย่าง (PNG / JPG)",
         type=["png", "jpg", "jpeg", "webp"],
         accept_multiple_files=False,
     )
@@ -234,12 +242,48 @@ with st.sidebar:
         ref_spec = analyze_reference_image(ref_bytes)
         st.image(
             ref_bytes,
-            caption=(
-                f"ภาพตัวอย่าง ({ref_spec.width_px}x{ref_spec.height_px}, "
-                f"กริด {ref_spec.suggested_rows}x{ref_spec.suggested_cols}, คำตอบ {ref_spec.answer_zone})"
-            ),
+            caption=f"ต้นฉบับ ({ref_spec.width_px}x{ref_spec.height_px})",
             use_container_width=True,
         )
+        st.info(
+            f"**เรื่องที่ตรวจพบ:** {ref_spec.detected_topic_label}\n"
+            f"**โครงกริด:** {ref_spec.suggested_rows}x{ref_spec.suggested_cols} | "
+            f"**จุดวางคำตอบ:** {ref_spec.answer_zone}"
+        )
+        if st.button("✨ เลียนแบบใบงานนี้ (สร้างชุดใหม่ไม่ซ้ำต้นฉบับ)", use_container_width=True):
+            imitate_grade = (
+                ref_spec.detected_grade_level
+                if ref_spec.detected_grade_level in GRADE_LEVELS
+                else grade_level
+            )
+            imitate_topics = get_topics_for_grade(imitate_grade)
+            matched_key = ref_spec.detected_topic_key
+            if matched_key not in imitate_topics:
+                # จับคู่หัวข้อตามคำใกล้เคียงในระดับชั้นที่เลือก
+                kw = ref_spec.detected_topic_label.split()[0].lower()
+                found = [k for k, v in imitate_topics.items() if kw in v[0].lower()]
+                matched_key = found[0] if found else next(iter(imitate_topics.keys()))
+
+            imitate_cfg = _build_safe_config(
+                grade_level=imitate_grade,
+                subject=subject,
+                difficulty=ref_spec.detected_difficulty if ref_spec.detected_difficulty in DIFFICULTY_PROFILES else difficulty,
+                selected_topics=[matched_key],
+                selected_categories=st.session_state.get("active_selected_cats", []),
+                total_pages=total_pages,
+                seed=int(seed) + 77,
+                topic_order_mode=topic_order_mode,
+                include_answer_key=include_answer_key,
+                frame_style=frame_style,
+                font_choice=st.session_state.get("active_font_choice", "Auto (Default)"),
+                use_reference_layout=True,
+                follow_reference_palette=follow_ref_palette,
+            )
+            cats_now = st.session_state.get("active_cats_map", {})
+            st.session_state["pages_data"] = _safe_generate_packet_data(imitate_cfg, cats_now, ref_spec=ref_spec)
+            st.session_state["imitated_active"] = True
+            st.success(f"สร้างใบงานเลียนแบบเรื่อง '{ref_spec.detected_topic_label}' จำนวน {total_pages} หน้าเรียบร้อยแล้ว!")
+            st.rerun()
 
     st.divider()
     st.header("4. รูปภาพโจทย์ & ฟอนต์ (.ttf)")
@@ -292,6 +336,10 @@ with st.sidebar:
     font_names = ["Auto (Default)"] + list(avail_fonts.keys())
     font_choice = st.selectbox("ฟอนต์หัวข้อ (.ttf)", font_names, index=0)
 
+    st.session_state["active_cats_map"] = categories_map
+    st.session_state["active_selected_cats"] = selected_categories
+    st.session_state["active_font_choice"] = font_choice
+
 
 cfg = _build_safe_config(
     grade_level=grade_level,
@@ -322,7 +370,10 @@ cfg_key = (
     ref_spec.aspect_ratio if ref_spec else None,
 )
 
-if "pages_data" not in st.session_state or st.session_state.get("last_cfg_key") != cfg_key:
+if "pages_data" not in st.session_state:
+    st.session_state["pages_data"] = _safe_generate_packet_data(cfg, categories_map, ref_spec=ref_spec)
+    st.session_state["last_cfg_key"] = cfg_key
+elif st.session_state.get("last_cfg_key") != cfg_key and not st.session_state.get("imitated_active", False):
     st.session_state["pages_data"] = _safe_generate_packet_data(cfg, categories_map, ref_spec=ref_spec)
     st.session_state["last_cfg_key"] = cfg_key
 
@@ -334,6 +385,7 @@ pages_data = st.session_state["pages_data"]
 col_a1, col_a2, col_a3 = st.columns([1, 1, 2])
 with col_a1:
     if st.button("🎲 สร้างชุดโจทย์ใหม่ทั้งหมด", use_container_width=True):
+        st.session_state["imitated_active"] = False
         cfg.seed = int(seed) + 1
         st.session_state["pages_data"] = _safe_generate_packet_data(cfg, categories_map, ref_spec=ref_spec)
         st.rerun()
@@ -404,15 +456,21 @@ preview_pdf = render_pdf_from_pages(
     include_answer_key=False,
 )
 
-ws_png_list = _render_pdf_to_png_bytes_list(ws_only_pdf, zoom=1.2)
-cover_png = render_square_cover_png(cfg, pages_data, ws_png_list, categories_map, size_px=1200)
+cover_first_3 = _render_pdf_to_png_bytes_list(ws_only_pdf, zoom=1.0, page_indices=[0, 1, 2])
+cover_png = render_square_cover_png(
+    cfg,
+    pages_data,
+    [b for _, b in cover_first_3],
+    categories_map,
+    size_px=1200,
+)
 
 preview_pngs: list[tuple[int, bytes]] = []
 if fitz:
     doc_full = fitz.open(stream=ws_only_pdf, filetype="pdf")
     for p_num in preview_page_nums:
         if 1 <= p_num <= len(doc_full):
-            pix = doc_full[p_num - 1].get_pixmap(matrix=fitz.Matrix(1.4, 1.4), alpha=False)
+            pix = doc_full[p_num - 1].get_pixmap(matrix=fitz.Matrix(1.3, 1.3), alpha=False)
             preview_pngs.append((p_num, pix.tobytes("png")))
     doc_full.close()
 
@@ -422,7 +480,7 @@ zip_bytes = build_zip_bundle(full_pdf, preview_pdf, cover_png, preview_pngs, lis
 # ---------------------------------------------------------------------------
 # Download Buttons
 # ---------------------------------------------------------------------------
-st.subheader("📥 ดาวน์โหลดไฟล์ทั้งหมด")
+st.subheader(f"📥 ดาวน์โหลดไฟล์ทั้งหมด ({len(pages_data)} หน้าใบงาน)")
 d1, d2, d3, d4 = st.columns(4)
 with d1:
     st.download_button(
@@ -458,10 +516,10 @@ with d4:
     )
 
 # ---------------------------------------------------------------------------
-# Visual Tabs: Cover 1:1, 4-Page Preview, All Pages & Answer Key, TpT SEO
+# Visual Tabs: Cover 1:1, 4-Page Preview, All Pages & Answer Key (Paginated)
 # ---------------------------------------------------------------------------
 tab1, tab2, tab3, tab4 = st.tabs(
-    ["🎨 ปก 1:1 & พรีวิว 4 หน้า", "📄 ตัวอย่างทุกหน้า & เฉลย", "📋 สรุปรายละเอียดรายหน้า", "🛍️ ข้อมูลลงขาย TpT"]
+    ["🎨 ปก 1:1 & พรีวิว 4 หน้า", "📄 พรีวิวทุกหน้า & เฉลย (แบ่งหน้าดูง่าย)", "📋 สรุปรายละเอียดรายหน้า", "🛍️ ข้อมูลลงขาย TpT"]
 )
 
 with tab1:
@@ -480,12 +538,29 @@ with tab1:
             st.info(f"หน้าพรีวิวที่เลือก: {preview_page_nums} (ติดตั้ง PyMuPDF เพื่อแสดงภาพพรีวิว)")
 
 with tab2:
-    all_rendered = _render_pdf_to_png_bytes_list(full_pdf, zoom=1.2)
-    if all_rendered:
+    total_pdf_pages = len(pages_data) * (2 if include_answer_key else 1)
+    per_batch = 12
+    num_batches = max(1, math.ceil(total_pdf_pages / per_batch))
+    batch_idx = st.selectbox(
+        f"เลือกช่วงหน้าพรีวิว (ทั้งหมด {total_pdf_pages} หน้า)",
+        list(range(num_batches)),
+        format_func=lambda b: f"หน้า {b * per_batch + 1} – {min((b + 1) * per_batch, total_pdf_pages)}",
+    )
+    start_i = batch_idx * per_batch
+    end_i = min(total_pdf_pages, (batch_idx + 1) * per_batch)
+    rendered_batch = _render_pdf_to_png_bytes_list(
+        full_pdf,
+        zoom=1.15,
+        page_indices=list(range(start_i, end_i)),
+    )
+    if rendered_batch:
         view_cols = st.columns(3)
-        for idx, png_b in enumerate(all_rendered):
-            lbl = f"ใบงาน หน้า {idx + 1}" if idx < len(pages_data) else f"เฉลย หน้า {idx + 1 - len(pages_data)}"
-            with view_cols[idx % 3]:
+        for col_i, (pdf_pg_num, png_b) in enumerate(rendered_batch):
+            if pdf_pg_num <= len(pages_data):
+                lbl = f"ใบงาน หน้า {pdf_pg_num}"
+            else:
+                lbl = f"เฉลย หน้า {pdf_pg_num - len(pages_data)}"
+            with view_cols[col_i % 3]:
                 st.image(png_b, caption=lbl, use_container_width=True)
     else:
         st.info("ดาวน์โหลดไฟล์ PDF เพื่อเปิดดูครบทุกหน้าครับ")
