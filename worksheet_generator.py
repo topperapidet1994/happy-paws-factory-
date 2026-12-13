@@ -713,9 +713,8 @@ def generate_single_page_data(
             })
 
     elif kind in ("add_row", "sub_row", "double_add"):
-        # Number-only dense grid without picture clutter (8 or 10 items per page)
         max_sum = 5 if grade_tag == "Pre-K" else (10 if grade_tag == "Kindergarten" else min(25, GRADE_LEVELS[cfg.grade_level]["max_add"]))
-        num_q = 8 if (grade_tag == "Pre-K" or cfg.difficulty == "Easy") else 10
+        num_q = 10
         srcs = pick_unique_sources(num_q, rng, pool)
         for i in range(num_q):
             if kind == "sub_row":
@@ -814,7 +813,16 @@ def generate_single_page_data(
             })
 
     else:
-        rows = 10 if kind in ("missing_before", "missing_after") else 6
+        rows = 12 if kind in (
+            "missing_before",
+            "missing_after",
+            "missing_add_part",
+            "missing_sub_part",
+            "num_step_add",
+            "num_step_sub",
+            "step_one_more",
+            "step_one_less",
+        ) else 10
         srcs = pick_unique_sources(rows, rng, pool)
         for i in range(rows):
             page.items.append(_build_expr_item(kind, i + 1, srcs[i], low, high, grade_tag, rng))
@@ -1473,12 +1481,11 @@ def render_page_items(
             c.restoreState()
 
     elif kind in ("add_row", "sub_row", "double_add"):
-        # Clean number-only 2-column grid (8 or 10 problems) with large numbers & boxes
         n_items = len(page.items)
         cols = 2
         rows = max(1, math.ceil(n_items / cols))
         gap_x = 12.0
-        gap_y = 8.0
+        gap_y = 7.0
         cw = (w - gap_x * (cols - 1)) / cols
         ch = (h - gap_y * (rows - 1)) / rows
 
@@ -1501,10 +1508,10 @@ def render_page_items(
             c.setFont("Helvetica-Bold", 11.0)
             c.drawString(cx + 10, cy + ch - 15, f"{item['idx']}.")
 
-            num_font_sz = 18.0
+            num_font_sz = 19.5
             eq_str = f"{left_n} {op_sym} {right_n} ="
-            box_w = 54.0
-            box_h = min(38.0, max(28.0, ch * 0.44))
+            box_w = 56.0
+            box_h = min(38.0, max(28.0, ch * 0.50))
 
             eq_w = c.stringWidth(eq_str, "Helvetica-Bold", num_font_sz)
             total_w = eq_w + 10.0 + box_w
@@ -1526,7 +1533,7 @@ def render_page_items(
                 accent,
                 "",
                 overlay_answer=ans_str if is_answer_overlay else None,
-                font_size_override=17.0,
+                font_size_override=17.5,
             )
             c.restoreState()
 
@@ -1692,14 +1699,14 @@ def render_page_items(
             c.restoreState()
 
     else:
+        # Number-only layout with large font & large answer box (no picture in item)
         n_items = len(page.items)
         cols = 2
         rows = max(1, math.ceil(n_items / cols))
         gap_x = 12.0
-        gap_y = 8.0
+        gap_y = 6.5
         cw = (w - gap_x * (cols - 1)) / cols
         ch = (h - gap_y * (rows - 1)) / rows
-        is_before_after = row_or_page_is_before_after = kind in ("missing_before", "missing_after")
 
         for idx, item in enumerate(page.items):
             r, col = divmod(idx, cols)
@@ -1716,98 +1723,56 @@ def render_page_items(
             c.roundRect(cx, cy, cw, ch, radius=9, stroke=1, fill=1)
 
             c.setFillColor(accent)
-            c.setFont("Helvetica-Bold", 11.0 if is_before_after else 10.5)
-            c.drawString(cx + 9, cy + ch - 15, f"{item['idx']}.")
+            c.setFont("Helvetica-Bold", 11.0)
+            c.drawString(cx + 9, cy + ch - 14, f"{item['idx']}.")
 
-            if is_before_after:
-                txt_font_sz = 18.0
-                box_w = 50.0
-                box_h = min(36.0, max(26.0, ch * 0.44))
-                avail_start = cx + 24.0
-                avail_end = cx + cw - 10.0
-                avail_w = max(50.0, avail_end - avail_start)
+            txt_font_sz = 19.5 if row_kind != "even_odd" else 14.0
+            box_w = 68.0 if row_kind == "even_odd" else 48.0
+            box_h = min(36.0, max(26.0, ch * 0.52))
+
+            avail_start = cx + 24.0
+            avail_end = cx + cw - 10.0
+            avail_w = max(50.0, avail_end - avail_start)
+
+            total_tok_w = sum(
+                (c.stringWidth(t_val, "Helvetica-Bold", txt_font_sz) + 7.0)
+                if t_type == "txt"
+                else (box_w + 7.0)
+                for t_type, t_val in tokens
+            )
+            if total_tok_w > avail_w:
+                txt_font_sz = 16.0 if row_kind != "even_odd" else 12.0
+                box_w = 60.0 if row_kind == "even_odd" else 42.0
                 total_tok_w = sum(
-                    (c.stringWidth(t_val, "Helvetica-Bold", txt_font_sz) + 8.0)
+                    (c.stringWidth(t_val, "Helvetica-Bold", txt_font_sz) + 5.0)
                     if t_type == "txt"
-                    else (box_w + 8.0)
+                    else (box_w + 5.0)
                     for t_type, t_val in tokens
                 )
-                cur_x = avail_start + max(0.0, (avail_w - total_tok_w) / 2.0)
-                mid_y = cy + ch / 2.0 - 2.0
 
-                for t_type, t_val in tokens:
-                    if t_type == "txt":
-                        c.setFillColor(colors.HexColor("#0F172A"))
-                        c.setFont("Helvetica-Bold", txt_font_sz)
-                        c.drawString(cur_x, mid_y - txt_font_sz * 0.34, t_val)
-                        cur_x += c.stringWidth(t_val, "Helvetica-Bold", txt_font_sz) + 8.0
-                    else:
-                        by = mid_y - box_h / 2.0
-                        draw_answer_box(
-                            c,
-                            cur_x,
-                            by,
-                            box_w,
-                            box_h,
-                            accent,
-                            "",
-                            overlay_answer=ans_str if is_answer_overlay else None,
-                            font_size_override=16.5,
-                        )
-                        cur_x += box_w + 8.0
-            else:
-                icon_sz = min(ch - 24.0, cw * 0.13, 30.0)
-                icon_sz = max(18.0, icon_sz)
-                icon_x = cx + 9.0
-                icon_y = cy + (ch - icon_sz) / 2.0 - 4.0
-                draw_animal_image(c, item["src"], icon_x, icon_y, icon_sz, icon_sz)
+            cur_x = avail_start + max(0.0, (avail_w - total_tok_w) / 2.0)
+            mid_y = cy + ch / 2.0 - 2.0
 
-                txt_font_sz = 12.0 if row_kind != "even_odd" else 10.0
-                box_w = 56.0 if row_kind == "even_odd" else 42.0
-                box_h = min(30.0, max(22.0, ch * 0.36))
-
-                avail_start = icon_x + icon_sz + 8.0
-                avail_end = cx + cw - 10.0
-                avail_w = max(40.0, avail_end - avail_start)
-
-                total_tok_w = sum(
-                    (c.stringWidth(t_val, "Helvetica-Bold", txt_font_sz) + 6.0)
-                    if t_type == "txt"
-                    else (box_w + 6.0)
-                    for t_type, t_val in tokens
-                )
-                if total_tok_w > avail_w:
-                    txt_font_sz = 10.0
-                    box_w = 50.0 if row_kind == "even_odd" else 36.0
-                    total_tok_w = sum(
-                        (c.stringWidth(t_val, "Helvetica-Bold", txt_font_sz) + 4.0)
-                        if t_type == "txt"
-                        else (box_w + 4.0)
-                        for t_type, t_val in tokens
+            for t_type, t_val in tokens:
+                if t_type == "txt":
+                    c.setFillColor(colors.HexColor("#0F172A"))
+                    c.setFont("Helvetica-Bold", txt_font_sz)
+                    c.drawString(cur_x, mid_y - txt_font_sz * 0.34, t_val)
+                    cur_x += c.stringWidth(t_val, "Helvetica-Bold", txt_font_sz) + 6.0
+                else:
+                    by = mid_y - box_h / 2.0
+                    draw_answer_box(
+                        c,
+                        cur_x,
+                        by,
+                        box_w,
+                        box_h,
+                        accent,
+                        "",
+                        overlay_answer=ans_str if is_answer_overlay else None,
+                        font_size_override=17.5 if row_kind != "even_odd" else 12.5,
                     )
-
-                cur_x = avail_start + max(0.0, (avail_w - total_tok_w) / 2.0)
-                mid_y = cy + ch / 2.0 - 3.0
-
-                for t_type, t_val in tokens:
-                    if t_type == "txt":
-                        c.setFillColor(colors.HexColor("#0F172A"))
-                        c.setFont("Helvetica-Bold", txt_font_sz)
-                        c.drawString(cur_x, mid_y - txt_font_sz * 0.35, t_val)
-                        cur_x += c.stringWidth(t_val, "Helvetica-Bold", txt_font_sz) + 4.0
-                    else:
-                        by = mid_y - box_h / 2.0
-                        draw_answer_box(
-                            c,
-                            cur_x,
-                            by,
-                            box_w,
-                            box_h,
-                            accent,
-                            "",
-                            overlay_answer=ans_str if is_answer_overlay else None,
-                        )
-                        cur_x += box_w + 4.0
+                    cur_x += box_w + 6.0
 
             c.restoreState()
 
