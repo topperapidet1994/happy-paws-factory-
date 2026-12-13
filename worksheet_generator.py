@@ -15,6 +15,8 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas
 
+from reference_layout import ReferenceLayoutSpec
+
 
 APP_DIR = Path(__file__).resolve().parent
 SDCARD_DIR = Path("/sdcard/worksheet_factory")
@@ -259,6 +261,8 @@ class WorksheetConfig:
     include_answer_key: bool = True
     frame_style: str = "Auto (Varied)"
     font_choice: str = "Auto (Default)"
+    use_reference_layout: bool = False
+    follow_reference_palette: bool = False
 
 
 @dataclass
@@ -606,6 +610,7 @@ def generate_single_page_data(
     rng: random.Random,
     variant_index: int = 0,
     secondary_topics: list[str] | None = None,
+    ref_spec: ReferenceLayoutSpec | None = None,
 ) -> PageData:
     base_title, base_inst, kind = TOPICS.get(
         topic,
@@ -615,7 +620,11 @@ def generate_single_page_data(
     chosen_title_base = f"Math ({grade_tag}): {base_title}"
     chosen_inst = f"{base_inst} ({grade_tag})"
 
-    accent, tint = PALETTES[rng.randrange(len(PALETTES))]
+    if cfg.use_reference_layout and ref_spec is not None and cfg.follow_reference_palette:
+        accent, tint = ref_spec.suggested_accent_hex, ref_spec.suggested_tint_hex
+    else:
+        accent, tint = PALETTES[rng.randrange(len(PALETTES))]
+
     badge = pick_unique_sources(1, rng, pool)[0]
     low, high = _number_range(cfg, grade_tag)
     layout_id = rng.randint(0, 9999)
@@ -641,16 +650,21 @@ def generate_single_page_data(
     )
 
     if kind == "count_box":
-        if grade_tag == "Pre-K" or cfg.difficulty == "Easy":
-            grid_shapes = [(2, 2), (1, 4)]
-        elif grade_tag == "Kindergarten":
-            grid_shapes = [(2, 2), (2, 3), (3, 2)]
+        if cfg.use_reference_layout and ref_spec is not None:
+            rows, cols = ref_spec.suggested_rows, ref_spec.suggested_cols
+            ans_zone = ref_spec.answer_zone
         else:
-            grid_shapes = [(2, 3), (3, 3), (3, 4)]
-        rows, cols = rng.choice(grid_shapes)
+            if grade_tag == "Pre-K" or cfg.difficulty == "Easy":
+                grid_shapes = [(2, 2), (1, 4)]
+            elif grade_tag == "Kindergarten":
+                grid_shapes = [(2, 2), (2, 3), (3, 2)]
+            else:
+                grid_shapes = [(2, 3), (3, 3), (3, 4)]
+            rows, cols = rng.choice(grid_shapes)
+            ans_zone = "bottom"
         n = rows * cols
         srcs = pick_unique_sources(n, rng, pool)
-        page.extra = {"rows": rows, "cols": cols, "box_flip": rng.choice([True, False])}
+        page.extra = {"rows": rows, "cols": cols, "box_flip": False, "answer_zone": ans_zone}
         used_counts: list[int] = []
         for i in range(n):
             cnt = rng.randint(low, high)
@@ -840,7 +854,11 @@ def generate_single_page_data(
     return page
 
 
-def generate_packet_data(cfg: WorksheetConfig, categories_map: dict[str, list[Path]]) -> list[PageData]:
+def generate_packet_data(
+    cfg: WorksheetConfig,
+    categories_map: dict[str, list[Path]],
+    ref_spec: ReferenceLayoutSpec | None = None,
+) -> list[PageData]:
     rng = random.Random(cfg.seed)
     pool = get_pool_for_categories(categories_map, cfg.selected_categories)
     grade_map = get_topics_for_grade(cfg.grade_level)
@@ -883,6 +901,7 @@ def generate_packet_data(cfg: WorksheetConfig, categories_map: dict[str, list[Pa
             rng,
             variant_index=topic_seq[p_idx][1],
             secondary_topics=[t for t in active_topics if t != topic_seq[p_idx][0]],
+            ref_spec=ref_spec,
         )
         for p_idx in range(total_pages)
     ]
@@ -965,6 +984,7 @@ def apply_real_patch_to_pages(
     num_b: int | None,
     cfg: WorksheetConfig,
     categories_map: dict[str, list[Path]],
+    ref_spec: ReferenceLayoutSpec | None = None,
 ) -> tuple[list[PageData], str]:
     updated = copy.deepcopy(pages)
     if page_num < 1 or page_num > len(updated):
@@ -985,7 +1005,15 @@ def apply_real_patch_to_pages(
             return updated, f"เปลี่ยนคำสั่งหน้า {page_num} เรียบร้อยแล้ว"
 
     if action_type == "สุ่มหน้านี้ใหม่ทั้งหมด (Regenerate Page)":
-        new_p = generate_single_page_data(page_num, target_page.topic, cfg, pool, rng, variant_index=page_num)
+        new_p = generate_single_page_data(
+            page_num,
+            target_page.topic,
+            cfg,
+            pool,
+            rng,
+            variant_index=page_num,
+            ref_spec=ref_spec,
+        )
         updated[page_num - 1] = new_p
         return updated, f"สุ่มโจทย์และรูปภาพหน้า {page_num} ใหม่ทั้งหน้าแล้ว"
 
@@ -1334,7 +1362,7 @@ def render_page_items(
     if kind == "count_box":
         rows = page.extra.get("rows", 2)
         cols = page.extra.get("cols", 3)
-        box_flip = page.extra.get("box_flip", False)
+        ans_zone = page.extra.get("answer_zone", "bottom")
         gap = 7.0
         cw = (w - gap * (cols - 1)) / cols
         ch = (h - gap * (rows - 1)) / rows
@@ -1352,32 +1380,41 @@ def render_page_items(
             c.setFont("Helvetica-Bold", 10.5)
             c.drawString(cx + 8, cy + ch - 14, f"{item['idx']}.")
 
-            bw = min(68.0, cw * 0.46)
-            bh = min(28.0, max(20.0, ch * 0.17))
-            bx = cx + (cw - bw) / 2.0
-            ans_reserve = bh + 12.0
-            if box_flip and (idx % 2 == 1):
-                by = cy + ch - bh - 16.0
+            if ans_zone == "right" and cw > 150:
+                bw = min(56.0, cw * 0.24)
+                bh = min(32.0, max(22.0, ch * 0.28))
+                bx = cx + cw - bw - 10.0
+                by = cy + (ch - bh) / 2.0 - 2.0
                 draw_answer_box(c, bx, by, bw, bh, accent, "Answer", overlay_answer=item["answer"] if is_answer_overlay else None)
-                img_top = by - 5.0
-                img_bot = cy + 5.0
+                draw_animal_cluster(
+                    c,
+                    item["src"],
+                    cx + 8,
+                    cy + 6,
+                    max(24.0, (bx - 10.0) - (cx + 8)),
+                    max(18.0, ch - 22),
+                    item["count"],
+                    jitter_seed=page.layout_id + idx,
+                )
             else:
+                bw = min(68.0, cw * 0.46)
+                bh = min(28.0, max(20.0, ch * 0.17))
+                bx = cx + (cw - bw) / 2.0
                 by = cy + 5.0
                 draw_answer_box(c, bx, by, bw, bh, accent, "Answer", overlay_answer=item["answer"] if is_answer_overlay else None)
                 img_top = cy + ch - 16.0
-                img_bot = cy + 5.0 + ans_reserve
-
-            img_h = max(18.0, img_top - img_bot)
-            draw_animal_cluster(
-                c,
-                item["src"],
-                cx + 6,
-                img_bot,
-                cw - 12,
-                img_h,
-                item["count"],
-                jitter_seed=page.layout_id + idx,
-            )
+                img_bot = cy + 5.0 + bh + 12.0
+                img_h = max(18.0, img_top - img_bot)
+                draw_animal_cluster(
+                    c,
+                    item["src"],
+                    cx + 6,
+                    img_bot,
+                    cw - 12,
+                    img_h,
+                    item["count"],
+                    jitter_seed=page.layout_id + idx,
+                )
             c.restoreState()
 
     elif kind == "compare_sym":
@@ -2030,7 +2067,7 @@ WHAT IS INCLUDED ({len(pages)} WORKSHEET PAGES + ANSWER KEY):
 KEY FEATURES:
 • No prep printable — just print and go on 8.5" x 11" US Letter paper
 • Varied layouts and fresh math problem sets across pages with overflow-safe image grids
-• Selectable frames and fonts with real-time preview
+• Selectable frames, fonts, and reference-layout support with real-time preview
 • Ideal for morning work, math centers, small groups, homework, and sub plans"""
 
     return {"title": title, "tags": tags, "description": description}
