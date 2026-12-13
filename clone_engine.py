@@ -3,18 +3,21 @@ import copy
 import io
 import json
 import random
+import re
 import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from PIL import Image, ImageStat
+from PIL import Image
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import letter
+from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen import canvas
 
 from worksheet_generator import (
     PALETTES,
+    draw_animal_cluster,
     draw_animal_image,
     get_pool_for_categories,
     pick_unique_sources,
@@ -32,10 +35,10 @@ except Exception:
 @dataclass
 class CloneElement:
     el_type: str  # "box", "answer_box", "line", "text", "number", "image", "image_group"
-    x: float      # 0..1000 (normalized left)
-    y: float      # 0..1000 (normalized top)
-    w: float      # 0..1000 (normalized width)
-    h: float      # 0..1000 (normalized height)
+    x: float  # 0..1000 (normalized left)
+    y: float  # 0..1000 (normalized top)
+    w: float  # 0..1000 (normalized width)
+    h: float  # 0..1000 (normalized height)
     text: str = ""
     num_val: int | None = None
     count: int = 1
@@ -46,7 +49,7 @@ class CloneElement:
     fill_hex: str = ""
     dashed: bool = False
     src: tuple[str, str | None] = ("bear", None)
-    crop_bytes: bytes | None = None  # ภาพครอปจากต้นฉบับสำหรับโหมดเหมือน 100%
+    crop_bytes: bytes | None = None
 
 
 @dataclass
@@ -67,20 +70,8 @@ def _clamp_norm(v: Any, default: float = 0.0) -> float:
         return default
 
 
-def _crop_normalized_region(img: Image.Image, x: float, y: float, w: float, h: float) -> bytes:
-    iw, ih = img.size
-    left = max(0, min(iw - 2, int(round((x / 1000.0) * iw))))
-    top = max(0, min(ih - 2, int(round((y / 1000.0) * ih))))
-    right = max(left + 2, min(iw, int(round(((x + w) / 1000.0) * iw))))
-    bottom = max(top + 2, min(ih, int(round(((y + h) / 1000.0) * ih))))
-    cropped = img.crop((left, top, right, bottom))
-    buf = io.BytesIO()
-    cropped.save(buf, format="PNG")
-    return buf.getvalue()
-
-
 def _extract_gemini_layout(image_bytes: bytes, mime_type: str, api_key: str) -> dict[str, Any] | None:
-    prompt = """You are a precision document layout extractor. Deconstruct this worksheet image into exact normalized coordinates (0 to 1000, where (0,0) is top-left and (1000,1000) is bottom-right) so it can be reconstructed 100% identically.
+    prompt = """You are a precision document layout extractor. Deconstruct this worksheet image into exact normalized coordinates (0 to 1000, where (0,0) is top-left and (1000,1000) is bottom-right) so every element can be reconstructed and edited individually.
 
 Return ONLY valid JSON (no markdown) with this schema:
 {
@@ -173,12 +164,12 @@ def clone_worksheet_exact(
     mime_type: str = "image/png",
     gemini_api_key: str = "",
 ) -> ClonedPageTemplate:
-    """ขั้นที่ 1: ถอดพิกัดและแยกองค์ประกอบ (ข้อความ ตัวเลข กล่อง ภาพ) เป็นชิ้นส่วนที่แก้ไขได้จริง"""
+    """ถอดพิกัดและแยกองค์ประกอบ (ข้อความ ตัวเลข กล่อง ภาพ) เป็นชิ้นส่วนที่แก้ไขได้จริง"""
     img = Image.open(io.BytesIO(image_bytes)).convert("RGBA")
     w, h = img.size
 
     parsed = None
-    source_lbl = "Local Fallback (ใส่ GEMINI_API_KEY เพื่อแยกชิ้นส่วนอัตโนมัติ)"
+    source_lbl = "Local Editable Grid (ใส่ GEMINI_API_KEY เพื่อถอดโครงสร้างจากภาพต้นฉบับ)"
     if gemini_api_key and gemini_api_key.strip():
         try:
             parsed = _extract_gemini_layout(image_bytes, mime_type, gemini_api_key.strip())
@@ -220,7 +211,6 @@ def clone_worksheet_exact(
             f_hex = str(raw_el.get("fill_hex") or "")
             dashed = bool(raw_el.get("dashed", el_type == "answer_box"))
 
-            # ไม่ฝัง crop_bytes ภาพต้นฉบับเพื่อให้สามารถเปลี่ยน/แก้ไขภาพและองค์ประกอบได้อิสระ 100%
             elements.append(
                 CloneElement(
                     el_type=el_type,
@@ -242,7 +232,6 @@ def clone_worksheet_exact(
                 )
             )
     else:
-        # กรณีไม่มี API Key หรือวิเคราะห์ไม่สำเร็จ: สร้างโครงกล่องโจทย์ + ข้อความ + ช่องคำตอบที่แก้ไขได้จริงแทนการแปะภาพ
         title = "Editable Worksheet Template"
         elements.append(
             CloneElement(
@@ -308,7 +297,7 @@ def clone_worksheet_exact(
                         w=220,
                         h=180,
                         count=q_idx + 1,
-                        src=("bear", None),
+                        src=("bear" if q_idx % 2 else "cat", None),
                     )
                 )
                 elements.append(
@@ -392,7 +381,7 @@ def mutate_cloned_pages(
     swap_numbers: bool = False,
     swap_colors: bool = False,
 ) -> list[ClonedPageTemplate]:
-    """ขั้นที่ 2: คงพิกัดตำแหน่งต้นฉบับ 100% แล้วเลือกสลับรูปภาพ / ตัวเลข / สี ทีหลังได้"""
+    """คงพิกัดตำแหน่งต้นฉบับแล้วสลับรูปภาพ / ตัวเลข / สี ได้สูงสุด 100 หน้า"""
     n_pages = max(1, min(100, int(total_pages)))
     rng = random.Random(int(seed))
     pool = get_pool_for_categories(categories_map, selected_categories)
@@ -416,7 +405,7 @@ def mutate_cloned_pages(
                     el.fill_hex = tint_hex
 
             if swap_images and el.el_type in ("image", "image_group"):
-                el.crop_bytes = None  # ล้างภาพครอปต้นฉบับเพื่อวาดภาพใหม่จากคลัง
+                el.crop_bytes = None
                 if img_cursor < len(new_srcs):
                     el.src = new_srcs[img_cursor]
                     img_cursor += 1
@@ -429,13 +418,10 @@ def mutate_cloned_pages(
                 elif el.el_type == "image_group" and el.count > 1:
                     el.count = rng.randint(1, min(12, max(5, el.count + 2)))
                 elif el.el_type == "text" and any(op in el.text for op in ("+", "-", "=")):
-                    import re
-
                     def _rep_num(m):
                         orig = int(m.group(0))
                         return str(rng.randint(1, max(9, min(20, orig + 3))))
 
-                    # สุ่มตัวเลขฝั่งซ้ายของเครื่องหมาย = เพื่อไม่ให้โจทย์ผิด
                     if "=" in el.text:
                         lhs, rhs = el.text.split("=", 1)
                         lhs_new = re.sub(r"\d+", _rep_num, lhs)
@@ -464,8 +450,6 @@ def render_cloned_pdf(
     custom_font_path: Path | str | None = None,
 ) -> bytes:
     """เรนเดอร์ ClonedPageTemplate เป็นไฟล์ PDF ขนาด 8.5x11 นิ้วตามพิกัดจริง"""
-    from reportlab.lib.utils import ImageReader
-
     font_name = register_display_font(font_choice=font_choice, custom_font_path=custom_font_path)
     page_w, page_h = letter
     buf = io.BytesIO()
@@ -483,7 +467,6 @@ def render_cloned_pdf(
             px = (el.x / 1000.0) * page_w
             pw = (el.w / 1000.0) * page_w
             ph = (el.h / 1000.0) * page_h
-            # ReportLab วัด y จากด้านล่างขึ้นบน
             py = page_h - ((el.y + el.h) / 1000.0) * page_h
 
             c.saveState()
@@ -531,8 +514,6 @@ def render_cloned_pdf(
                         pass
                 else:
                     if el.el_type == "image_group" and el.count > 1:
-                        from worksheet_generator import draw_animal_cluster
-
                         draw_animal_cluster(c, el.src, px, py, pw, ph, el.count)
                     else:
                         draw_animal_image(c, el.src, px, py, pw, ph)
