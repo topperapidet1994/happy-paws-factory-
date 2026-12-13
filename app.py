@@ -16,7 +16,7 @@ from gemini_studio_qa import (
     test_and_cache_gemini_connection,
     verify_worksheet_packet,
 )
-/
+
 
 try:
     import fitz  # PyMuPDF
