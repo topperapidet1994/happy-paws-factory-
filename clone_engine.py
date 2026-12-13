@@ -103,6 +103,7 @@ def _extract_gemini_layout(
     image_bytes: bytes,
     mime_type: str,
     api_key: str,
+    preferred_model: str = "auto",
 ) -> tuple[dict[str, Any] | None, str]:
     """Query Gemini Vision to extract editable layout elements with 0..1000 coordinates."""
     prompt = """Extract the worksheet layout into JSON with normalized coordinates (0..1000, top-left=(0,0), bottom-right=(1000,1000)).
@@ -131,76 +132,88 @@ Return ONLY valid JSON:
 }
 Include header labels, outer grid/boxes, math equations/numbers, answer boxes, and any illustrations in back-to-front order."""
 
+    candidate_models = (
+        ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-4-hydrogen"]
+        if not preferred_model or preferred_model == "auto"
+        else [preferred_model, "gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3.6-flash"]
+    )
+    # Deduplicate while preserving order
+    seen_models: list[str] = []
+    for m_id in candidate_models:
+        if m_id and m_id not in seen_models:
+            seen_models.append(m_id)
+
     errors: list[str] = []
 
-    if genai is not None and genai_types is not None:
-        try:
-            client = genai.Client(api_key=api_key)
-            resp = client.models.generate_content(
-                model="gemini-2.5-flash",
-                contents=[
-                    genai_types.Part.from_bytes(data=image_bytes, mime_type=mime_type or "image/png"),
-                    prompt,
-                ],
-                config=genai_types.GenerateContentConfig(
-                    response_mime_type="application/json",
-                    temperature=0.1,
-                ),
-            )
-            parsed = _parse_json_loose(getattr(resp, "text", "") or "")
-            if isinstance(parsed, dict) and parsed.get("elements"):
-                return parsed, "OK (google-genai gemini-2.5-flash)"
-            errors.append("google-genai returned empty or non-JSON elements")
-        except Exception as exc:
-            errors.append(f"google-genai: {str(exc)[:140]}")
+    for model_id in seen_models:
+        if genai is not None and genai_types is not None:
+            try:
+                client = genai.Client(api_key=api_key)
+                resp = client.models.generate_content(
+                    model=model_id,
+                    contents=[
+                        genai_types.Part.from_bytes(data=image_bytes, mime_type=mime_type or "image/png"),
+                        prompt,
+                    ],
+                    config=genai_types.GenerateContentConfig(
+                        response_mime_type="application/json",
+                        temperature=0.1,
+                    ),
+                )
+                parsed = _parse_json_loose(getattr(resp, "text", "") or "")
+                if isinstance(parsed, dict) and parsed.get("elements"):
+                    return parsed, f"OK (google-genai {model_id})"
+                errors.append(f"{model_id} [sdk]: empty elements")
+            except Exception as exc:
+                errors.append(f"{model_id} [sdk]: {str(exc)[:110]}")
 
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}"
-    payload = {
-        "contents": [
-            {
-                "parts": [
-                    {
-                        "inline_data": {
-                            "mime_type": mime_type or "image/png",
-                            "data": base64.b64encode(image_bytes).decode("utf-8"),
-                        }
-                    },
-                    {"text": prompt},
-                ]
-            }
-        ],
-        "generationConfig": {"responseMimeType": "application/json", "temperature": 0.1},
-    }
-    req = urllib.request.Request(
-        url,
-        data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=40) as resp:
-            res_json = json.loads(resp.read().decode("utf-8"))
-        cands = res_json.get("candidates") or []
-        if not cands:
-            errors.append("REST API returned no candidates")
-        else:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_id}:generateContent?key={api_key}"
+        payload = {
+            "contents": [
+                {
+                    "parts": [
+                        {
+                            "inline_data": {
+                                "mime_type": mime_type or "image/png",
+                                "data": base64.b64encode(image_bytes).decode("utf-8"),
+                            }
+                        },
+                        {"text": prompt},
+                    ]
+                }
+            ],
+            "generationConfig": {"responseMimeType": "application/json", "temperature": 0.1},
+        }
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=40) as resp:
+                res_json = json.loads(resp.read().decode("utf-8"))
+            cands = res_json.get("candidates") or []
+            if not cands:
+                errors.append(f"{model_id} [rest]: no candidates")
+                continue
             parts = (cands[0].get("content") or {}).get("parts") or []
             txt = "".join(p.get("text", "") for p in parts if isinstance(p, dict))
             parsed = _parse_json_loose(txt)
             if isinstance(parsed, dict) and parsed.get("elements"):
-                return parsed, "OK (REST gemini-2.5-flash)"
-            errors.append(f"REST JSON parse failed: {txt[:100]}")
-    except urllib.error.HTTPError as http_err:
-        body_err = ""
-        try:
-            body_err = http_err.read().decode("utf-8", errors="ignore")[:160]
-        except Exception:
-            pass
-        errors.append(f"HTTP {http_err.code}: {body_err or http_err.reason}")
-    except Exception as exc:
-        errors.append(f"REST: {str(exc)[:140]}")
+                return parsed, f"OK (REST {model_id})"
+            errors.append(f"{model_id} [rest]: JSON parse failed")
+        except urllib.error.HTTPError as http_err:
+            body_err = ""
+            try:
+                body_err = http_err.read().decode("utf-8", errors="ignore")[:120]
+            except Exception:
+                pass
+            errors.append(f"{model_id} HTTP {http_err.code}: {body_err or http_err.reason}")
+        except Exception as exc:
+            errors.append(f"{model_id} [rest]: {str(exc)[:110]}")
 
-    return None, " | ".join(errors) if errors else "Unknown error"
+    return None, " | ".join(errors[-4:]) if errors else "Unknown error"
 
 
 def _build_two_col_table_fallback() -> tuple[str, list[CloneElement]]:
@@ -319,6 +332,7 @@ def clone_worksheet_exact(
     image_bytes: bytes,
     mime_type: str = "image/png",
     gemini_api_key: str = "",
+    preferred_model: str = "auto",
 ) -> ClonedPageTemplate:
     """Extract editable elements from a sample worksheet image using Gemini with fallback."""
     img = Image.open(io.BytesIO(image_bytes)).convert("RGBA")
@@ -329,7 +343,12 @@ def clone_worksheet_exact(
     source_lbl = "Local Grid Fallback"
 
     if gemini_api_key and gemini_api_key.strip():
-        parsed, diag_msg = _extract_gemini_layout(image_bytes, mime_type, gemini_api_key.strip())
+        parsed, diag_msg = _extract_gemini_layout(
+            image_bytes,
+            mime_type,
+            gemini_api_key.strip(),
+            preferred_model=preferred_model,
+        )
         if isinstance(parsed, dict) and parsed.get("elements"):
             source_lbl = "Gemini Vision Editable Elements"
         else:
