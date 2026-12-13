@@ -19,7 +19,6 @@ try:
         clone_worksheet_exact,
         edit_cloned_element,
         edit_worksheet_with_gemini_prompt,
-        generate_and_verify_standard_packets_with_gemini,
         mutate_cloned_pages,
         render_cloned_pdf,
         render_overlay_guide_png,
@@ -97,10 +96,6 @@ except Exception as _ce_err:
         """Fallback when clone_engine is unavailable."""
         return args[0], f"ไม่สามารถเรียก Gemini ได้ ({_CLONE_ENGINE_IMPORT_ERROR})"
 
-    def generate_and_verify_standard_packets_with_gemini(*args, **kwargs):
-        """Fallback when clone_engine is unavailable."""
-        return None, f"ไม่สามารถเรียก Gemini ได้ ({_CLONE_ENGINE_IMPORT_ERROR})"
-
     def mutate_cloned_pages(*args, **kwargs):
         """Fallback when clone_engine is unavailable."""
         return []
@@ -117,65 +112,70 @@ except Exception as _ce_err:
         """Fallback when clone_engine is unavailable."""
         return "{}"
 
-from worksheet_generator import (
-    DIFFICULTY_PROFILES,
-    FRAME_OPTIONS,
-    GRADE_LEVELS,
-    WorksheetConfig,
-    apply_real_patch_to_pages,
-    build_tpt_listing_kit,
-    build_zip_bundle,
-    discover_available_fonts,
-    generate_packet_data,
-    get_topics_for_grade,
-    rebind_page_to_categories,
-    render_pdf_from_pages,
-    render_square_cover_png,
-    scan_categorized_images,
-    select_4_preview_pages,
-)
 
 try:
-    import fitz  # PyMuPDF
+    from clone_engine import generate_and_verify_standard_packets_with_gemini
 except Exception:
-    fitz = None
+    import urllib.error
+    import urllib.request
 
+    def generate_and_verify_standard_packets_with_gemini(
+        grade_level: str,
+        subject: str,
+        difficulty: str,
+        topic_labels: list[str],
+        total_pages: int,
+        seed: int,
+        api_key: str,
+        preferred_model: str = "auto",
+        available_image_names: list[str] | None = None,
+    ):
+        """Standalone Gemini helper fallback when clone_engine.py has not been updated yet."""
+        if not api_key or not api_key.strip():
+            return None, "ยังไม่ได้ใส่ GEMINI_API_KEY จึงใช้ตัวสร้างโจทย์มาตรฐานในเครื่อง"
 
-st.set_page_config(
-    page_title="Happy Paws Learning — Worksheet Factory",
-    page_icon="🐾",
-    layout="wide",
-)
-
-UPLOAD_TEMP_DIR = Path(tempfile.gettempdir()) / "happy_paws_uploads"
-UPLOAD_TEMP_DIR.mkdir(parents=True, exist_ok=True)
-
-
-def _github_raw_url(repo: str, branch: str, rel_path: str) -> str:
-    """Build a raw GitHub URL for a file in a repository."""
-    clean_rel = rel_path.lstrip("/").replace("\\", "/")
-    return f"https://raw.githubusercontent.com/{repo}/{branch}/{clean_rel}"
-
-
-def _sync_github_assets_to_temp(repo: str, branch: str, token: str | None) -> tuple[int, int]:
-    """Sync image and .ttf font files from a GitHub repository into temporary storage."""
-    api_url = f"https://api.github.com/repos/{repo}/git/trees/{branch}?recursive=1"
-    headers = {"User-Agent": "HappyPawsStreamlitApp"}
-    if token:
-        headers["Authorization"] = f"Bearer {token}"
-
-    req = urllib.request.Request(api_url, headers=headers)
-    with urllib.request.urlopen(req, timeout=20) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
-
-    img_count = 0
-    font_count = 0
-    for node in data.get("tree", []):
-        if node.get("type") != "blob":
-            continue
-        p_str = node.get("path", "")
-        lower_p = p_str.lower()
-        is_asset_img = any(lower_p.startswith(pref) for pref in ("assets/", "images/")) and lower_p.endswith(
+        page_cap = max(1, min(12, int(total_pages)))
+        img_hint = ", ".join((available_image_names or [])[:25]) or "bear, cat, dog, bunny"
+        topics_str = ", ".join(topic_labels) if topic_labels else "Counting and Addition"
+        prompt = (
+            f"Create {page_cap} varied worksheet pages for Grade: {grade_level}, Subject: {subject}, "
+            f"Difficulty: {difficulty}, Topics: {topics_str}, Seed: {seed}, Images: {img_hint}. "
+            "Vary activity presentation even for a single topic and verify answers. "
+            'Return ONLY JSON: {"summary":"...","pages":[{"title":"...","instruction":"...","format_kind":"...","items":[{"prompt":"...","answer":"...","count":3,"num_a":3,"num_b":2}]}]}'
+        )
+        models = (
+            ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3.6-flash"]
+            if not preferred_model or preferred_model == "auto"
+            else [preferred_model, "gemini-3.5-flash-lite", "gemini-3.8-flash"]
+        )
+        last_err = ""
+        for m_id in models:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{m_id}:generateContent?key={api_key.strip()}"
+            payload = {
+                "contents": [{"parts": [{"text": prompt}]}],
+                "generationConfig": {"responseMimeType": "application/json", "temperature": 0.25},
+            }
+            req = urllib.request.Request(
+                url,
+                data=json.dumps(payload).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=35) as resp:
+                    body = json.loads(resp.read().decode("utf-8"))
+                cands = body.get("candidates") or []
+                if cands:
+                    parts = (cands[0].get("content") or {}).get("parts") or []
+                    txt = "".join(p.get("text", "") for p in parts if isinstance(p, dict)).strip()
+                    if txt.startswith("```"):
+                        txt = re.sub(r"^```(?:json)?\s*|\s*```$", "", txt, flags=re.IGNORECASE | re.DOTALL)
+                    parsed = json.loads(txt)
+                    if isinstance(parsed, dict) and isinstance(parsed.get("pages"), list):
+                        return parsed["pages"][:page_cap], f"OK ({m_id}): {parsed.get('summary', 'ตรวจทานแล้ว')}"
+            except Exception as exc:
+                last_err = f"{m_id}: {str(exc)[:90]}"
+        return None, f"เรียก Gemini ไม่สำเร็จ ({last_err or 'fallback'})"
             (".png", ".jpg", ".jpeg", ".webp")
         )
         is_ttf = lower_p.endswith(".ttf")
