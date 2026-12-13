@@ -1,5 +1,6 @@
 import json
 import re
+import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 from typing import Any
@@ -43,79 +44,65 @@ class QAReport:
     checked_items: int = 0
 
 
-def test_and_cache_gemini_connection(api_key: str) -> tuple[bool, str, str]:
-    """ทดสอบการเชื่อมต่อ Gemini API แบบเบาแรง เพื่อเก็บสถานะไว้ใช้ซ้ำโดยไม่ต้องเชื่อมใหม่"""
+def _discover_available_gemini_models(api_key: str) -> list[str]:
+    """ดึงรายชื่อโมเดลที่ API key นี้ใช้งานได้จริงผ่าน ListModels"""
     clean_key = (api_key or "").strip()
     if not clean_key:
-        return False, "", "ยังไม่ได้กรอก GEMINI_API_KEY"
+        return []
 
-    model_name = "gemini-2.5-flash"
+    preferred_order = [
+        "gemini-2.5-flash",
+        "gemini-2.5-flash-lite",
+        "gemini-2.0-flash",
+        "gemini-2.0-flash-lite",
+        "gemini-1.5-flash",
+        "gemini-1.5-pro",
+    ]
+    found: list[str] = []
 
-    if genai is not None and genai_types is not None:
-        try:
-            client = genai.Client(api_key=clean_key)
-            resp = client.models.generate_content(
-                model=model_name,
-                contents="Reply with OK only.",
-                config=genai_types.GenerateContentConfig(temperature=0.0, max_output_tokens=10),
-            )
-            if (resp.text or "").strip():
-                return True, model_name, f"เชื่อมต่อ {model_name} สำเร็จ (แคชการเชื่อมต่อไว้แล้ว)"
-        except Exception as e:
-            err_txt = str(e)
-    else:
-        err_txt = "google-genai SDK not installed"
-
-    # สำรองด้วย REST API
     try:
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={clean_key}"
-        payload = {
-            "contents": [{"parts": [{"text": "Reply with OK only."}]}],
-            "generationConfig": {"temperature": 0.0, "maxOutputTokens": 10},
-        }
-        req = urllib.request.Request(
-            url,
-            data=json.dumps(payload).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
-            method="POST",
-        )
+        url = f"https://generativelanguage.googleapis.com/v1beta/models?key={clean_key}"
+        req = urllib.request.Request(url, headers={"User-Agent": "HappyPawsStreamlitApp"}, method="GET")
         with urllib.request.urlopen(req, timeout=15) as resp:
             raw = json.loads(resp.read().decode("utf-8"))
-        cands = raw.get("candidates") or []
-        if cands:
-            return True, model_name, f"เชื่อมต่อ {model_name} (REST) สำเร็จ (แคชการเชื่อมต่อไว้แล้ว)"
-    except Exception as e2:
-        err_txt = f"{err_txt} | {e2}"
 
-    return False, model_name, f"เชื่อมต่อไม่สำเร็จ: {err_txt}"
+        supported_models: list[str] = []
+        for m in raw.get("models", []):
+            name_raw = str(m.get("name", ""))
+            short_name = name_raw.replace("models/", "", 1).strip()
+            methods = m.get("supportedGenerationMethods") or []
+            if short_name and (not methods or "generateContent" in methods):
+                supported_models.append(short_name)
+
+        for pref in preferred_order:
+            if pref in supported_models and pref not in found:
+                found.append(pref)
+
+        for m_name in supported_models:
+            if "gemini" in m_name.lower() and "embedding" not in m_name.lower() and m_name not in found:
+                found.append(m_name)
+    except Exception:
+        pass
+
+    for pref in preferred_order:
+        if pref not in found:
+            found.append(pref)
+
+    return found
 
 
-def _call_gemini_json(prompt: str, api_key: str, model_name: str = "gemini-2.5-flash") -> dict[str, Any] | None:
-    clean_key = (api_key or "").strip()
-    if not clean_key:
-        return None
+def _post_gemini_rest(model_name: str, api_key: str, prompt: str, json_mode: bool = False) -> str:
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}"
+    gen_cfg: dict[str, Any] = {
+        "temperature": 0.0 if not json_mode else 0.35,
+        "maxOutputTokens": 64 if not json_mode else 1200,
+    }
+    if json_mode:
+        gen_cfg["responseMimeType"] = "application/json"
 
-    if genai is not None and genai_types is not None:
-        try:
-            client = genai.Client(api_key=clean_key)
-            resp = client.models.generate_content(
-                model=model_name,
-                contents=prompt,
-                config=genai_types.GenerateContentConfig(
-                    response_mime_type="application/json",
-                    temperature=0.35,
-                ),
-            )
-            txt = (resp.text or "").strip()
-            if txt:
-                return json.loads(txt)
-        except Exception:
-            pass
-
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={clean_key}"
     payload = {
         "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {"responseMimeType": "application/json", "temperature": 0.35},
+        "generationConfig": gen_cfg,
     }
     req = urllib.request.Request(
         url,
@@ -128,14 +115,91 @@ def _call_gemini_json(prompt: str, api_key: str, model_name: str = "gemini-2.5-f
 
     cands = res_json.get("candidates") or []
     if not cands:
-        return None
+        raise RuntimeError("Empty candidates from Gemini API")
     parts = (cands[0].get("content") or {}).get("parts") or []
-    txt = "".join(p.get("text", "") for p in parts if isinstance(p, dict)).strip()
-    if txt.startswith("```"):
-        txt = txt.strip("`")
-        if txt.startswith("json"):
-            txt = txt[4:].strip()
-    return json.loads(txt) if txt else None
+    return "".join(p.get("text", "") for p in parts if isinstance(p, dict)).strip()
+
+
+def test_and_cache_gemini_connection(api_key: str) -> tuple[bool, str, str]:
+    """ทดสอบและหาโมเดล Gemini ที่ใช้งานได้จริง แล้วแคชไว้ใน session"""
+    clean_key = (api_key or "").strip()
+    if not clean_key:
+        return False, "gemini-2.5-flash", "ยังไม่ได้กรอก GEMINI_API_KEY"
+
+    candidate_models = _discover_available_gemini_models(clean_key)
+    last_err = ""
+
+    for model_name in candidate_models:
+        if genai is not None and genai_types is not None:
+            try:
+                client = genai.Client(api_key=clean_key)
+                resp = client.models.generate_content(
+                    model=model_name,
+                    contents="Reply with OK only.",
+                    config=genai_types.GenerateContentConfig(temperature=0.0, max_output_tokens=10),
+                )
+                if (resp.text or "").strip():
+                    return True, model_name, f"เชื่อมต่อ {model_name} สำเร็จ (แคชการเชื่อมต่อไว้แล้ว)"
+            except Exception as e_sdk:
+                last_err = str(e_sdk)
+
+        try:
+            txt = _post_gemini_rest(model_name, clean_key, "Reply with OK only.", json_mode=False)
+            if txt:
+                return True, model_name, f"เชื่อมต่อ {model_name} สำเร็จ (แคชการเชื่อมต่อไว้แล้ว)"
+        except urllib.error.HTTPError as e_http:
+            last_err = f"HTTP {e_http.code}: {e_http.reason}"
+        except Exception as e_rest:
+            last_err = str(e_rest)
+
+    return False, "gemini-2.5-flash", f"เชื่อมต่อไม่สำเร็จ ({last_err or 'ไม่พบโมเดลที่พร้อมใช้งาน'})"
+
+
+def _call_gemini_json(prompt: str, api_key: str, model_name: str = "gemini-2.5-flash") -> dict[str, Any] | None:
+    clean_key = (api_key or "").strip()
+    if not clean_key:
+        return None
+
+    models_to_try = [model_name] + [m for m in _discover_available_gemini_models(clean_key) if m != model_name]
+
+    for m_try in models_to_try:
+        raw_txt = ""
+        if genai is not None and genai_types is not None:
+            try:
+                client = genai.Client(api_key=clean_key)
+                resp = client.models.generate_content(
+                    model=m_try,
+                    contents=prompt,
+                    config=genai_types.GenerateContentConfig(
+                        response_mime_type="application/json",
+                        temperature=0.35,
+                    ),
+                )
+                raw_txt = (resp.text or "").strip()
+            except Exception:
+                raw_txt = ""
+
+        if not raw_txt:
+            try:
+                raw_txt = _post_gemini_rest(m_try, clean_key, prompt, json_mode=True)
+            except Exception:
+                raw_txt = ""
+
+        if not raw_txt:
+            continue
+
+        cleaned = raw_txt.strip()
+        if cleaned.startswith("```"):
+            cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned, flags=re.IGNORECASE)
+            cleaned = re.sub(r"\s*```$", "", cleaned)
+        try:
+            parsed = json.loads(cleaned)
+            if isinstance(parsed, dict):
+                return parsed
+        except Exception:
+            continue
+
+    return None
 
 
 def _clamp_rgb(rgb_val: Any, fallback: tuple[int, int, int]) -> tuple[int, int, int]:
@@ -295,7 +359,6 @@ def verify_worksheet_packet(pages: list[PageData]) -> QAReport:
             if not ans:
                 errors.append(f"หน้า {p.page_num} ข้อ {idx}: ไม่มีเฉลยคำตอบ")
 
-            # สร้างลายเซ็นโจทย์เพื่อตรวจซ้ำในหน้าเดียวกัน
             if "left_n" in item and "right_n" in item:
                 op_s = str(item.get("op_sym", item.get("kind", "cmp")))
                 ln_v = int(item["left_n"])
@@ -335,7 +398,6 @@ def verify_worksheet_packet(pages: list[PageData]) -> QAReport:
                     warnings.append(f"หน้า {p.page_num} ข้อ {idx}: โจทย์ '{tok_txt}' ซ้ำในหน้าเดียวกัน")
                 seen_signatures.add(tok_txt)
 
-                # ตรวจสมการ x ใน tokens เช่น "3 + [box] = 8" หรือ "2 x 4 ="
                 m_mul = re.match(r"^\s*(\d+)\s*x\s*(\d+)\s*=\s*$", tok_txt)
                 if m_mul:
                     exp_m = str(int(m_mul.group(1)) * int(m_mul.group(2)))
