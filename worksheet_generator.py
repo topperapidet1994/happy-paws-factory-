@@ -163,7 +163,7 @@ def _build_30_topics_for_grade(grade_tag: str) -> dict[str, tuple[str, str, str]
             ("Subtraction Practice to 20", "Start with the first group, take away the second, and write what is left.", "sub_row"),
             ("Grade 2 Math Mixed Review", "Count the pictures in each box and write the number.", "count_box"),
         ]
-    else:  # Grade 3
+    else:
         specs = [
             ("Counting & Arrays (Up to 25)", "Count the pictures in each box and write the number.", "count_box"),
             ("Compare Quantities (>, <, =)", "Compare both sides and write >, <, or = in the middle box.", "compare_sym"),
@@ -210,7 +210,6 @@ GRADE_TOPICS: dict[str, dict[str, tuple[str, str, str]]] = {
     for grade_name, meta in GRADE_LEVELS.items()
 }
 
-# Flat lookup of all 150 math topics across all 5 grades -> (title, instruction, format_kind)
 TOPICS: dict[str, tuple[str, str, str]] = {}
 for _g_topics in GRADE_TOPICS.values():
     TOPICS.update(_g_topics)
@@ -475,17 +474,104 @@ def _row_count_for_grade_and_diff(
     default_even: int = 4,
     default_odd: int = 5,
     variant_index: int = 0,
+    rng: random.Random | None = None,
 ) -> int:
     grade_tag = GRADE_LEVELS.get(cfg.grade_level, GRADE_LEVELS["Kindergarten (Ages 5-6)"])["grade_tag"]
+    jitter = rng.choice([-1, 0, 1]) if rng is not None else 0
     if grade_tag == "Pre-K" or cfg.difficulty == "Easy":
-        return 3 if (variant_index % 2 == 0) else 4
+        base = 3 if (variant_index % 2 == 0) else 4
+        return max(3, min(5, base + jitter))
     if cfg.difficulty == "Challenge" or grade_tag in ("Grade 2", "Grade 3"):
-        return 5 if (variant_index % 2 == 0) else 6
-    return default_even if (variant_index % 2 == 0) else default_odd
+        base = 5 if (variant_index % 2 == 0) else 6
+        return max(4, min(6, base + jitter))
+    base = default_even if (variant_index % 2 == 0) else default_odd
+    return max(3, min(6, base + jitter))
 
 
 def _clean_label(raw: str) -> str:
     return raw.replace("_", " ").replace("-", " ").strip().title() or "Item"
+
+
+def _build_expr_item(
+    kind: str,
+    idx: int,
+    src: tuple[str, str | None],
+    low: int,
+    high: int,
+    variant_index: int,
+    rng: random.Random,
+) -> dict:
+    n1 = rng.randint(low, max(low + 2, high))
+    n2 = rng.randint(1, max(2, min(8, high // 2)))
+    n3 = rng.randint(1, 4)
+
+    if kind == "step_one_more":
+        expr = f"{n1}  +  1  ="
+        ans = str(n1 + 1)
+    elif kind == "step_one_less":
+        base_v = max(2, n1)
+        expr = f"{base_v}  -  1  ="
+        ans = str(base_v - 1)
+    elif kind == "missing_before":
+        target_n = max(2, n1)
+        expr = f"[ ? ]  ,  {target_n}"
+        ans = str(target_n - 1)
+    elif kind == "missing_after":
+        expr = f"{n1}  ,  [ ? ]"
+        ans = str(n1 + 1)
+    elif kind == "num_step_add":
+        expr = f"{n1}  +  {n2}  ="
+        ans = str(n1 + n2)
+    elif kind == "num_step_sub":
+        hi_v = max(n1, n2 + 1)
+        expr = f"{hi_v}  -  {n2}  ="
+        ans = str(hi_v - n2)
+    elif kind == "missing_add_part":
+        total_v = n1 + n2
+        expr = f"{n1}  +  [ ? ]  =  {total_v}"
+        ans = str(n2)
+    elif kind == "missing_sub_part":
+        hi_v = max(n1 + n2, n2 + 2)
+        rem_v = hi_v - n2
+        expr = f"{hi_v}  -  [ ? ]  =  {rem_v}"
+        ans = str(n2)
+    elif kind == "triple_add":
+        expr = f"{n1} + {n2} + {n3} ="
+        ans = str(n1 + n2 + n3)
+    elif kind == "skip_count_2":
+        s0 = rng.randint(1, 10) * 2
+        expr = f"{s0} , {s0 + 2} , [ ? ]"
+        ans = str(s0 + 4)
+    elif kind == "skip_count_5":
+        s0 = rng.randint(1, 6) * 5
+        expr = f"{s0} , {s0 + 5} , [ ? ]"
+        ans = str(s0 + 10)
+    elif kind == "skip_count_10":
+        s0 = rng.randint(1, 4) * 10
+        expr = f"{s0} , {s0 + 10} , [ ? ]"
+        ans = str(s0 + 20)
+    elif kind == "even_odd":
+        val_eo = rng.randint(low, max(low + 5, high + 3))
+        expr = f"Number: {val_eo}  (EVEN / ODD)"
+        ans = "EVEN" if val_eo % 2 == 0 else "ODD"
+    elif kind == "add_sub_mix":
+        hi_mix = n1 + n2
+        sub_part = rng.randint(1, max(1, hi_mix - 1))
+        expr = f"{n1} + {n2} - {sub_part} ="
+        ans = str(hi_mix - sub_part)
+    else:
+        g_cnt = rng.randint(2, 5)
+        per_g = rng.randint(1, max(2, min(6, high // 2)))
+        expr = f"{g_cnt} groups of {per_g} ="
+        ans = str(g_cnt * per_g)
+
+    return {
+        "idx": idx,
+        "kind": kind,
+        "src": src,
+        "expr": expr,
+        "answer": ans,
+    }
 
 
 def generate_single_page_data(
@@ -495,6 +581,7 @@ def generate_single_page_data(
     pool: list[Path],
     rng: random.Random,
     variant_index: int = 0,
+    secondary_topics: list[str] | None = None,
 ) -> PageData:
     base_title, base_inst, kind = TOPICS.get(
         topic,
@@ -504,18 +591,18 @@ def generate_single_page_data(
     chosen_title_base = f"Math ({grade_tag}): {base_title}"
     chosen_inst = f"{base_inst} ({grade_tag})"
 
-    accent, tint = PALETTES[(page_num - 1 + variant_index + rng.randint(0, 3)) % len(PALETTES)]
+    accent, tint = PALETTES[rng.randrange(len(PALETTES))]
     badge = pick_unique_sources(1, rng, pool)[0]
     low, high = _number_range(cfg)
-    layout_id = page_num * 3 + variant_index + rng.randint(0, 5)
+    layout_id = rng.randint(0, 9999)
 
     title_variants = [
         chosen_title_base,
-        f"{chosen_title_base} — Set {variant_index + 1}",
-        f"{chosen_title_base} (Practice {page_num})",
+        f"{chosen_title_base} — Set {rng.randint(2, 9)}",
+        f"{chosen_title_base} (Page {page_num})",
         f"{chosen_title_base} • {cfg.difficulty}",
     ]
-    chosen_title = title_variants[variant_index % len(title_variants)] if variant_index > 0 else chosen_title_base
+    chosen_title = title_variants[rng.randrange(len(title_variants))] if variant_index > 0 else chosen_title_base
 
     page = PageData(
         page_num=page_num,
@@ -536,10 +623,10 @@ def generate_single_page_data(
             grid_shapes = [(3, 3), (3, 4), (4, 3)]
         else:
             grid_shapes = [(3, 3), (2, 4), (2, 3), (3, 2)]
-        rows, cols = grid_shapes[(page_num + variant_index) % len(grid_shapes)]
+        rows, cols = rng.choice(grid_shapes)
         n = rows * cols
         srcs = pick_unique_sources(n, rng, pool)
-        page.extra = {"rows": rows, "cols": cols}
+        page.extra = {"rows": rows, "cols": cols, "box_flip": rng.choice([True, False])}
         used_counts: list[int] = []
         for i in range(n):
             cnt = rng.randint(low, high)
@@ -551,14 +638,12 @@ def generate_single_page_data(
             page.items.append({"idx": i + 1, "src": srcs[i], "count": cnt, "answer": str(cnt)})
 
     elif kind == "compare_sym":
-        rows = _row_count_for_grade_and_diff(cfg, default_even=4, default_odd=5, variant_index=page_num + variant_index)
+        rows = _row_count_for_grade_and_diff(cfg, default_even=4, default_odd=5, variant_index=variant_index, rng=rng)
         srcs = pick_unique_sources(rows * 2, rng, pool)
         for i in range(rows):
             ln = rng.randint(low, high)
             rn = rng.randint(low, high)
-            if i == 0 and ln == rn:
-                rn = min(25, ln + 1)
-            elif cfg.difficulty == "Challenge" and i == rows - 1:
+            if rng.random() < 0.25:
                 rn = ln
             sym = ">" if ln > rn else ("<" if ln < rn else "=")
             page.items.append({
@@ -571,12 +656,13 @@ def generate_single_page_data(
             })
 
     elif kind == "match_num":
-        rows = _row_count_for_grade_and_diff(cfg, default_even=4, default_odd=5, variant_index=page_num + variant_index + 1)
+        rows = _row_count_for_grade_and_diff(cfg, default_even=4, default_odd=5, variant_index=variant_index, rng=rng)
         srcs = pick_unique_sources(rows, rng, pool)
-        pool_nums = list(range(low, max(high, low + rows + 2) + 1))
+        pool_nums = list(range(low, max(high, low + rows + 3) + 1))
         true_nums = rng.sample(pool_nums, min(rows, len(pool_nums)))
         right_nums = list(true_nums)
-        rng.shuffle(right_nums)
+        while len(right_nums) > 1 and right_nums == true_nums:
+            rng.shuffle(right_nums)
         page.extra = {"right_nums": right_nums}
         for i in range(rows):
             page.items.append({
@@ -587,15 +673,15 @@ def generate_single_page_data(
             })
 
     elif kind in ("pick_max", "pick_min"):
-        rows = _row_count_for_grade_and_diff(cfg, default_even=4, default_odd=5, variant_index=page_num + variant_index)
+        rows = _row_count_for_grade_and_diff(cfg, default_even=4, default_odd=5, variant_index=variant_index, rng=rng)
         srcs = pick_unique_sources(rows * 2, rng, pool)
-        ask_max = (kind == "pick_max")
-        page.extra = {"ask_max": ask_max}
         for i in range(rows):
-            a, b = rng.sample(range(low, max(high, low + 4) + 1), 2)
-            ans = max(a, b) if ask_max else min(a, b)
+            a, b = rng.sample(range(low, max(high, low + 5) + 1), 2)
+            row_ask_max = (kind == "pick_max") if rng.random() < 0.65 else (kind != "pick_max")
+            ans = max(a, b) if row_ask_max else min(a, b)
             page.items.append({
                 "idx": i + 1,
+                "ask_max": row_ask_max,
                 "left_src": srcs[2 * i],
                 "right_src": srcs[2 * i + 1],
                 "left_n": a,
@@ -603,66 +689,66 @@ def generate_single_page_data(
                 "answer": str(ans),
             })
 
-    elif kind == "add_row":
+    elif kind in ("add_row", "sub_row", "double_add"):
         g = GRADE_LEVELS.get(cfg.grade_level, GRADE_LEVELS["Kindergarten (Ages 5-6)"])
         d = DIFFICULTY_PROFILES.get(cfg.difficulty, DIFFICULTY_PROFILES["Medium"])
         max_sum = min(25, max(4, int(round(g["max_add"] * d["scale"]))))
-        rows = _row_count_for_grade_and_diff(cfg, default_even=4, default_odd=5, variant_index=page_num + variant_index + 1)
+        rows = _row_count_for_grade_and_diff(cfg, default_even=4, default_odd=5, variant_index=variant_index, rng=rng)
         srcs = pick_unique_sources(rows * 2, rng, pool)
         for i in range(rows):
-            a = rng.randint(1, max(2, max_sum // 2))
-            b = rng.randint(1, max(2, max_sum - a))
-            page.items.append({
-                "idx": i + 1,
-                "left_src": srcs[2 * i],
-                "right_src": srcs[2 * i + 1],
-                "left_n": a,
-                "right_n": b,
-                "answer": str(a + b),
-            })
+            row_kind = kind
+            if secondary_topics and rng.random() < 0.35:
+                cand_k = TOPICS[rng.choice(secondary_topics)][2]
+                if cand_k in ("add_row", "sub_row", "double_add"):
+                    row_kind = cand_k
 
-    elif kind == "sub_row":
-        rows = _row_count_for_grade_and_diff(cfg, default_even=4, default_odd=5, variant_index=page_num + variant_index + 1)
-        srcs = pick_unique_sources(rows * 2, rng, pool)
-        for i in range(rows):
-            total = rng.randint(max(3, low + 1), max(4, high))
-            take = rng.randint(1, max(1, total - 1))
-            page.items.append({
-                "idx": i + 1,
-                "left_src": srcs[2 * i],
-                "right_src": srcs[2 * i + 1],
-                "left_n": total,
-                "right_n": take,
-                "answer": str(total - take),
-            })
-
-    elif kind == "double_add":
-        rows = _row_count_for_grade_and_diff(cfg, default_even=4, default_odd=5, variant_index=page_num + variant_index)
-        srcs = pick_unique_sources(rows, rng, pool)
-        half_cap = max(2, min(12, high // 2))
-        for i in range(rows):
-            a = rng.randint(1, half_cap)
-            page.items.append({
-                "idx": i + 1,
-                "left_src": srcs[i],
-                "right_src": srcs[i],
-                "left_n": a,
-                "right_n": a,
-                "answer": str(a * 2),
-            })
+            if row_kind == "sub_row":
+                total = rng.randint(max(3, low + 1), max(4, high))
+                take = rng.randint(1, max(1, total - 1))
+                page.items.append({
+                    "idx": i + 1,
+                    "op_sym": "-",
+                    "box_hint": "Left",
+                    "left_src": srcs[2 * i],
+                    "right_src": srcs[2 * i + 1],
+                    "left_n": total,
+                    "right_n": take,
+                    "answer": str(total - take),
+                })
+            elif row_kind == "double_add":
+                half_cap = max(2, min(12, high // 2))
+                a = rng.randint(1, half_cap)
+                page.items.append({
+                    "idx": i + 1,
+                    "op_sym": "+",
+                    "box_hint": "Sum",
+                    "left_src": srcs[2 * i],
+                    "right_src": srcs[2 * i + 1],
+                    "left_n": a,
+                    "right_n": a,
+                    "answer": str(a * 2),
+                })
+            else:
+                a = rng.randint(1, max(2, max_sum // 2))
+                b = rng.randint(1, max(2, max_sum - a))
+                page.items.append({
+                    "idx": i + 1,
+                    "op_sym": "+",
+                    "box_hint": "Sum",
+                    "left_src": srcs[2 * i],
+                    "right_src": srcs[2 * i + 1],
+                    "left_n": a,
+                    "right_n": b,
+                    "answer": str(a + b),
+                })
 
     elif kind == "pattern_abc":
-        rows = _row_count_for_grade_and_diff(cfg, default_even=4, default_odd=5, variant_index=page_num + variant_index + 1)
+        rows = _row_count_for_grade_and_diff(cfg, default_even=4, default_odd=5, variant_index=variant_index, rng=rng)
         srcs = pick_unique_sources(rows * 3, rng, pool)
         labels = ["A", "B", "C"]
         for i in range(rows):
             a, b, c_dist = srcs[3 * i], srcs[3 * i + 1], srcs[3 * i + 2]
-            if cfg.difficulty == "Easy":
-                ptype = 0
-            elif cfg.difficulty == "Challenge":
-                ptype = (i + variant_index + 1) % 3
-            else:
-                ptype = (i + variant_index) % 3
+            ptype = rng.randrange(3) if cfg.difficulty != "Easy" else rng.randrange(2)
             if ptype == 0:
                 seq, correct = [a, b, a, b], a
             elif ptype == 1:
@@ -688,9 +774,8 @@ def generate_single_page_data(
         page.extra = {"legend": legend}
         num_q = 4 if cfg.difficulty == "Easy" else 6
         for idx in range(num_q):
-            l1 = legend[(idx + variant_index) % 3]
-            l2 = legend[(idx + variant_index + 1) % 3]
-            is_add = True if cfg.difficulty == "Easy" else ((idx + variant_index) % 2 == 0)
+            l1, l2 = rng.sample(legend, 2)
+            is_add = True if cfg.difficulty == "Easy" else rng.choice([True, False])
             if not is_add and l1["val"] < l2["val"]:
                 l1, l2 = l2, l1
             ans = (l1["val"] + l2["val"]) if is_add else (l1["val"] - l2["val"])
@@ -703,10 +788,11 @@ def generate_single_page_data(
             })
 
     elif kind == "match_pair":
-        rows = _row_count_for_grade_and_diff(cfg, default_even=4, default_odd=5, variant_index=page_num + variant_index)
+        rows = _row_count_for_grade_and_diff(cfg, default_even=4, default_odd=5, variant_index=variant_index, rng=rng)
         left_srcs = pick_unique_sources(rows, rng, pool)
         right_srcs = list(left_srcs)
-        rng.shuffle(right_srcs)
+        while len(right_srcs) > 1 and right_srcs == left_srcs:
+            rng.shuffle(right_srcs)
         page.extra = {"right_srcs": right_srcs}
         for i in range(rows):
             target_pos = right_srcs.index(left_srcs[i])
@@ -717,95 +803,18 @@ def generate_single_page_data(
                 "answer": f"{i + 1}->{target_pos + 1}",
             })
 
-    elif kind in (
-        "step_one_more",
-        "step_one_less",
-        "missing_before",
-        "missing_after",
-        "num_step_add",
-        "num_step_sub",
-        "missing_add_part",
-        "missing_sub_part",
-        "triple_add",
-        "skip_count_2",
-        "skip_count_5",
-        "skip_count_10",
-        "even_odd",
-        "add_sub_mix",
-        "mul_groups",
-    ):
-        rows = _row_count_for_grade_and_diff(cfg, default_even=4, default_odd=5, variant_index=page_num + variant_index)
+    else:
+        rows = _row_count_for_grade_and_diff(cfg, default_even=4, default_odd=5, variant_index=variant_index, rng=rng)
         srcs = pick_unique_sources(rows, rng, pool)
+        expr_pool = [kind]
+        if secondary_topics:
+            for st_key in secondary_topics:
+                st_kind = TOPICS[st_key][2]
+                if st_kind not in ("count_box", "compare_sym", "match_num", "pick_max", "pick_min", "pattern_abc", "value_grid", "match_pair"):
+                    expr_pool.append(st_kind)
         for i in range(rows):
-            n1 = rng.randint(low, max(low + 2, high))
-            n2 = rng.randint(1, max(2, min(8, high // 2)))
-            n3 = rng.randint(1, 4)
-
-            if kind == "step_one_more":
-                expr = f"{n1}  +  1  ="
-                ans = str(n1 + 1)
-            elif kind == "step_one_less":
-                base_v = max(2, n1)
-                expr = f"{base_v}  -  1  ="
-                ans = str(base_v - 1)
-            elif kind == "missing_before":
-                target_n = max(2, n1)
-                expr = f"[ ? ]  ,  {target_n}"
-                ans = str(target_n - 1)
-            elif kind == "missing_after":
-                expr = f"{n1}  ,  [ ? ]"
-                ans = str(n1 + 1)
-            elif kind == "num_step_add":
-                expr = f"{n1}  +  {n2}  ="
-                ans = str(n1 + n2)
-            elif kind == "num_step_sub":
-                hi_v = max(n1, n2 + 1)
-                expr = f"{hi_v}  -  {n2}  ="
-                ans = str(hi_v - n2)
-            elif kind == "missing_add_part":
-                total_v = n1 + n2
-                expr = f"{n1}  +  [ ? ]  =  {total_v}"
-                ans = str(n2)
-            elif kind == "missing_sub_part":
-                hi_v = max(n1 + n2, n2 + 2)
-                rem_v = hi_v - n2
-                expr = f"{hi_v}  -  [ ? ]  =  {rem_v}"
-                ans = str(n2)
-            elif kind == "triple_add":
-                expr = f"{n1} + {n2} + {n3} ="
-                ans = str(n1 + n2 + n3)
-            elif kind == "skip_count_2":
-                s0 = (i + 1 + variant_index) * 2
-                expr = f"{s0} , {s0 + 2} , [ ? ]"
-                ans = str(s0 + 4)
-            elif kind == "skip_count_5":
-                s0 = (i + 1 + variant_index) * 5
-                expr = f"{s0} , {s0 + 5} , [ ? ]"
-                ans = str(s0 + 10)
-            elif kind == "skip_count_10":
-                s0 = (i + 1 + variant_index) * 10
-                expr = f"{s0} , {s0 + 10} , [ ? ]"
-                ans = str(s0 + 20)
-            elif kind == "even_odd":
-                val_eo = n1 + i
-                expr = f"Number: {val_eo}  (EVEN / ODD)"
-                ans = "EVEN" if val_eo % 2 == 0 else "ODD"
-            elif kind == "add_sub_mix":
-                hi_mix = n1 + n2 + n3
-                expr = f"{n1} + {n2} - {n3} ="
-                ans = str(n1 + n2 - n3 if (n1 + n2 - n3) >= 0 else hi_mix)
-            else:  # mul_groups
-                g_cnt = rng.randint(2, 5)
-                per_g = rng.randint(1, max(2, min(6, high // 2)))
-                expr = f"{g_cnt} groups of {per_g} ="
-                ans = str(g_cnt * per_g)
-
-            page.items.append({
-                "idx": i + 1,
-                "src": srcs[i],
-                "expr": expr,
-                "answer": ans,
-            })
+            row_kind = rng.choice(expr_pool) if len(expr_pool) > 1 else kind
+            page.items.append(_build_expr_item(row_kind, i + 1, srcs[i], low, high, variant_index, rng))
 
     return page
 
@@ -816,7 +825,7 @@ def generate_packet_data(cfg: WorksheetConfig, categories_map: dict[str, list[Pa
     grade_map = get_topics_for_grade(cfg.grade_level)
     valid_grade_keys = list(grade_map.keys())
     active_topics = [t for t in cfg.selected_topics if t in grade_map] or valid_grade_keys
-    total_pages = max(4, min(40, int(cfg.total_pages)))
+    total_pages = max(1, min(100, int(cfg.total_pages)))
 
     topic_seq: list[tuple[str, int]] = []
     topic_counts: dict[str, int] = {}
@@ -831,7 +840,7 @@ def generate_packet_data(cfg: WorksheetConfig, categories_map: dict[str, list[Pa
             for v_i in range(per_topic):
                 topic_seq.append((t, v_i))
         while len(topic_seq) < total_pages:
-            t_next = active_topics[len(topic_seq) % len(active_topics)]
+            t_next = rng.choice(active_topics)
             v_next = topic_counts.get(t_next, 0)
             topic_seq.append((t_next, v_next))
             topic_counts[t_next] = v_next + 1
@@ -852,6 +861,7 @@ def generate_packet_data(cfg: WorksheetConfig, categories_map: dict[str, list[Pa
             pool,
             rng,
             variant_index=topic_seq[p_idx][1],
+            secondary_topics=[t for t in active_topics if t != topic_seq[p_idx][0]],
         )
         for p_idx in range(total_pages)
     ]
@@ -1005,23 +1015,23 @@ def apply_real_patch_to_pages(
             b_val = a_val + 1 if a_val < 25 else a_val - 1
         item["left_n"] = a_val
         item["right_n"] = b_val
-        ask_max = target_page.extra.get("ask_max", kind == "pick_max")
+        ask_max = item.get("ask_max", target_page.extra.get("ask_max", kind == "pick_max"))
         item["answer"] = str(max(a_val, b_val) if ask_max else min(a_val, b_val))
         return updated, f"แก้หน้า {page_num} ข้อ {item_num} เป็น {a_val} กับ {b_val} (คำตอบ {item['answer']}) แล้ว"
 
-    if kind in ("add_row", "double_add"):
+    if kind in ("add_row", "sub_row", "double_add"):
+        op_s = item.get("op_sym", "-" if kind == "sub_row" else "+")
+        if op_s == "-":
+            if a_val <= b_val:
+                a_val = b_val + 1
+            item["left_n"] = a_val
+            item["right_n"] = b_val
+            item["answer"] = str(a_val - b_val)
+            return updated, f"แก้โจทย์ลบหน้า {page_num} ข้อ {item_num} เป็น {a_val} - {b_val} = {a_val - b_val} แล้ว"
         item["left_n"] = a_val
         item["right_n"] = b_val
         item["answer"] = str(a_val + b_val)
         return updated, f"แก้โจทย์บวกหน้า {page_num} ข้อ {item_num} เป็น {a_val} + {b_val} = {a_val + b_val} แล้ว"
-
-    if kind == "sub_row":
-        if a_val <= b_val:
-            a_val = b_val + 1
-        item["left_n"] = a_val
-        item["right_n"] = b_val
-        item["answer"] = str(a_val - b_val)
-        return updated, f"แก้โจทย์ลบหน้า {page_num} ข้อ {item_num} เป็น {a_val} - {b_val} = {a_val - b_val} แล้ว"
 
     item["answer"] = str(a_val)
     return updated, f"อัปเดตหน้า {page_num} ข้อ {item_num} เรียบร้อยแล้ว"
@@ -1107,6 +1117,7 @@ def draw_animal_cluster(
     w: float,
     h: float,
     count: int,
+    jitter_seed: int = 0,
 ):
     if count <= 0 or w <= 4 or h <= 4:
         return
@@ -1124,15 +1135,32 @@ def draw_animal_cluster(
     slot_w = max(2.0, (w - gap_x * (cols - 1)) / cols)
     slot_h = max(2.0, (h - gap_y * (rows - 1)) / rows)
 
-    for idx in range(count):
-        r, col = divmod(idx, cols)
-        items_in_row = min(cols, count - r * cols)
-        row_w = items_in_row * slot_w + max(0, items_in_row - 1) * gap_x
-        row_x = x + (w - row_w) / 2.0
-        ix = row_x + col * (slot_w + gap_x)
-        iy = y + h - (r + 1) * slot_h - r * gap_y
-        draw_animal_image(c, src, ix, iy, slot_w, slot_h)
-
+    slot_indices = list(range(rows * cols))
+    if jitter_seed % 2 == 1:
+        rng_local = random.Random(jitter_seed)
+        positions = []
+        for idx in range(count):
+            r, col = divmod(idx, cols)
+            items_in_row = min(cols, count - r * cols)
+            row_w = items_in_row * slot_w + max(0, items_in_row - 1) * gap_x
+            row_x = x + (w - row_w) / 2.0
+            ix = row_x + col * (slot_w + gap_x)
+            iy = y + h - (r + 1) * slot_h - r * gap_y
+            jx = rng_local.uniform(-1.5, 1.5)
+            jy = rng_local.uniform(-1.5, 1.5)
+            positions.append((ix + jx, iy + jy))
+        for px, py in positions:
+            draw_animal_image(c, src, px, py, slot_w, slot_h)
+    else:
+        for idx in range(count):
+            r, col = divmod(idx, cols)
+            items_in_row = min(cols, count - r * cols)
+            row_w = items_in_row * slot_w + max(0, items_in_row - 1) * gap_x
+            row_x = x + (w - row_w) / 2.0
+            ix = row_x + col * (slot_w + gap_x)
+            iy = y + h - (r + 1) * slot_h - r * gap_y
+            draw_animal_image(c, src, ix, iy, slot_w, slot_h)
+    _ = slot_indices
     c.restoreState()
 
 
@@ -1291,6 +1319,7 @@ def render_page_items(
     if kind == "count_box":
         rows = page.extra.get("rows", 3)
         cols = page.extra.get("cols", 3)
+        box_flip = page.extra.get("box_flip", False)
         gap = 6.5
         cw = (w - gap * (cols - 1)) / cols
         ch = (h - gap * (rows - 1)) / rows
@@ -1311,13 +1340,28 @@ def render_page_items(
             bw = min(52.0, cw * 0.42)
             bh = min(24.0, ch * 0.17)
             bx = cx + (cw - bw) / 2.0
-            by = cy + 5.0
-            draw_answer_box(c, bx, by, bw, bh, accent, "Answer", overlay_answer=item["answer"] if is_answer_overlay else None)
+            if box_flip and (idx % 2 == 1):
+                by = cy + ch - bh - 15.0
+                draw_answer_box(c, bx, by, bw, bh, accent, "Answer", overlay_answer=item["answer"] if is_answer_overlay else None)
+                img_top = by - 6.0
+                img_bot = cy + 6.0
+            else:
+                by = cy + 5.0
+                draw_answer_box(c, bx, by, bw, bh, accent, "Answer", overlay_answer=item["answer"] if is_answer_overlay else None)
+                img_top = cy + ch - 15.0
+                img_bot = by + bh + 10.0
 
-            img_top = cy + ch - 15.0
-            img_bot = by + bh + 10.0
             img_h = max(16.0, img_top - img_bot)
-            draw_animal_cluster(c, item["src"], cx + 6, img_bot, cw - 12, img_h, item["count"])
+            draw_animal_cluster(
+                c,
+                item["src"],
+                cx + 6,
+                img_bot,
+                cw - 12,
+                img_h,
+                item["count"],
+                jitter_seed=page.layout_id + idx,
+            )
             c.restoreState()
 
     elif kind == "compare_sym":
@@ -1343,8 +1387,8 @@ def render_page_items(
             right_w = max(24.0, (x + w - 6) - right_x)
             inner_y = ry + 5
             inner_h = max(16.0, rh - 10)
-            draw_animal_cluster(c, item["left_src"], left_x, inner_y, left_w, inner_h, item["left_n"])
-            draw_animal_cluster(c, item["right_src"], right_x, inner_y, right_w, inner_h, item["right_n"])
+            draw_animal_cluster(c, item["left_src"], left_x, inner_y, left_w, inner_h, item["left_n"], jitter_seed=page.layout_id + idx * 2)
+            draw_animal_cluster(c, item["right_src"], right_x, inner_y, right_w, inner_h, item["right_n"], jitter_seed=page.layout_id + idx * 2 + 1)
             c.restoreState()
 
     elif kind == "match_num":
@@ -1362,7 +1406,7 @@ def render_page_items(
             c.setFillColor(colors.white if idx % 2 == 0 else tint)
             c.setLineWidth(1.1)
             c.roundRect(x, ry, left_w, rh, radius=7, stroke=1, fill=1)
-            draw_animal_cluster(c, item["src"], x + 6, ry + 5, left_w - 12, max(16.0, rh - 10), item["count"])
+            draw_animal_cluster(c, item["src"], x + 6, ry + 5, left_w - 12, max(16.0, rh - 10), item["count"], jitter_seed=page.layout_id + idx)
 
             rx = x + w - right_w
             ny = ry + (rh - num_box_h) / 2.0
@@ -1395,7 +1439,6 @@ def render_page_items(
         rows = len(page.items)
         gap = 6.5
         rh = (h - gap * (rows - 1)) / rows
-        ask_max = page.extra.get("ask_max", kind == "pick_max")
         for idx, item in enumerate(page.items):
             ry = top_y - (idx + 1) * rh - idx * gap
             c.saveState()
@@ -1417,9 +1460,10 @@ def render_page_items(
             groups_w = max(40.0, (ans_bx - 10) - (x + 8))
             half_w = (groups_w - 10) / 2.0
 
-            draw_animal_cluster(c, item["left_src"], x + 8, img_bot, half_w, img_h, item["left_n"])
-            draw_animal_cluster(c, item["right_src"], x + 8 + half_w + 10, img_bot, half_w, img_h, item["right_n"])
+            draw_animal_cluster(c, item["left_src"], x + 8, img_bot, half_w, img_h, item["left_n"], jitter_seed=page.layout_id + idx * 2)
+            draw_animal_cluster(c, item["right_src"], x + 8 + half_w + 10, img_bot, half_w, img_h, item["right_n"], jitter_seed=page.layout_id + idx * 2 + 1)
 
+            ask_max = item.get("ask_max", page.extra.get("ask_max", kind == "pick_max"))
             c.setFillColor(accent)
             c.setFont("Helvetica-Bold", 8.0)
             prompt_txt = (
@@ -1434,10 +1478,10 @@ def render_page_items(
         rows = len(page.items)
         gap = 6.5
         rh = (h - gap * (rows - 1)) / rows
-        op_sym = "-" if kind == "sub_row" else "+"
-        box_hint = "Left" if kind == "sub_row" else "Sum"
         for idx, item in enumerate(page.items):
             ry = top_y - (idx + 1) * rh - idx * gap
+            op_sym = item.get("op_sym", "-" if kind == "sub_row" else "+")
+            box_hint = item.get("box_hint", "Left" if op_sym == "-" else "Sum")
             c.saveState()
             c.setStrokeColor(accent)
             c.setFillColor(colors.white if idx % 2 == 0 else tint)
@@ -1458,9 +1502,9 @@ def render_page_items(
             part_w = max(16.0, (usable_w - 18) / 2.0)
             inner_y = ry + 5
             inner_h = max(16.0, rh - 10)
-            draw_animal_cluster(c, item["left_src"], x + 8, inner_y, part_w, inner_h, item["left_n"])
+            draw_animal_cluster(c, item["left_src"], x + 8, inner_y, part_w, inner_h, item["left_n"], jitter_seed=page.layout_id + idx * 2)
             c.drawCentredString(x + 8 + part_w + 9, ry + rh / 2.0 - 5, op_sym)
-            draw_animal_cluster(c, item["right_src"], x + 8 + part_w + 18, inner_y, part_w, inner_h, item["right_n"])
+            draw_animal_cluster(c, item["right_src"], x + 8 + part_w + 18, inner_y, part_w, inner_h, item["right_n"], jitter_seed=page.layout_id + idx * 2 + 1)
             c.restoreState()
 
     elif kind == "pattern_abc":
@@ -1604,6 +1648,7 @@ def render_page_items(
         rh = (h - gap * (rows - 1)) / rows
         for idx, item in enumerate(page.items):
             ry = top_y - (idx + 1) * rh - idx * gap
+            row_kind = item.get("kind", kind)
             c.saveState()
             c.setStrokeColor(accent)
             c.setFillColor(colors.white if idx % 2 == 0 else tint)
@@ -1617,7 +1662,7 @@ def render_page_items(
             icon_sz = min(44.0, rh - 12)
             draw_animal_image(c, item["src"], x + 22, ry + (rh - icon_sz) / 2.0, icon_sz, icon_sz)
 
-            bw = 74.0 if kind == "even_odd" else 56.0
+            bw = 74.0 if row_kind == "even_odd" else 56.0
             bh = min(28.0, rh * 0.30)
             bx = x + w - bw - 10
             by = ry + (rh - bh) / 2.0
@@ -1681,6 +1726,18 @@ def _draw_outlined_text(
     draw.text((x, y), text, font=font, fill=fill)
 
 
+def _fit_font_to_width(text: str, max_width: int, start_size: int, bold: bool = True):
+    sz = start_size
+    while sz >= 28:
+        f = _load_pil_font(sz, bold=bold)
+        bbox = f.getbbox(text)
+        tw = bbox[2] - bbox[0]
+        if tw <= max_width:
+            return f
+        sz -= 4
+    return _load_pil_font(28, bold=bold)
+
+
 def render_square_cover_png(
     cfg: WorksheetConfig,
     pages: list[PageData],
@@ -1688,10 +1745,10 @@ def render_square_cover_png(
     categories_map: dict[str, list[Path]],
     size_px: int = 1200,
 ) -> bytes:
-    bg_top = (152, 219, 134)
-    bg_bot = (118, 198, 106)
+    bg_top = (146, 218, 128)
+    bg_bot = (104, 190, 96)
     ink_dark = (22, 36, 48)
-    teal_title = (11, 136, 130)
+    teal_title = (9, 126, 122)
     crimson_badge = (214, 38, 62)
     amber_badge = (250, 196, 25)
     white = (255, 255, 255)
@@ -1704,71 +1761,72 @@ def render_square_cover_png(
         col = tuple(int(bg_top[i] * (1 - t) + bg_bot[i] * t) for i in range(3))
         draw.line([(0, y), (size_px, y)], fill=col)
 
-    cx0, cy0 = size_px // 2, 430
+    cx0, cy0 = size_px // 2, 540
     for ray_i in range(12):
-        ang = math.radians(ray_i * 30 + 12)
-        x_end = int(cx0 + math.cos(ang) * 1100)
-        y_end = int(cy0 + math.sin(ang) * 1100)
-        x_end2 = int(cx0 + math.cos(ang + 0.14) * 1100)
-        y_end2 = int(cy0 + math.sin(ang + 0.14) * 1100)
-        draw.polygon([(cx0, cy0), (x_end, y_end), (x_end2, y_end2)], fill=(172, 232, 152))
-
-    font_main_title = _load_pil_font(74, bold=True)
-    font_sub_title = _load_pil_font(62, bold=True)
-    font_noprep = _load_pil_font(34, bold=True)
-    font_pages_num = _load_pil_font(44, bold=True)
-    font_pages_lbl = _load_pil_font(28, bold=True)
-    font_brand = _load_pil_font(46, bold=True)
+        ang = math.radians(ray_i * 30 + 10)
+        x_end = int(cx0 + math.cos(ang) * 1200)
+        y_end = int(cy0 + math.sin(ang) * 1200)
+        x_end2 = int(cx0 + math.cos(ang + 0.14) * 1200)
+        y_end2 = int(cy0 + math.sin(ang + 0.14) * 1200)
+        draw.polygon([(cx0, cy0), (x_end, y_end), (x_end2, y_end2)], fill=(168, 232, 148))
 
     grade_short = GRADE_LEVELS.get(cfg.grade_level, {}).get("grade_tag", cfg.grade_level)
-    hero_line1 = f"{grade_short} Math"
+    line1_text = f"{grade_short} Math"
+    line2_text = f"{cfg.difficulty} Skill Pack"
 
-    unique_titles = []
-    for p in pages:
-        clean_t = p.title.split(" — ")[0].split(" (Practice")[0].split(" • ")[0]
-        if clean_t not in unique_titles:
-            unique_titles.append(clean_t)
-    hero_line2 = unique_titles[0] if len(unique_titles) == 1 else "30 Skill Formats"
+    font_line1 = _fit_font_to_width(line1_text, max_width=700, start_size=68, bold=True)
+    font_line2 = _fit_font_to_width(line2_text, max_width=700, start_size=50, bold=True)
 
-    _draw_outlined_text(draw, (64, 34), hero_line1, font_main_title, teal_title, white, width=5)
-    _draw_outlined_text(draw, (64, 122), hero_line2, font_sub_title, teal_title, white, width=5)
+    _draw_outlined_text(draw, (48, 32), line1_text, font_line1, teal_title, white, width=5)
+    _draw_outlined_text(draw, (48, 114), line2_text, font_line2, ink_dark, white, width=4)
 
-    badge_box = [42, 222, 365, 342]
-    draw.rounded_rectangle(badge_box, radius=24, fill=amber_badge, outline=white, width=5)
-    draw.text((66, 240), "NO PREP", fill=crimson_badge, font=font_noprep)
-    draw.text((66, 284), "PRINTABLE", fill=ink_dark, font=font_noprep)
+    badge_box = [48, 184, 378, 294]
+    draw.rounded_rectangle(badge_box, radius=20, fill=amber_badge, outline=white, width=5)
+    font_noprep = _load_pil_font(32, bold=True)
+    draw.text((72, 198), "NO PREP", fill=crimson_badge, font=font_noprep)
+    draw.text((72, 240), "PRINTABLE", fill=ink_dark, font=font_noprep)
 
-    card_specs = [
-        (0, -6.0, 295, 225),
-        (1, 5.5, 675, 230),
+    # Use strictly worksheet pages (not answer key overlay pages) for cover preview cards
+    ws_only_count = len(pages)
+    avail_ws_pngs = worksheet_png_pages[:ws_only_count] if ws_only_count > 0 else worksheet_png_pages
+
+    card_positions = [
+        (0, -7.0, 390, 565),
+        (1, 6.0, 625, 545),
+        (2, -2.5, 815, 610),
     ]
-    if len(worksheet_png_pages) > len(pages):
-        card_specs.append((len(pages), -4.0, 485, 360))
-
-    for p_idx, angle_deg, px_center, py_center in card_specs:
-        if p_idx < len(worksheet_png_pages):
-            pg_img = Image.open(io.BytesIO(worksheet_png_pages[p_idx])).convert("RGBA")
-            pg_img.thumbnail((430, 540))
-            framed = Image.new("RGBA", (pg_img.width + 18, pg_img.height + 18), (255, 255, 255, 255))
-            framed.paste(pg_img, (9, 9), pg_img)
+    for p_idx, angle_deg, px_center, py_center in card_positions:
+        if p_idx < len(avail_ws_pngs):
+            pg_img = Image.open(io.BytesIO(avail_ws_pngs[p_idx])).convert("RGBA")
+            pg_img.thumbnail((370, 470))
+            framed = Image.new("RGBA", (pg_img.width + 16, pg_img.height + 16), (255, 255, 255, 255))
+            framed.paste(pg_img, (8, 8), pg_img)
             rot = framed.rotate(angle_deg, expand=True, resample=Image.Resampling.BICUBIC)
             rx = int(px_center - rot.width // 2)
             ry = int(py_center - rot.height // 2)
             cover.paste(rot, (rx, ry), rot)
 
-    pg_badge = [510, 885, 690, 1025]
-    draw.rounded_rectangle(pg_badge, radius=20, fill=crimson_badge, outline=white, width=4)
+    pg_badge = [890, 880, 1146, 1026]
+    draw.rounded_rectangle(pg_badge, radius=22, fill=crimson_badge, outline=white, width=5)
     pg_str = str(len(pages))
-    draw.text((555, 902), pg_str, fill=white, font=font_pages_num)
-    draw.text((545, 962), "PAGES", fill=(254, 240, 138), font=font_pages_lbl)
+    font_pages_num = _fit_font_to_width(pg_str, max_width=210, start_size=50, bold=True)
+    font_pages_lbl = _load_pil_font(26, bold=True)
+    num_bbox = font_pages_num.getbbox(pg_str)
+    num_w = num_bbox[2] - num_bbox[0]
+    badge_cx = (890 + 1146) // 2
+    draw.text((badge_cx - num_w // 2, 895), pg_str, fill=white, font=font_pages_num)
+    lbl_bbox = font_pages_lbl.getbbox("PAGES")
+    lbl_w = lbl_bbox[2] - lbl_bbox[0]
+    draw.text((badge_cx - lbl_w // 2, 962), "PAGES", fill=(254, 240, 138), font=font_pages_lbl)
 
-    _draw_outlined_text(draw, (48, 1110), "Happy Paws Learning", font_brand, teal_title, white, width=4)
+    font_brand = _fit_font_to_width("Happy Paws Learning", max_width=640, start_size=44, bold=True)
+    _draw_outlined_text(draw, (48, 1112), "Happy Paws Learning", font_brand, teal_title, white, width=4)
 
     pool = get_pool_for_categories(categories_map, cfg.selected_categories)
     if pool:
         try:
             st_img = Image.open(pool[-1]).convert("RGBA")
-            st_img.thumbnail((190, 190))
+            st_img.thumbnail((170, 170))
             cover.paste(
                 st_img,
                 (size_px - st_img.width - 42, size_px - st_img.height - 24),
@@ -1807,10 +1865,13 @@ def build_tpt_listing_kit(cfg: WorksheetConfig, pages: list[PageData]) -> dict[s
     grade_tag = GRADE_LEVELS.get(cfg.grade_level, GRADE_LEVELS["Kindergarten (Ages 5-6)"])["grade_tag"]
     topic_names = []
     for p in pages:
-        clean_t = p.title.split(" — ")[0].split(" (Practice")[0].split(" • ")[0]
+        clean_t = p.title.split(" — ")[0].split(" (Page")[0].split(" • ")[0]
         if clean_t not in topic_names:
             topic_names.append(clean_t)
-    topics_bullet = "\n".join(f"• {t}" for t in topic_names)
+    topics_bullet = "\n".join(f"• {t}" for t in topic_names[:15])
+    if len(topic_names) > 15:
+        topics_bullet += f"\n• ...and {len(topic_names) - 15} more varied math skills"
+
     title = (
         f"{grade_tag} Math No Prep Printable Worksheets | {len(pages)} Pages {cfg.difficulty} "
         f"(Varied Layouts + Answer Key)"
@@ -1829,7 +1890,7 @@ def build_tpt_listing_kit(cfg: WorksheetConfig, pages: list[PageData]) -> dict[s
         cfg.difficulty.lower(),
     ])
 
-    description = f"""Save time with these No Prep Printable {grade_tag} Math Worksheets ({len(pages)} pages, {cfg.difficulty} level) plus a full Answer Key overlaid directly on matching worksheet pages, formatted on standard 8.5" x 11" pages!
+    description = f"""Save time with these No Prep Printable {grade_tag} Math Worksheets ({len(pages)} worksheet pages, {cfg.difficulty} level) plus a full Answer Key overlaid directly on matching worksheet pages, formatted on standard 8.5" x 11" pages!
 
 WHAT IS INCLUDED ({len(pages)} WORKSHEET PAGES + ANSWER KEY):
 {topics_bullet}
