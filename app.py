@@ -50,7 +50,6 @@ def _github_raw_url(repo: str, branch: str, rel_path: str) -> str:
 
 
 def _sync_github_assets_to_temp(repo: str, branch: str, token: str | None) -> tuple[int, int]:
-    """ซิงก์ไฟล์ภาพและฟอนต์ .ttf จาก GitHub Repo ลงโฟลเดอร์ชั่วคราว"""
     api_url = f"https://api.github.com/repos/{repo}/git/trees/{branch}?recursive=1"
     headers = {"User-Agent": "HappyPawsStreamlitApp"}
     if token:
@@ -180,9 +179,6 @@ st.caption(
     "เปลี่ยนภาพโจทย์และกรอบไม่ซ้ำต้นฉบับ • พรีวิวครบ + เฉลย + ปก 1:1"
 )
 
-# ---------------------------------------------------------------------------
-# Sidebar: Grade, Topics, Frame, Reference Layout, Assets & Fonts
-# ---------------------------------------------------------------------------
 with st.sidebar:
     st.header("1. ระดับชั้น & หัวข้อ (Cascading)")
     grade_level = st.selectbox("ระดับชั้น (Grade Level)", list(GRADE_LEVELS.keys()), index=1)
@@ -240,34 +236,39 @@ with st.sidebar:
     if ref_upload is not None:
         ref_bytes = ref_upload.getvalue()
         ref_spec = analyze_reference_image(ref_bytes)
+        r_w = getattr(ref_spec, "width_px", 0)
+        r_h = getattr(ref_spec, "height_px", 0)
+        r_rows = getattr(ref_spec, "suggested_rows", 2)
+        r_cols = getattr(ref_spec, "suggested_cols", 3)
+        r_ans = getattr(ref_spec, "answer_zone", "bottom")
+        r_topic_label = getattr(ref_spec, "detected_topic_label", "Counting & Cardinality (1–10)")
+        r_topic_key = getattr(ref_spec, "detected_topic_key", "kindergarten_t01")
+        r_grade = getattr(ref_spec, "detected_grade_level", grade_level)
+        r_diff = getattr(ref_spec, "detected_difficulty", difficulty)
+
         st.image(
             ref_bytes,
-            caption=f"ต้นฉบับ ({ref_spec.width_px}x{ref_spec.height_px})",
+            caption=f"ต้นฉบับ ({r_w}x{r_h})",
             use_container_width=True,
         )
         st.info(
-            f"**เรื่องที่ตรวจพบ:** {ref_spec.detected_topic_label}\n"
-            f"**โครงกริด:** {ref_spec.suggested_rows}x{ref_spec.suggested_cols} | "
-            f"**จุดวางคำตอบ:** {ref_spec.answer_zone}"
+            f"**เรื่องที่ตรวจพบ:** {r_topic_label}\n"
+            f"**โครงกริด:** {r_rows}x{r_cols} | "
+            f"**จุดวางคำตอบ:** {r_ans}"
         )
         if st.button("✨ เลียนแบบใบงานนี้ (สร้างชุดใหม่ไม่ซ้ำต้นฉบับ)", use_container_width=True):
-            imitate_grade = (
-                ref_spec.detected_grade_level
-                if ref_spec.detected_grade_level in GRADE_LEVELS
-                else grade_level
-            )
+            imitate_grade = r_grade if r_grade in GRADE_LEVELS else grade_level
             imitate_topics = get_topics_for_grade(imitate_grade)
-            matched_key = ref_spec.detected_topic_key
+            matched_key = r_topic_key
             if matched_key not in imitate_topics:
-                # จับคู่หัวข้อตามคำใกล้เคียงในระดับชั้นที่เลือก
-                kw = ref_spec.detected_topic_label.split()[0].lower()
-                found = [k for k, v in imitate_topics.items() if kw in v[0].lower()]
+                kw = str(r_topic_label).split()[0].lower() if r_topic_label else ""
+                found = [k for k, v in imitate_topics.items() if kw and kw in v[0].lower()]
                 matched_key = found[0] if found else next(iter(imitate_topics.keys()))
 
             imitate_cfg = _build_safe_config(
                 grade_level=imitate_grade,
                 subject=subject,
-                difficulty=ref_spec.detected_difficulty if ref_spec.detected_difficulty in DIFFICULTY_PROFILES else difficulty,
+                difficulty=r_diff if r_diff in DIFFICULTY_PROFILES else difficulty,
                 selected_topics=[matched_key],
                 selected_categories=st.session_state.get("active_selected_cats", []),
                 total_pages=total_pages,
@@ -282,7 +283,7 @@ with st.sidebar:
             cats_now = st.session_state.get("active_cats_map", {})
             st.session_state["pages_data"] = _safe_generate_packet_data(imitate_cfg, cats_now, ref_spec=ref_spec)
             st.session_state["imitated_active"] = True
-            st.success(f"สร้างใบงานเลียนแบบเรื่อง '{ref_spec.detected_topic_label}' จำนวน {total_pages} หน้าเรียบร้อยแล้ว!")
+            st.success(f"สร้างใบงานเลียนแบบเรื่อง '{r_topic_label}' จำนวน {total_pages} หน้าเรียบร้อยแล้ว!")
             st.rerun()
 
     st.divider()
@@ -367,7 +368,7 @@ cfg_key = (
     cfg.topic_order_mode,
     getattr(cfg, "use_reference_layout", False),
     getattr(cfg, "follow_reference_palette", False),
-    ref_spec.aspect_ratio if ref_spec else None,
+    getattr(ref_spec, "aspect_ratio", None) if ref_spec else None,
 )
 
 if "pages_data" not in st.session_state:
@@ -379,9 +380,6 @@ elif st.session_state.get("last_cfg_key") != cfg_key and not st.session_state.ge
 
 pages_data = st.session_state["pages_data"]
 
-# ---------------------------------------------------------------------------
-# Action Bar: Regenerate All / Rebind Images / Patch Single Page or Item
-# ---------------------------------------------------------------------------
 col_a1, col_a2, col_a3 = st.columns([1, 1, 2])
 with col_a1:
     if st.button("🎲 สร้างชุดโจทย์ใหม่ทั้งหมด", use_container_width=True):
@@ -432,9 +430,6 @@ with col_a3:
             st.success(msg)
             st.rerun()
 
-# ---------------------------------------------------------------------------
-# Render Full PDF, Preview PDF, Cover 1:1, and 4-Page TpT Previews
-# ---------------------------------------------------------------------------
 full_pdf = render_pdf_from_pages(
     pages_data,
     cfg,
@@ -477,9 +472,6 @@ if fitz:
 listing_kit = build_tpt_listing_kit(cfg, pages_data)
 zip_bytes = build_zip_bundle(full_pdf, preview_pdf, cover_png, preview_pngs, listing_kit, int(seed))
 
-# ---------------------------------------------------------------------------
-# Download Buttons
-# ---------------------------------------------------------------------------
 st.subheader(f"📥 ดาวน์โหลดไฟล์ทั้งหมด ({len(pages_data)} หน้าใบงาน)")
 d1, d2, d3, d4 = st.columns(4)
 with d1:
@@ -515,9 +507,6 @@ with d4:
         use_container_width=True,
     )
 
-# ---------------------------------------------------------------------------
-# Visual Tabs: Cover 1:1, 4-Page Preview, All Pages & Answer Key (Paginated)
-# ---------------------------------------------------------------------------
 tab1, tab2, tab3, tab4 = st.tabs(
     ["🎨 ปก 1:1 & พรีวิว 4 หน้า", "📄 พรีวิวทุกหน้า & เฉลย (แบ่งหน้าดูง่าย)", "📋 สรุปรายละเอียดรายหน้า", "🛍️ ข้อมูลลงขาย TpT"]
 )
