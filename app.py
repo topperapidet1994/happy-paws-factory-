@@ -1,5 +1,4 @@
 import inspect
-import io
 import json
 import os
 import re
@@ -134,6 +133,37 @@ def _build_safe_config(**kwargs) -> WorksheetConfig:
         if hasattr(cfg_obj, k):
             setattr(cfg_obj, k, v)
     return cfg_obj
+
+
+def _safe_generate_packet_data(cfg, categories_map, ref_spec=None):
+    sig = inspect.signature(generate_packet_data)
+    params = sig.parameters
+    has_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+    kwargs = {}
+    if "ref_spec" in params or has_var_kw:
+        kwargs["ref_spec"] = ref_spec
+    return generate_packet_data(cfg, categories_map, **kwargs)
+
+
+def _safe_apply_patch(pages, page_num, item_num, action_type, custom_text, num_a, num_b, cfg, categories_map, ref_spec=None):
+    sig = inspect.signature(apply_real_patch_to_pages)
+    params = sig.parameters
+    has_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+    kwargs = {}
+    if "ref_spec" in params or has_var_kw:
+        kwargs["ref_spec"] = ref_spec
+    return apply_real_patch_to_pages(
+        pages,
+        page_num,
+        item_num,
+        action_type,
+        custom_text,
+        num_a,
+        num_b,
+        cfg,
+        categories_map,
+        **kwargs,
+    )
 
 
 st.title("🐾 Happy Paws Learning — No Prep Math Worksheet Factory")
@@ -293,7 +323,7 @@ cfg_key = (
 )
 
 if "pages_data" not in st.session_state or st.session_state.get("last_cfg_key") != cfg_key:
-    st.session_state["pages_data"] = generate_packet_data(cfg, categories_map, ref_spec=ref_spec)
+    st.session_state["pages_data"] = _safe_generate_packet_data(cfg, categories_map, ref_spec=ref_spec)
     st.session_state["last_cfg_key"] = cfg_key
 
 pages_data = st.session_state["pages_data"]
@@ -305,7 +335,7 @@ col_a1, col_a2, col_a3 = st.columns([1, 1, 2])
 with col_a1:
     if st.button("🎲 สร้างชุดโจทย์ใหม่ทั้งหมด", use_container_width=True):
         cfg.seed = int(seed) + 1
-        st.session_state["pages_data"] = generate_packet_data(cfg, categories_map, ref_spec=ref_spec)
+        st.session_state["pages_data"] = _safe_generate_packet_data(cfg, categories_map, ref_spec=ref_spec)
         st.rerun()
 
 with col_a2:
@@ -334,7 +364,7 @@ with col_a3:
         n1_in = st.number_input("ตัวเลข A / จำนวน", min_value=1, max_value=25, value=5)
         n2_in = st.number_input("ตัวเลข B / ตัวลบ", min_value=1, max_value=25, value=2)
         if st.button("ใช้การแก้ไขนี้"):
-            patched, msg = apply_real_patch_to_pages(
+            patched, msg = _safe_apply_patch(
                 pages_data,
                 int(p_target),
                 int(i_target),
