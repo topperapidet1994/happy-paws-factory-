@@ -1,5 +1,6 @@
 import copy
 import io
+import math
 import random
 import zipfile
 from dataclasses import dataclass, field
@@ -407,7 +408,7 @@ def generate_single_page_data(
 
     elif topic == "addition":
         g = GRADE_LEVELS.get(cfg.grade_level, GRADE_LEVELS["Kindergarten (Ages 5-6)"])
-        max_sum = g["max_add"]
+        max_sum = min(25, g["max_add"])
         rows = 4 if (page_num + variant_index) % 2 == 1 else 5
         srcs = pick_unique_sources(rows * 2, rng, pool)
         for i in range(rows):
@@ -695,7 +696,7 @@ def draw_fallback_animal(c: canvas.Canvas, x: float, y: float, w: float, h: floa
     c.saveState()
     c.setStrokeColor(colors.HexColor("#1E293B"))
     c.setFillColor(colors.HexColor("#E0F2FE"))
-    c.setLineWidth(1.3)
+    c.setLineWidth(1.2)
     cx, cy = x + w / 2.0, y + h / 2.0
     r = min(w, h) * 0.34
     c.circle(cx, cy, r * 0.82, stroke=1, fill=1)
@@ -705,7 +706,7 @@ def draw_fallback_animal(c: canvas.Canvas, x: float, y: float, w: float, h: floa
 
 
 def draw_animal_image(c: canvas.Canvas, src: tuple[str, str | None], x: float, y: float, w: float, h: float):
-    if w <= 4 or h <= 4:
+    if w <= 3 or h <= 3:
         return
     _, path_str = src
     if not path_str:
@@ -721,12 +722,20 @@ def draw_animal_image(c: canvas.Canvas, src: tuple[str, str | None], x: float, y
         if iw <= 0 or ih <= 0:
             draw_fallback_animal(c, x, y, w, h)
             return
-        scale = min(w / iw, h / ih)
-        dw, dh = iw * scale, ih * scale
+        # Strict bounding fit with 8% inner breathing room so art never touches or overflows box edges
+        pad_x = max(1.5, w * 0.06)
+        pad_y = max(1.5, h * 0.06)
+        avail_w = max(2.0, w - 2 * pad_x)
+        avail_h = max(2.0, h - 2 * pad_y)
+        scale = min(avail_w / iw, avail_h / ih)
+        dw = max(2.0, iw * scale)
+        dh = max(2.0, ih * scale)
+        dx = x + (w - dw) / 2.0
+        dy = y + (h - dh) / 2.0
         c.drawImage(
             reader,
-            x + (w - dw) / 2.0,
-            y + (h - dh) / 2.0,
+            dx,
+            dy,
             width=dw,
             height=dh,
             mask="auto",
@@ -734,6 +743,28 @@ def draw_animal_image(c: canvas.Canvas, src: tuple[str, str | None], x: float, y
         )
     except Exception:
         draw_fallback_animal(c, x, y, w, h)
+
+
+def _cluster_grid_dims(count: int, w: float, h: float) -> tuple[int, int]:
+    """Compute exact rows and cols that fit all `count` items inside (w, h) cleanly."""
+    if count <= 1:
+        return (1, 1)
+    if count == 2:
+        return (1, 2) if w >= h * 1.15 else (2, 1)
+    if count <= 4:
+        return (2, 2)
+    if count <= 6:
+        return (2, 3) if w >= h * 0.95 else (3, 2)
+    if count <= 9:
+        return (3, 3)
+    if count <= 12:
+        return (3, 4) if w >= h * 0.95 else (4, 3)
+    if count <= 15:
+        return (3, 5) if w >= h * 1.1 else (5, 3)
+    if count <= 20:
+        return (4, 5) if w >= h * 0.9 else (5, 4)
+    # Up to 25 items: 5 columns x 5 rows
+    return (5, 5)
 
 
 def draw_animal_cluster(
@@ -745,26 +776,24 @@ def draw_animal_cluster(
     h: float,
     count: int,
 ):
-    if count <= 0 or w <= 6 or h <= 6:
+    """Draw `count` items strictly inside box [x, y, x+w, y+h] with zero overflow."""
+    if count <= 0 or w <= 4 or h <= 4:
         return
-    if count == 1:
-        rows, cols = (1, 1)
-    elif count == 2:
-        rows, cols = (1, 2)
-    elif count in (3, 4):
-        rows, cols = (2, 2)
-    elif count in (5, 6):
-        rows, cols = (2, 3)
-    elif count <= 9:
-        rows, cols = (3, 3)
-    elif count <= 12:
-        rows, cols = (3, 4)
-    else:
-        rows, cols = (4, 5)
 
-    gap_x, gap_y = w * 0.04, h * 0.05
-    slot_w = (w - gap_x * (cols - 1)) / cols
-    slot_h = (h - gap_y * (rows - 1)) / rows
+    c.saveState()
+    # Hard clip to the assigned bounding rectangle so no art can ever escape
+    clip_path = c.beginPath()
+    clip_path.rect(x, y, w, h)
+    c.clipPath(clip_path, stroke=0)
+
+    rows, cols = _cluster_grid_dims(count, w, h)
+    # Ensure enough rows exist for `count` items at `cols` per row
+    rows = max(rows, math.ceil(count / cols))
+
+    gap_x = min(5.0, max(1.5, w * 0.025))
+    gap_y = min(5.0, max(1.5, h * 0.03))
+    slot_w = max(2.0, (w - gap_x * (cols - 1)) / cols)
+    slot_h = max(2.0, (h - gap_y * (rows - 1)) / rows)
 
     for idx in range(count):
         r, col = divmod(idx, cols)
@@ -774,6 +803,8 @@ def draw_animal_cluster(
         ix = row_x + col * (slot_w + gap_x)
         iy = y + h - (r + 1) * slot_h - r * gap_y
         draw_animal_image(c, src, ix, iy, slot_w, slot_h)
+
+    c.restoreState()
 
 
 def draw_answer_box(
@@ -797,12 +828,12 @@ def draw_answer_box(
 
     if hint and overlay_answer is None:
         c.setFillColor(colors.HexColor("#64748B"))
-        c.setFont("Helvetica", 7)
-        c.drawCentredString(bx + bw / 2.0, by + bh + 2, hint)
+        c.setFont("Helvetica", 6.5)
+        c.drawCentredString(bx + bw / 2.0, by + bh + 1.5, hint)
 
     if overlay_answer is not None:
         c.setFillColor(colors.HexColor("#DC2626"))
-        font_sz = 13 if len(overlay_answer) <= 2 else 10
+        font_sz = 12.5 if len(overlay_answer) <= 2 else 9.5
         c.setFont("Helvetica-Bold", font_sz)
         c.drawCentredString(bx + bw / 2.0, by + bh / 2.0 - font_sz * 0.35, overlay_answer)
     c.restoreState()
@@ -828,15 +859,15 @@ def draw_page_chrome(
     accent = colors.HexColor("#DC2626") if is_answer_overlay else colors.HexColor(page.accent_hex)
     tint = colors.HexColor("#FEF2F2") if is_answer_overlay else colors.HexColor(page.tint_hex)
     margin_x = 0.38 * inch
-    margin_top = 0.34 * inch
-    margin_bottom = 0.48 * inch
+    margin_top = 0.32 * inch
+    margin_bottom = 0.42 * inch
     content_w = page_w - 2 * margin_x
 
     c.saveState()
     mode = _resolve_frame_mode(page, cfg.frame_style)
     c.setStrokeColor(accent)
-    frame_bottom = 24.0
-    frame_h = page_h - 38.0
+    frame_bottom = 22.0
+    frame_h = page_h - 34.0
     if mode == 0:
         c.setLineWidth(2.0)
         c.roundRect(14, frame_bottom, page_w - 28, frame_h, radius=12, stroke=1, fill=0)
@@ -850,14 +881,14 @@ def draw_page_chrome(
         c.roundRect(16, frame_bottom, page_w - 32, frame_h, radius=16, stroke=1, fill=0)
     else:
         c.setFillColor(accent)
-        c.rect(14, page_h - 20, page_w - 28, 6, stroke=1, fill=1)
+        c.rect(14, page_h - 18, page_w - 28, 6, stroke=1, fill=1)
         c.rect(14, frame_bottom, page_w - 28, 6, stroke=1, fill=1)
         c.setLineWidth(1.1)
-        c.line(14, frame_bottom + 6, 14, page_h - 20)
-        c.line(page_w - 14, frame_bottom + 6, page_w - 14, page_h - 20)
+        c.line(14, frame_bottom + 6, 14, page_h - 18)
+        c.line(page_w - 14, frame_bottom + 6, page_w - 14, page_h - 18)
     c.restoreState()
 
-    header_h = 58.0
+    header_h = 54.0
     hy = page_h - margin_top
     c.saveState()
     c.setStrokeColor(accent)
@@ -867,36 +898,36 @@ def draw_page_chrome(
 
     if is_answer_overlay:
         display_title = f"[ANSWER KEY — Page {page.page_num}] {page.title}"
-        title_font_sz = 14.5 if len(display_title) > 52 else 16.0
+        title_font_sz = 13.5 if len(display_title) > 54 else 15.0
     else:
         display_title = page.title
-        title_font_sz = 16.5 if len(display_title) > 42 else 18.5
+        title_font_sz = 16.0 if len(display_title) > 42 else 18.0
 
     c.setFillColor(accent)
     c.setFont(font_name, title_font_sz)
-    c.drawCentredString(margin_x + content_w / 2.0, hy - 24, display_title)
+    c.drawCentredString(margin_x + content_w / 2.0, hy - 22, display_title)
 
     c.setFillColor(colors.HexColor("#1E293B"))
-    c.setFont("Helvetica-Bold" if is_answer_overlay else "Helvetica", 9.5)
+    c.setFont("Helvetica-Bold" if is_answer_overlay else "Helvetica", 9.0)
     sub_line = (
         f"Answer Key for Worksheet Page {page.page_num} of {total_pages}  •  {cfg.grade_level}"
         if is_answer_overlay
         else "Name: _____________________________     Date: ___________________"
     )
-    c.drawCentredString(margin_x + content_w / 2.0, hy - header_h + 10, sub_line)
+    c.drawCentredString(margin_x + content_w / 2.0, hy - header_h + 9, sub_line)
     c.restoreState()
 
-    inst_h = 26.0
-    iy = hy - header_h - 6.0
+    inst_h = 24.0
+    iy = hy - header_h - 5.0
     c.saveState()
     c.setStrokeColor(accent)
     c.setFillColor(colors.white)
     c.setLineWidth(1.0)
     c.roundRect(margin_x, iy - inst_h, content_w, inst_h, radius=6, stroke=1, fill=1)
-    draw_animal_image(c, page.badge_src, margin_x + 6, iy - inst_h + 3, inst_h - 6, inst_h - 6)
+    draw_animal_image(c, page.badge_src, margin_x + 6, iy - inst_h + 2, inst_h - 4, inst_h - 4)
     c.setFillColor(colors.HexColor("#0F172A"))
-    c.setFont("Helvetica-Bold", 9.5)
-    c.drawString(margin_x + inst_h + 4, iy - inst_h / 2.0 - 3.5, page.instruction)
+    c.setFont("Helvetica-Bold", 9.0)
+    c.drawString(margin_x + inst_h + 4, iy - inst_h / 2.0 - 3.0, page.instruction)
     c.restoreState()
 
     c.saveState()
@@ -907,10 +938,10 @@ def draw_page_chrome(
         if is_answer_overlay
         else f"Page {page.page_num} of {total_pages}  •  {cfg.grade_level}  •  {cfg.difficulty}"
     )
-    c.drawCentredString(page_w / 2.0, 11.0, footer_str)
+    c.drawCentredString(page_w / 2.0, 10.0, footer_str)
     c.restoreState()
 
-    body_top = iy - inst_h - 8.0
+    body_top = iy - inst_h - 6.0
     body_h = body_top - margin_bottom
     return margin_x, body_top, content_w, body_h
 
@@ -931,7 +962,7 @@ def render_page_items(
     if t in ("counting", "science_habitat", "sel_feelings"):
         rows = page.extra.get("rows", 3)
         cols = page.extra.get("cols", 3)
-        gap = 8.0
+        gap = 6.5
         cw = (w - gap * (cols - 1)) / cols
         ch = (h - gap * (rows - 1)) / rows
         for idx, item in enumerate(page.items):
@@ -943,11 +974,15 @@ def render_page_items(
             c.setFillColor(colors.white if idx % 2 == 0 else tint)
             c.setLineWidth(1.2)
             c.roundRect(cx, cy, cw, ch, radius=8, stroke=1, fill=1)
+
             c.setFillColor(accent)
-            c.setFont("Helvetica-Bold", 10)
-            c.drawString(cx + 8, cy + ch - 14, f"{item['idx']}.")
-            bw, bh = min(56.0, cw * 0.44), 28.0
-            bx, by = cx + (cw - bw) / 2.0, cy + 7.0
+            c.setFont("Helvetica-Bold", 9.5)
+            c.drawString(cx + 7, cy + ch - 13, f"{item['idx']}.")
+
+            bw = min(52.0, cw * 0.42)
+            bh = min(24.0, ch * 0.17)
+            bx = cx + (cw - bw) / 2.0
+            by = cy + 5.0
             draw_answer_box(
                 c,
                 bx,
@@ -958,14 +993,16 @@ def render_page_items(
                 "Answer",
                 overlay_answer=item["answer"] if is_answer_overlay else None,
             )
-            img_y = by + bh + 12.0
-            img_h = max(24.0, (cy + ch - 18.0) - img_y)
-            draw_animal_cluster(c, item["src"], cx + 10, img_y, cw - 20, img_h, item["count"])
+
+            img_top = cy + ch - 15.0
+            img_bot = by + bh + 10.0
+            img_h = max(16.0, img_top - img_bot)
+            draw_animal_cluster(c, item["src"], cx + 6, img_bot, cw - 12, img_h, item["count"])
             c.restoreState()
 
     elif t in ("comparing", "science_compare", "sel_compare"):
         rows = len(page.items)
-        gap = 8.0
+        gap = 6.5
         rh = (h - gap * (rows - 1)) / rows
         for idx, item in enumerate(page.items):
             ry = top_y - (idx + 1) * rh - idx * gap
@@ -974,9 +1011,10 @@ def render_page_items(
             c.setFillColor(colors.white if idx % 2 == 0 else tint)
             c.setLineWidth(1.2)
             c.roundRect(x, ry, w, rh, radius=8, stroke=1, fill=1)
-            box_sz = min(40.0, rh * 0.48)
+
+            box_sz = min(34.0, rh * 0.36)
             mid_x = x + w / 2.0 - box_sz / 2.0
-            mid_y = ry + (rh - box_sz) / 2.0
+            mid_y = ry + (rh - box_sz) / 2.0 - 2.0
             draw_answer_box(
                 c,
                 mid_x,
@@ -987,21 +1025,25 @@ def render_page_items(
                 "> / < / =",
                 overlay_answer=item["answer"] if is_answer_overlay else None,
             )
-            left_w = (mid_x - 10) - (x + 10)
-            right_x = mid_x + box_sz + 10
-            right_w = (x + w - 10) - right_x
-            draw_animal_cluster(c, item["left_src"], x + 10, ry + 8, left_w, rh - 16, item["left_n"])
-            draw_animal_cluster(c, item["right_src"], right_x, ry + 8, right_w, rh - 16, item["right_n"])
+
+            left_x = x + 6
+            left_w = max(24.0, (mid_x - 6) - left_x)
+            right_x = mid_x + box_sz + 6
+            right_w = max(24.0, (x + w - 6) - right_x)
+            inner_y = ry + 5
+            inner_h = max(16.0, rh - 10)
+            draw_animal_cluster(c, item["left_src"], left_x, inner_y, left_w, inner_h, item["left_n"])
+            draw_animal_cluster(c, item["right_src"], right_x, inner_y, right_w, inner_h, item["right_n"])
             c.restoreState()
 
     elif t in ("matching", "science_match"):
         rows = len(page.items)
         right_nums = page.extra.get("right_nums", [it["count"] for it in page.items])
-        gap = 8.0
+        gap = 6.5
         rh = (h - gap * (rows - 1)) / rows
-        left_w = w * 0.56
-        right_w = w * 0.22
-        num_box_h = min(56.0, rh * 0.62)
+        left_w = w * 0.62
+        right_w = w * 0.18
+        num_box_h = min(48.0, rh * 0.55)
         for idx, item in enumerate(page.items):
             ry = top_y - (idx + 1) * rh - idx * gap
             c.saveState()
@@ -1009,38 +1051,38 @@ def render_page_items(
             c.setFillColor(colors.white if idx % 2 == 0 else tint)
             c.setLineWidth(1.1)
             c.roundRect(x, ry, left_w, rh, radius=7, stroke=1, fill=1)
-            draw_animal_cluster(c, item["src"], x + 8, ry + 6, left_w - 16, rh - 12, item["count"])
+            draw_animal_cluster(c, item["src"], x + 6, ry + 5, left_w - 12, max(16.0, rh - 10), item["count"])
 
             rx = x + w - right_w
             ny = ry + (rh - num_box_h) / 2.0
             c.setFillColor(tint)
             c.roundRect(rx, ny, right_w, num_box_h, radius=8, stroke=1, fill=1)
             c.setFillColor(accent)
-            c.setFont("Helvetica-Bold", 20)
-            c.drawCentredString(rx + right_w / 2.0, ny + num_box_h / 2.0 - 7, str(right_nums[idx]))
+            c.setFont("Helvetica-Bold", 18)
+            c.drawCentredString(rx + right_w / 2.0, ny + num_box_h / 2.0 - 6, str(right_nums[idx]))
 
-            left_dot_x = x + left_w + 16
+            left_dot_x = x + left_w + 14
             left_dot_y = ry + rh / 2.0
             c.setFillColor(accent)
-            c.circle(left_dot_x, left_dot_y, 4.0, stroke=1, fill=1)
+            c.circle(left_dot_x, left_dot_y, 3.8, stroke=1, fill=1)
 
             if is_answer_overlay:
                 match_row = right_nums.index(item["count"]) if item["count"] in right_nums else idx
                 m_ry = top_y - (match_row + 1) * rh - match_row * gap
-                right_dot_x = rx - 16
+                right_dot_x = rx - 14
                 right_dot_y = m_ry + rh / 2.0
                 c.setStrokeColor(colors.HexColor("#DC2626"))
                 c.setLineWidth(2.2)
                 c.line(left_dot_x, left_dot_y, right_dot_x, right_dot_y)
                 c.setFillColor(colors.HexColor("#DC2626"))
-                c.circle(right_dot_x, right_dot_y, 4.5, stroke=1, fill=1)
+                c.circle(right_dot_x, right_dot_y, 4.2, stroke=1, fill=1)
             else:
-                c.circle(rx - 16, ry + rh / 2.0, 4.0, stroke=1, fill=1)
+                c.circle(rx - 14, ry + rh / 2.0, 3.8, stroke=1, fill=1)
             c.restoreState()
 
     elif t == "greater_less":
         rows = len(page.items)
-        gap = 8.0
+        gap = 6.5
         rh = (h - gap * (rows - 1)) / rows
         ask_g = page.extra.get("ask_greater", True)
         for idx, item in enumerate(page.items):
@@ -1050,32 +1092,45 @@ def render_page_items(
             c.setFillColor(colors.white if idx % 2 == 0 else tint)
             c.setLineWidth(1.2)
             c.roundRect(x, ry, w, rh, radius=8, stroke=1, fill=1)
-            half_w = (w - 92) / 2.0
-            draw_animal_cluster(c, item["left_src"], x + 8, ry + 18, half_w - 12, rh - 24, item["left_n"])
-            draw_animal_cluster(c, item["right_src"], x + half_w + 14, ry + 18, half_w - 12, rh - 24, item["right_n"])
+
+            ans_bw = 54.0
+            ans_bh = min(26.0, rh * 0.25)
+            ans_bx = x + w - ans_bw - 8
+            ans_by = ry + (rh - ans_bh) / 2.0
+            draw_answer_box(
+                c,
+                ans_bx,
+                ans_by,
+                ans_bw,
+                ans_bh,
+                accent,
+                "Answer",
+                overlay_answer=item["answer"] if is_answer_overlay else None,
+            )
+
+            prompt_h = 13.0
+            img_bot = ry + prompt_h + 3.0
+            img_top = ry + rh - 4.0
+            img_h = max(14.0, img_top - img_bot)
+            groups_w = max(40.0, (ans_bx - 10) - (x + 8))
+            half_w = (groups_w - 10) / 2.0
+
+            draw_animal_cluster(c, item["left_src"], x + 8, img_bot, half_w, img_h, item["left_n"])
+            draw_animal_cluster(c, item["right_src"], x + 8 + half_w + 10, img_bot, half_w, img_h, item["right_n"])
+
             c.setFillColor(accent)
-            c.setFont("Helvetica-Bold", 8.5)
+            c.setFont("Helvetica-Bold", 8.0)
             prompt_txt = (
                 f"Write GREATER number ({item['left_n']} or {item['right_n']}):"
                 if ask_g
                 else f"Write LESS number ({item['left_n']} or {item['right_n']}):"
             )
-            c.drawString(x + 8, ry + 6, prompt_txt)
-            draw_answer_box(
-                c,
-                x + w - 64,
-                ry + (rh - 28) / 2.0,
-                54,
-                28,
-                accent,
-                "Answer",
-                overlay_answer=item["answer"] if is_answer_overlay else None,
-            )
+            c.drawString(x + 8, ry + 4, prompt_txt)
             c.restoreState()
 
     elif t in ("addition", "subtraction"):
         rows = len(page.items)
-        gap = 8.0
+        gap = 6.5
         rh = (h - gap * (rows - 1)) / rows
         op_sym = "+" if t == "addition" else "-"
         box_hint = "Sum" if t == "addition" else "Left"
@@ -1086,8 +1141,10 @@ def render_page_items(
             c.setFillColor(colors.white if idx % 2 == 0 else tint)
             c.setLineWidth(1.2)
             c.roundRect(x, ry, w, rh, radius=8, stroke=1, fill=1)
-            bw, bh = 52.0, 32.0
-            ans_x = x + w - bw - 10
+
+            bw = 50.0
+            bh = min(28.0, rh * 0.28)
+            ans_x = x + w - bw - 8
             ans_y = ry + (rh - bh) / 2.0
             draw_answer_box(
                 c,
@@ -1099,19 +1156,23 @@ def render_page_items(
                 box_hint,
                 overlay_answer=item["answer"] if is_answer_overlay else None,
             )
+
             c.setFillColor(accent)
-            c.setFont("Helvetica-Bold", 18)
-            c.drawCentredString(ans_x - 14, ry + rh / 2.0 - 6, "=")
-            usable_w = (ans_x - 26) - (x + 10)
-            part_w = (usable_w - 22) / 2.0
-            draw_animal_cluster(c, item["left_src"], x + 10, ry + 7, part_w, rh - 14, item["left_n"])
-            c.drawCentredString(x + 10 + part_w + 11, ry + rh / 2.0 - 6, op_sym)
-            draw_animal_cluster(c, item["right_src"], x + 10 + part_w + 22, ry + 7, part_w, rh - 14, item["right_n"])
+            c.setFont("Helvetica-Bold", 16)
+            c.drawCentredString(ans_x - 12, ry + rh / 2.0 - 5, "=")
+
+            usable_w = max(40.0, (ans_x - 22) - (x + 8))
+            part_w = max(16.0, (usable_w - 18) / 2.0)
+            inner_y = ry + 5
+            inner_h = max(16.0, rh - 10)
+            draw_animal_cluster(c, item["left_src"], x + 8, inner_y, part_w, inner_h, item["left_n"])
+            c.drawCentredString(x + 8 + part_w + 9, ry + rh / 2.0 - 5, op_sym)
+            draw_animal_cluster(c, item["right_src"], x + 8 + part_w + 18, inner_y, part_w, inner_h, item["right_n"])
             c.restoreState()
 
     elif t in ("pattern", "science_pattern", "sel_pattern"):
         rows = len(page.items)
-        gap = 8.0
+        gap = 6.5
         rh = (h - gap * (rows - 1)) / rows
         for idx, item in enumerate(page.items):
             ry = top_y - (idx + 1) * rh - idx * gap
@@ -1126,40 +1187,40 @@ def render_page_items(
             c.setStrokeColor(accent)
             c.setFillColor(tint)
             c.setLineWidth(1.0)
-            c.roundRect(panel_x, ry + 6, choice_panel_w, rh - 12, radius=6, stroke=1, fill=1)
+            c.roundRect(panel_x, ry + 5, choice_panel_w, rh - 10, radius=6, stroke=1, fill=1)
             c.setFillColor(accent)
-            c.setFont("Helvetica-Bold", 8)
-            c.drawCentredString(panel_x + choice_panel_w / 2.0, ry + rh - 15, "Circle the next picture:")
+            c.setFont("Helvetica-Bold", 7.5)
+            c.drawCentredString(panel_x + choice_panel_w / 2.0, ry + rh - 13, "Circle the next picture:")
 
             seq = item["seq"]
-            seq_w = (panel_x - 14) - (x + 10)
-            slot_w = (seq_w - 6 * (len(seq) - 1)) / len(seq)
+            seq_w = max(24.0, (panel_x - 14) - (x + 8))
+            slot_w = max(12.0, (seq_w - 6 * (len(seq) - 1)) / len(seq))
             for s_idx, src in enumerate(seq):
-                sx = x + 10 + s_idx * (slot_w + 6)
-                draw_animal_image(c, src, sx, ry + 10, slot_w, rh - 20)
+                sx = x + 8 + s_idx * (slot_w + 6)
+                draw_animal_image(c, src, sx, ry + 8, slot_w, max(16.0, rh - 16))
 
             choices = item["choices"]
             labels = ["A", "B", "C"]
             correct_idx = item.get("correct_idx", 0)
-            ch_w = (choice_panel_w - 24) / 3.0
-            ch_h = rh - 26
+            ch_w = max(12.0, (choice_panel_w - 22) / 3.0)
+            ch_h = max(18.0, rh - 24)
             for c_idx, c_src in enumerate(choices):
-                cx = panel_x + 6 + c_idx * (ch_w + 6)
-                cy = ry + 8
+                cx = panel_x + 5 + c_idx * (ch_w + 6)
+                cy = ry + 7
                 is_right = is_answer_overlay and (c_idx == correct_idx)
                 c.setStrokeColor(colors.HexColor("#DC2626") if is_right else accent)
                 c.setFillColor(colors.HexColor("#FEF2F2") if is_right else colors.white)
                 c.setLineWidth(2.2 if is_right else 1.0)
                 c.roundRect(cx, cy, ch_w, ch_h, radius=5, stroke=1, fill=1)
                 c.setFillColor(colors.HexColor("#DC2626") if is_right else accent)
-                c.setFont("Helvetica-Bold", 8)
-                c.drawString(cx + 3, cy + ch_h - 10, labels[c_idx])
-                draw_animal_image(c, c_src, cx + 3, cy + 3, ch_w - 6, ch_h - 14)
+                c.setFont("Helvetica-Bold", 7.5)
+                c.drawString(cx + 3, cy + ch_h - 9, labels[c_idx])
+                draw_animal_image(c, c_src, cx + 3, cy + 3, max(8.0, ch_w - 6), max(10.0, ch_h - 12))
             c.restoreState()
 
     else:
         legend = page.extra.get("legend", [])
-        legend_h = 78.0
+        legend_h = 74.0
         legend_y = top_y - legend_h
         c.saveState()
         c.setStrokeColor(accent)
@@ -1167,21 +1228,21 @@ def render_page_items(
         c.setLineWidth(1.2)
         c.roundRect(x, legend_y, w, legend_h, radius=8, stroke=1, fill=1)
         c.setFillColor(accent)
-        c.setFont("Helvetica-Bold", 9.5)
-        c.drawString(x + 10, legend_y + legend_h - 14, "Picture Value Key:")
+        c.setFont("Helvetica-Bold", 9.0)
+        c.drawString(x + 10, legend_y + legend_h - 13, "Picture Value Key:")
         col_w = w / 3.0
         for idx, l_item in enumerate(legend):
             lx = x + idx * col_w + 10
-            draw_animal_image(c, l_item["src"], lx, legend_y + 8, 40, 44)
+            draw_animal_image(c, l_item["src"], lx, legend_y + 7, 38, 42)
             c.setFillColor(colors.HexColor("#0F172A"))
-            c.setFont("Helvetica-Bold", 13)
-            c.drawString(lx + 46, legend_y + 23, f"= {l_item['val']}")
+            c.setFont("Helvetica-Bold", 12.5)
+            c.drawString(lx + 44, legend_y + 22, f"= {l_item['val']}")
         c.restoreState()
 
-        grid_top = legend_y - 10.0
-        grid_h = grid_top - (top_y - h)
+        grid_top = legend_y - 8.0
+        grid_h = max(80.0, grid_top - (top_y - h))
         rows, cols = 3, 2
-        gap = 8.0
+        gap = 7.0
         cw = (w - gap * (cols - 1)) / cols
         ch = (grid_h - gap * (rows - 1)) / rows
         for idx, item in enumerate(page.items):
@@ -1193,8 +1254,8 @@ def render_page_items(
             c.setFillColor(colors.white)
             c.setLineWidth(1.2)
             c.roundRect(cx, cy, cw, ch, radius=8, stroke=1, fill=1)
-            bw, bh = 50.0, 30.0
-            bx, by = cx + cw - bw - 10, cy + (ch - bh) / 2.0
+            bw, bh = 48.0, 28.0
+            bx, by = cx + cw - bw - 8, cy + (ch - bh) / 2.0
             draw_answer_box(
                 c,
                 bx,
@@ -1205,14 +1266,14 @@ def render_page_items(
                 "Value",
                 overlay_answer=item["answer"] if is_answer_overlay else None,
             )
-            eq_w = (bx - 12) - (cx + 10)
-            item_w = (eq_w - 34) / 2.0
-            draw_animal_image(c, item["left_src"], cx + 10, cy + 12, item_w, ch - 24)
+            eq_w = max(30.0, (bx - 10) - (cx + 8))
+            item_w = max(14.0, (eq_w - 30) / 2.0)
+            draw_animal_image(c, item["left_src"], cx + 8, cy + 10, item_w, max(16.0, ch - 20))
             c.setFillColor(accent)
-            c.setFont("Helvetica-Bold", 15)
-            c.drawCentredString(cx + 10 + item_w + 9, cy + ch / 2.0 - 5, item["op"])
-            draw_animal_image(c, item["right_src"], cx + 10 + item_w + 18, cy + 12, item_w, ch - 24)
-            c.drawCentredString(bx - 10, cy + ch / 2.0 - 5, "=")
+            c.setFont("Helvetica-Bold", 14)
+            c.drawCentredString(cx + 8 + item_w + 8, cy + ch / 2.0 - 5, item["op"])
+            draw_animal_image(c, item["right_src"], cx + 8 + item_w + 16, cy + 10, item_w, max(16.0, ch - 20))
+            c.drawCentredString(bx - 8, cy + ch / 2.0 - 5, "=")
             c.restoreState()
 
 
@@ -1251,6 +1312,23 @@ def render_pdf_from_pages(
     return buf.getvalue()
 
 
+def _draw_outlined_text(
+    draw: ImageDraw.ImageDraw,
+    xy: tuple[int, int],
+    text: str,
+    font,
+    fill: tuple[int, int, int],
+    outline: tuple[int, int, int] = (255, 255, 255),
+    width: int = 4,
+):
+    x, y = xy
+    for dx in range(-width, width + 1):
+        for dy in range(-width, width + 1):
+            if dx != 0 or dy != 0:
+                draw.text((x + dx, y + dy), text, font=font, fill=outline)
+    draw.text((x, y), text, font=font, fill=fill)
+
+
 def render_square_cover_png(
     cfg: WorksheetConfig,
     pages: list[PageData],
@@ -1258,84 +1336,102 @@ def render_square_cover_png(
     categories_map: dict[str, list[Path]],
     size_px: int = 1200,
 ) -> bytes:
-    bg_color = (248, 250, 252)
-    navy = (15, 23, 42)
-    accent = (30, 58, 138)
-    crimson = (185, 28, 28)
-    gold = (245, 158, 11)
+    """Cover inspired by the user's reference cover layout (large bold title, No Prep badge,
+    tilted worksheet & answer key previews, page count badge, and Happy Paws Learning footer)."""
+    bg_top = (152, 219, 134)
+    bg_bot = (118, 198, 106)
+    ink_dark = (22, 36, 48)
+    teal_title = (11, 136, 130)
+    crimson_badge = (214, 38, 62)
+    amber_badge = (250, 196, 25)
     white = (255, 255, 255)
 
-    font_badge = _load_pil_font(26, bold=True)
-    font_hero = _load_pil_font(68, bold=True)
-    font_sub = _load_pil_font(34, bold=True)
-    font_sec = _load_pil_font(30, bold=True)
-    font_list = _load_pil_font(25, bold=False)
-
-    cover = Image.new("RGB", (size_px, size_px), bg_color)
+    cover = Image.new("RGB", (size_px, size_px), bg_top)
     draw = ImageDraw.Draw(cover)
 
-    draw.rounded_rectangle([36, 36, size_px - 36, 275], radius=28, fill=navy)
-    draw.rounded_rectangle([64, 56, 390, 102], radius=14, fill=gold)
-    draw.text((82, 65), "HAPPY PAWS LEARNING", fill=navy, font=font_badge)
+    # Subtle vertical gradient & diagonal sun rays
+    for y in range(size_px):
+        t = y / max(1, size_px - 1)
+        col = tuple(int(bg_top[i] * (1 - t) + bg_bot[i] * t) for i in range(3))
+        draw.line([(0, y), (size_px, y)], fill=col)
 
-    draw.rounded_rectangle([412, 56, 765, 102], radius=14, fill=crimson)
-    draw.text((434, 65), "NO PREP PRINTABLE", fill=white, font=font_badge)
+    cx0, cy0 = size_px // 2, 430
+    for ray_i in range(12):
+        ang = math.radians(ray_i * 30 + 12)
+        x_end = int(cx0 + math.cos(ang) * 1100)
+        y_end = int(cy0 + math.sin(ang) * 1100)
+        x_end2 = int(cx0 + math.cos(ang + 0.14) * 1100)
+        y_end2 = int(cy0 + math.sin(ang + 0.14) * 1100)
+        draw.polygon([(cx0, cy0), (x_end, y_end), (x_end2, y_end2)], fill=(172, 232, 152))
+
+    font_main_title = _load_pil_font(74, bold=True)
+    font_sub_title = _load_pil_font(62, bold=True)
+    font_noprep = _load_pil_font(34, bold=True)
+    font_pages_num = _load_pil_font(44, bold=True)
+    font_pages_lbl = _load_pil_font(28, bold=True)
+    font_brand = _load_pil_font(46, bold=True)
 
     grade_short = GRADE_LEVELS.get(cfg.grade_level, {}).get("grade_tag", cfg.grade_level)
     subj_label = cfg.subject if cfg.subject != "All Subjects (Mix & Match)" else "Multi-Subject"
-    draw.text((64, 118), f"{grade_short} {subj_label}", fill=white, font=font_hero)
-    draw.text(
-        (64, 204),
-        f"No Prep Printable • {len(pages)} Pages • {cfg.difficulty} • Answer Key",
-        fill=(254, 240, 138),
-        font=font_sub,
-    )
+    hero_line1 = f"{grade_short} {subj_label}"
+    if len(hero_line1) > 24:
+        hero_line1 = f"{grade_short} Worksheets"
 
-    preview_top, preview_h = 300, 540
-    card_w = (size_px - 112) // 2
-    for idx in range(2):
-        cx = 36 + idx * (card_w + 40)
-        draw.rounded_rectangle(
-            [cx, preview_top, cx + card_w, preview_top + preview_h],
-            radius=18,
-            fill=white,
-            outline=accent,
-            width=3,
-        )
-        if idx < len(worksheet_png_pages):
-            pg_img = Image.open(io.BytesIO(worksheet_png_pages[idx])).convert("RGB")
-            pg_img.thumbnail((card_w - 24, preview_h - 24))
-            px = cx + (card_w - pg_img.width) // 2
-            py = preview_top + (preview_h - pg_img.height) // 2
-            cover.paste(pg_img, (px, py))
-
-    topic_box_y = 865
-    draw.rounded_rectangle(
-        [36, topic_box_y, size_px - 36, size_px - 36],
-        radius=24,
-        fill=white,
-        outline=(203, 213, 225),
-        width=2,
-    )
     unique_titles = []
     for p in pages:
         clean_t = p.title.split(" - ")[0].split(" (Practice")[0]
         if clean_t not in unique_titles:
             unique_titles.append(clean_t)
+    hero_line2 = unique_titles[0] if len(unique_titles) == 1 else "Varied Skill Grids"
 
-    draw.text((64, topic_box_y + 18), "NO PREP PRINTABLE — Included Topics:", fill=crimson, font=font_sec)
-    col_x = [64, size_px // 2 + 12]
-    for i, t_title in enumerate(unique_titles[:6]):
-        draw.text((col_x[i % 2], topic_box_y + 60 + (i // 2) * 38), f"• {t_title}", fill=navy, font=font_list)
+    _draw_outlined_text(draw, (64, 34), hero_line1, font_main_title, teal_title, white, width=5)
+    _draw_outlined_text(draw, (64, 122), hero_line2, font_sub_title, teal_title, white, width=5)
 
+    # Prominent "No Prep Printable" badge on the left
+    badge_box = [42, 222, 365, 342]
+    draw.rounded_rectangle(badge_box, radius=24, fill=amber_badge, outline=white, width=5)
+    draw.text((66, 240), "NO PREP", fill=crimson_badge, font=font_noprep)
+    draw.text((66, 284), "PRINTABLE", fill=ink_dark, font=font_noprep)
+
+    # Tilted worksheet & answer key preview cards
+    card_specs = [
+        (0, -6.0, 295, 225),
+        (1, 5.5, 675, 230),
+    ]
+    if len(worksheet_png_pages) > len(pages):
+        card_specs.append((len(pages), -4.0, 485, 360))
+
+    for p_idx, angle_deg, px_center, py_center in card_specs:
+        if p_idx < len(worksheet_png_pages):
+            pg_img = Image.open(io.BytesIO(worksheet_png_pages[p_idx])).convert("RGBA")
+            pg_img.thumbnail((430, 540))
+            # Add crisp white border frame around preview card
+            framed = Image.new("RGBA", (pg_img.width + 18, pg_img.height + 18), (255, 255, 255, 255))
+            framed.paste(pg_img, (9, 9), pg_img)
+            rot = framed.rotate(angle_deg, expand=True, resample=Image.Resampling.BICUBIC)
+            rx = int(px_center - rot.width // 2)
+            ry = int(py_center - rot.height // 2)
+            cover.paste(rot, (rx, ry), rot)
+
+    # Page count badge in bottom center
+    pg_badge = [510, 885, 690, 1025]
+    draw.rounded_rectangle(pg_badge, radius=20, fill=crimson_badge, outline=white, width=4)
+    pg_str = str(len(pages))
+    draw.text((555, 902), pg_str, fill=white, font=font_pages_num)
+    draw.text((545, 962), "PAGES", fill=(254, 240, 138), font=font_pages_lbl)
+
+    # Storefront brand name at bottom left
+    _draw_outlined_text(draw, (48, 1110), "Happy Paws Learning", font_brand, teal_title, white, width=4)
+
+    # Cute animal mascot on bottom right
     pool = get_pool_for_categories(categories_map, cfg.selected_categories)
     if pool:
         try:
-            st_img = Image.open(pool[0]).convert("RGBA")
-            st_img.thumbnail((125, 125))
+            st_img = Image.open(pool[-1]).convert("RGBA")
+            st_img.thumbnail((190, 190))
             cover.paste(
                 st_img,
-                (size_px - 180, size_px - 170),
+                (size_px - st_img.width - 42, size_px - st_img.height - 24),
                 st_img if st_img.mode == "RGBA" else None,
             )
         except Exception:
@@ -1402,7 +1498,7 @@ WHAT IS INCLUDED ({len(pages)} WORKSHEET PAGES + ANSWER KEY):
 
 KEY FEATURES:
 • No prep printable — just print and go on 8.5" x 11" US Letter paper
-• Varied layouts and fresh problem sets across pages
+• Varied layouts and fresh problem sets across pages with overflow-safe image grids
 • Selectable frames and fonts with real-time preview
 • Ideal for morning work, centers, small groups, homework, and sub plans"""
 
