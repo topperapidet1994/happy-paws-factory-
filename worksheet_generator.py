@@ -1557,13 +1557,13 @@ def render_page_items(
         c.setFillColor(accent)
         c.setFont("Helvetica-Bold", 9.5)
         c.drawString(x + 12, legend_y + legend_h - 14, "Picture Value Key:")
-        col_w = w / 3.0
+        col_w = w / max(1, len(legend))
         for idx, l_item in enumerate(legend):
-            lx = x + idx * col_w + 14
-            draw_animal_image(c, l_item["src"], lx, legend_y + 7, 44, 48)
+            lx = x + idx * col_w + 12
+            draw_animal_image(c, l_item["src"], lx, legend_y + 7, 42, 46)
             c.setFillColor(colors.HexColor("#0F172A"))
             c.setFont("Helvetica-Bold", 14.0)
-            c.drawString(lx + 50, legend_y + 24, f"= {l_item['val']}")
+            c.drawString(lx + 48, legend_y + 24, f"= {l_item['val']}")
         c.restoreState()
 
         grid_top = legend_y - 8.0
@@ -1581,17 +1581,36 @@ def render_page_items(
             c.setFillColor(colors.white)
             c.setLineWidth(1.2)
             c.roundRect(cx, cy, cw, ch, radius=8, stroke=1, fill=1)
-            bw, bh = 54.0, 32.0
-            bx, by = cx + cw - bw - 8, cy + (ch - bh) / 2.0
-            draw_answer_box(c, bx, by, bw, bh, accent, "Value", overlay_answer=item["answer"] if is_answer_overlay else None)
-            eq_w = max(30.0, (bx - 10) - (cx + 8))
-            item_w = max(20.0, (eq_w - 30) / 2.0)
-            draw_animal_image(c, item["left_src"], cx + 8, cy + 8, item_w, max(22.0, ch - 16))
+
             c.setFillColor(accent)
-            c.setFont("Helvetica-Bold", 16)
-            c.drawCentredString(cx + 8 + item_w + 8, cy + ch / 2.0 - 5, item["op"])
-            draw_animal_image(c, item["right_src"], cx + 8 + item_w + 16, cy + 8, item_w, max(22.0, ch - 16))
-            c.drawCentredString(bx - 9, cy + ch / 2.0 - 5, "=")
+            c.setFont("Helvetica-Bold", 9.5)
+            c.drawString(cx + 6, cy + ch - 13, f"{item['idx']}.")
+
+            bw = min(50.0, cw * 0.18)
+            bh = min(30.0, ch * 0.44)
+            bx = cx + cw - bw - 8
+            by = cy + (ch - bh) / 2.0 - 2.0
+            draw_answer_box(c, bx, by, bw, bh, accent, "Value", overlay_answer=item["answer"] if is_answer_overlay else None)
+
+            eq_sym_w = 14.0
+            eq_x = bx - eq_sym_w - 2
+            c.setFillColor(accent)
+            c.setFont("Helvetica-Bold", 15)
+            c.drawCentredString(eq_x + eq_sym_w / 2.0, cy + ch / 2.0 - 6, "=")
+
+            left_bound = cx + 22
+            right_bound = eq_x - 2
+            avail_eq_w = max(36.0, right_bound - left_bound)
+            op_w = 16.0
+            pic_w = max(18.0, (avail_eq_w - op_w) / 2.0)
+            pic_h = max(20.0, ch - 18)
+            pic_y = cy + (ch - pic_h) / 2.0 - 2.0
+
+            draw_animal_image(c, item["left_src"], left_bound, pic_y, pic_w, pic_h)
+            c.setFillColor(accent)
+            c.setFont("Helvetica-Bold", 15)
+            c.drawCentredString(left_bound + pic_w + op_w / 2.0, cy + ch / 2.0 - 6, item["op"])
+            draw_animal_image(c, item["right_src"], left_bound + pic_w + op_w, pic_y, pic_w, pic_h)
             c.restoreState()
 
     elif kind == "match_pair":
