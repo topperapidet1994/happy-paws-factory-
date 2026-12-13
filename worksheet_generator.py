@@ -16,16 +16,18 @@ from reportlab.pdfgen import canvas
 
 
 # ==============================================================================
-# 1. Paths, Categories & Constants
+# 1. Paths, Grades, Subjects, Frames & Fonts
 # ==============================================================================
 APP_DIR = Path(__file__).resolve().parent
 SDCARD_DIR = Path("/sdcard/worksheet_factory")
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"}
 
 GRADE_LEVELS = {
-    "Pre-K & Kindergarten (Ages 4-6)": {"min_n": 1, "max_n": 10, "max_add": 10, "grade_tag": "PreK-K"},
-    "Grade 1 (Ages 6-7)": {"min_n": 1, "max_n": 15, "max_add": 15, "grade_tag": "1st Grade"},
-    "Grade 2-3 (Ages 7-9)": {"min_n": 2, "max_n": 20, "max_add": 20, "grade_tag": "2nd-3rd Grade"},
+    "Pre-K (Ages 3-4)": {"min_n": 1, "max_n": 5, "max_add": 5, "grade_tag": "Pre-K"},
+    "Kindergarten (Ages 5-6)": {"min_n": 1, "max_n": 10, "max_add": 10, "grade_tag": "Kindergarten"},
+    "Grade 1 (Ages 6-7)": {"min_n": 1, "max_n": 15, "max_add": 15, "grade_tag": "Grade 1"},
+    "Grade 2 (Ages 7-8)": {"min_n": 2, "max_n": 20, "max_add": 20, "grade_tag": "Grade 2"},
+    "Grade 3 (Ages 8-9)": {"min_n": 3, "max_n": 25, "max_add": 25, "grade_tag": "Grade 3"},
 }
 
 DIFFICULTY_PROFILES = {
@@ -34,15 +36,66 @@ DIFFICULTY_PROFILES = {
     "Challenge": {"label": "Challenge", "scale": 1.25},
 }
 
+FRAME_OPTIONS = {
+    "Auto (Varied)": -1,
+    "Rounded Frame": 0,
+    "Double Dashed Frame": 1,
+    "Pill Frame": 2,
+    "Top-Bottom Bar Frame": 3,
+}
+
 TOPICS = {
-    "counting": ("Counting & Number Sense", "Count the pictures in each box and write the number."),
-    "comparing": ("Comparing Numbers (>, <, =)", "Count both sides and write >, <, or = in the middle box."),
-    "matching": ("Match Pictures to Numbers", "Count the pictures on the left and draw a line to the matching number."),
-    "greater_less": ("Greater Than or Less Than", "Compare the two groups and write the requested number in the box."),
-    "addition": ("Picture Addition", "Count and add both picture groups together, then write the sum."),
-    "subtraction": ("Picture Subtraction", "Start with the first group, take away the second, and write what is left."),
-    "pattern": ("Picture Patterns (Choose Picture)", "Look at the pattern and circle the picture choice (A, B, or C) that comes next."),
-    "picture_value": ("Picture Value Grid", "Use the picture values at the top to solve each box."),
+    # Math
+    "counting": (
+        "[Math] Counting & Number Sense",
+        "Count the pictures in each box and write the number.",
+    ),
+    "comparing": (
+        "[Math] Comparing Numbers (>, <, =)",
+        "Count both sides and write >, <, or = in the middle box.",
+    ),
+    "matching": (
+        "[Math] Match Pictures to Numbers",
+        "Count the pictures on the left and draw a line to the matching number.",
+    ),
+    "greater_less": (
+        "[Math] Greater Than or Less Than",
+        "Compare the two groups and write the requested number in the box.",
+    ),
+    "addition": (
+        "[Math] Picture Addition",
+        "Count and add both picture groups together, then write the sum.",
+    ),
+    "subtraction": (
+        "[Math] Picture Subtraction",
+        "Start with the first group, take away the second, and write what is left.",
+    ),
+    "pattern": (
+        "[Math] Picture Patterns (Choose Picture)",
+        "Look at the pattern and circle the picture choice (A, B, or C) that comes next.",
+    ),
+    "picture_value": (
+        "[Math] Picture Value Grid",
+        "Use the picture values at the top to solve each box.",
+    ),
+    # Science
+    "science_habitat": (
+        "[Science] Animal & Picture Group Count",
+        "Observe the picture groups and record the total count in each box.",
+    ),
+    "science_compare": (
+        "[Science] Compare Nature Groups (>, <, =)",
+        "Compare the two picture groups and write >, <, or = in the box.",
+    ),
+    # SEL & Life Skills
+    "sel_feelings": (
+        "[SEL] Daily Check-In & Group Tally",
+        "Count each picture set and write the number in the box.",
+    ),
+    "sel_pattern": (
+        "[SEL] Routine & Pattern Choices",
+        "Follow the visual sequence and circle A, B, or C for what comes next.",
+    ),
 }
 
 PALETTES = [
@@ -65,7 +118,7 @@ FALLBACK_KEYS = [
 
 @dataclass
 class WorksheetConfig:
-    grade_level: str = "Pre-K & Kindergarten (Ages 4-6)"
+    grade_level: str = "Kindergarten (Ages 5-6)"
     difficulty: str = "Medium"
     selected_topics: list[str] = field(default_factory=lambda: list(TOPICS.keys()))
     selected_categories: list[str] = field(default_factory=list)
@@ -73,6 +126,8 @@ class WorksheetConfig:
     seed: int = 2026
     topic_order_mode: str = "Grouped by Topic"
     include_answer_key: bool = True
+    frame_style: str = "Auto (Varied)"
+    font_choice: str = "Auto (Default)"
 
 
 @dataclass
@@ -89,30 +144,51 @@ class PageData:
     extra: dict = field(default_factory=dict)
 
 
-def register_display_font(custom_font_path: Path | str | None = None) -> str:
-    font_name = "WorksheetDisplayFont"
-    candidates: list[Path] = []
-    if custom_font_path:
-        candidates.append(Path(custom_font_path))
+def discover_available_fonts(extra_font_path: Path | str | None = None) -> dict[str, str]:
+    """Return mapping of display label -> file path for discovered .ttf fonts."""
+    fonts: dict[str, str] = {}
+    search_files: list[Path] = []
+
+    if extra_font_path:
+        ep = Path(extra_font_path)
+        if ep.exists() and ep.is_file():
+            search_files.append(ep)
 
     for base in [APP_DIR, SDCARD_DIR]:
-        candidates.extend([
-            base / "fonts" / "KGPrimaryPenmanship.ttf",
-            base / "KGPrimaryPenmanship.ttf",
-        ])
-        fonts_dir = base / "fonts"
-        if fonts_dir.exists() and fonts_dir.is_dir():
-            for ttf in sorted(fonts_dir.rglob("*.ttf")):
-                if ttf not in candidates:
-                    candidates.append(ttf)
+        for sub in [base, base / "fonts"]:
+            if sub.exists() and sub.is_dir():
+                for p in sorted(sub.rglob("*.ttf"), key=lambda x: x.name.lower()):
+                    if p not in search_files:
+                        search_files.append(p)
 
-    for fp in candidates:
-        if fp and fp.exists() and fp.is_file():
-            try:
-                pdfmetrics.registerFont(TTFont(font_name, str(fp)))
-                return font_name
-            except Exception:
-                continue
+    for p in search_files:
+        label = p.stem
+        if label in fonts and str(fonts[label]) != str(p):
+            label = f"{p.stem} ({p.parent.name})"
+        fonts[label] = str(p)
+
+    return fonts
+
+
+def register_display_font(
+    font_choice: str = "Auto (Default)",
+    custom_font_path: Path | str | None = None,
+) -> str:
+    font_name = "WorksheetDisplayFont"
+    available = discover_available_fonts(extra_font_path=custom_font_path)
+
+    chosen_path: str | None = None
+    if font_choice and font_choice != "Auto (Default)" and font_choice in available:
+        chosen_path = available[font_choice]
+    elif available:
+        chosen_path = next(iter(available.values()))
+
+    if chosen_path:
+        try:
+            pdfmetrics.registerFont(TTFont(font_name, chosen_path))
+            return font_name
+        except Exception:
+            pass
     return "Helvetica-Bold"
 
 
@@ -234,11 +310,11 @@ def pick_unique_sources(
 # 3. Structured Problem Generator
 # ==============================================================================
 def _number_range(cfg: WorksheetConfig) -> tuple[int, int]:
-    g = GRADE_LEVELS.get(cfg.grade_level, GRADE_LEVELS["Pre-K & Kindergarten (Ages 4-6)"])
+    g = GRADE_LEVELS.get(cfg.grade_level, GRADE_LEVELS["Kindergarten (Ages 5-6)"])
     d = DIFFICULTY_PROFILES.get(cfg.difficulty, DIFFICULTY_PROFILES["Medium"])
     low = g["min_n"]
     high = max(low + 3, int(g["max_n"] * d["scale"]))
-    return low, min(20, high)
+    return low, min(25, high)
 
 
 def generate_single_page_data(
@@ -265,7 +341,7 @@ def generate_single_page_data(
         badge_src=badge,
     )
 
-    if topic == "counting":
+    if topic in ("counting", "science_habitat", "sel_feelings"):
         rows, cols = (3, 3) if layout_id % 2 == 0 else (2, 4)
         n = rows * cols
         srcs = pick_unique_sources(n, rng, pool)
@@ -274,7 +350,7 @@ def generate_single_page_data(
             cnt = rng.randint(low, high)
             page.items.append({"idx": i + 1, "src": srcs[i], "count": cnt, "answer": str(cnt)})
 
-    elif topic == "comparing":
+    elif topic in ("comparing", "science_compare"):
         rows = 4 if layout_id % 2 == 0 else 5
         srcs = pick_unique_sources(rows * 2, rng, pool)
         for i in range(rows):
@@ -324,7 +400,7 @@ def generate_single_page_data(
             })
 
     elif topic == "addition":
-        g = GRADE_LEVELS.get(cfg.grade_level, GRADE_LEVELS["Pre-K & Kindergarten (Ages 4-6)"])
+        g = GRADE_LEVELS.get(cfg.grade_level, GRADE_LEVELS["Kindergarten (Ages 5-6)"])
         max_sum = g["max_add"]
         rows = 5
         srcs = pick_unique_sources(rows * 2, rng, pool)
@@ -355,9 +431,10 @@ def generate_single_page_data(
                 "answer": str(total - take),
             })
 
-    elif topic == "pattern":
+    elif topic in ("pattern", "sel_pattern"):
         rows = 5
         srcs = pick_unique_sources(rows * 3, rng, pool)
+        labels = ["A", "B", "C"]
         for i in range(rows):
             a, b, c_dist = srcs[3 * i], srcs[3 * i + 1], srcs[3 * i + 2]
             pattern_type = i % 3
@@ -373,18 +450,19 @@ def generate_single_page_data(
 
             choices = [a, b, c_dist]
             rng.shuffle(choices)
-            labels = ["A", "B", "C"]
-            correct_label = labels[choices.index(correct)]
+            correct_idx = choices.index(correct)
+            correct_label = labels[correct_idx]
             page.items.append({
                 "idx": i + 1,
                 "seq": seq,
                 "choices": choices,
+                "correct_idx": correct_idx,
                 "answer": f"{correct_label} ({correct[0]})",
             })
 
     else:  # picture_value
         srcs = pick_unique_sources(3, rng, pool)
-        vals = rng.sample(range(1, 7), 3)
+        vals = rng.sample(range(1, 8), 3)
         legend = [{"src": srcs[k], "val": vals[k]} for k in range(3)]
         page.extra = {"legend": legend}
         for idx in range(6):
@@ -429,6 +507,65 @@ def generate_packet_data(cfg: WorksheetConfig, categories_map: dict[str, list[Pa
         generate_single_page_data(p_idx + 1, topic_seq[p_idx], cfg, pool, rng)
         for p_idx in range(total_pages)
     ]
+
+
+def rebind_page_to_categories(
+    page: PageData,
+    categories_map: dict[str, list[Path]],
+    selected_categories: list[str],
+    seed_salt: int = 0,
+) -> PageData:
+    """Re-pick images for a page from the currently selected image categories in real time."""
+    updated = copy.deepcopy(page)
+    pool = get_pool_for_categories(categories_map, selected_categories)
+    rng = random.Random(updated.page_num * 97 + seed_salt)
+
+    updated.badge_src = pick_unique_sources(1, rng, pool)[0]
+
+    if updated.topic in ("counting", "science_habitat", "sel_feelings", "matching"):
+        srcs = pick_unique_sources(len(updated.items), rng, pool)
+        for idx, it in enumerate(updated.items):
+            it["src"] = srcs[idx]
+
+    elif updated.topic in ("comparing", "science_compare", "greater_less", "addition", "subtraction"):
+        srcs = pick_unique_sources(len(updated.items) * 2, rng, pool)
+        for idx, it in enumerate(updated.items):
+            it["left_src"] = srcs[2 * idx]
+            it["right_src"] = srcs[2 * idx + 1]
+
+    elif updated.topic in ("pattern", "sel_pattern"):
+        srcs = pick_unique_sources(len(updated.items) * 3, rng, pool)
+        labels = ["A", "B", "C"]
+        for idx, it in enumerate(updated.items):
+            a, b, c_dist = srcs[3 * idx], srcs[3 * idx + 1], srcs[3 * idx + 2]
+            ptype = idx % 3
+            if ptype == 0:
+                seq, correct = [a, b, a, b], a
+            elif ptype == 1:
+                seq, correct = [a, a, b, a], a
+            else:
+                seq, correct = [a, b, b, a], b
+            choices = [a, b, c_dist]
+            rng.shuffle(choices)
+            c_idx = choices.index(correct)
+            it["seq"] = seq
+            it["choices"] = choices
+            it["correct_idx"] = c_idx
+            it["answer"] = f"{labels[c_idx]} ({correct[0]})"
+
+    elif updated.topic == "picture_value":
+        legend = updated.extra.get("legend", [])
+        srcs = pick_unique_sources(max(3, len(legend)), rng, pool)
+        for k, l_item in enumerate(legend):
+            l_item["src"] = srcs[k]
+        for idx, it in enumerate(updated.items):
+            if legend:
+                l1 = legend[idx % len(legend)]
+                l2 = legend[(idx + 1) % len(legend)]
+                it["left_src"] = l1["src"]
+                it["right_src"] = l2["src"]
+
+    return updated
 
 
 # ==============================================================================
@@ -482,19 +619,21 @@ def apply_real_patch_to_pages(
             item["left_src"] = new_srcs[0]
         if "right_src" in item:
             item["right_src"] = new_srcs[1]
-        if topic == "pattern":
+        if topic in ("pattern", "sel_pattern"):
             a, b, c_dist = new_srcs[0], new_srcs[1], new_srcs[2]
             item["seq"] = [a, b, a, b]
             choices = [a, b, c_dist]
             rng.shuffle(choices)
+            c_idx = choices.index(a)
             item["choices"] = choices
-            item["answer"] = f"{['A', 'B', 'C'][choices.index(a)]} ({a[0]})"
+            item["correct_idx"] = c_idx
+            item["answer"] = f"{['A', 'B', 'C'][c_idx]} ({a[0]})"
         return updated, f"เปลี่ยนรูปภาพหน้า {page_num} ข้อ {item_num} แล้ว"
 
-    a_val = max(1, min(20, int(num_a or 1)))
-    b_val = max(1, min(20, int(num_b or 1)))
+    a_val = max(1, min(25, int(num_a or 1)))
+    b_val = max(1, min(25, int(num_b or 1)))
 
-    if topic in ("counting", "matching"):
+    if topic in ("counting", "science_habitat", "sel_feelings", "matching"):
         item["count"] = a_val
         item["answer"] = str(a_val)
         if topic == "matching":
@@ -502,7 +641,7 @@ def apply_real_patch_to_pages(
             rng.shuffle(target_page.extra["right_nums"])
         return updated, f"แก้จำนวนหน้า {page_num} ข้อ {item_num} เป็น {a_val} แล้ว"
 
-    if topic == "comparing":
+    if topic in ("comparing", "science_compare"):
         item["left_n"] = a_val
         item["right_n"] = b_val
         item["answer"] = ">" if a_val > b_val else ("<" if a_val < b_val else "=")
@@ -510,7 +649,7 @@ def apply_real_patch_to_pages(
 
     if topic == "greater_less":
         if a_val == b_val:
-            b_val = a_val + 1 if a_val < 20 else a_val - 1
+            b_val = a_val + 1 if a_val < 25 else a_val - 1
         item["left_n"] = a_val
         item["right_n"] = b_val
         ask_g = target_page.extra.get("ask_greater", True)
@@ -535,7 +674,7 @@ def apply_real_patch_to_pages(
 
 
 # ==============================================================================
-# 5. Drawing Primitives & Renderers
+# 5. Drawing Primitives & Renderers (Overlay Answer Key Mode Supported)
 # ==============================================================================
 def draw_fallback_animal(c: canvas.Canvas, x: float, y: float, w: float, h: float):
     c.saveState()
@@ -630,19 +769,35 @@ def draw_answer_box(
     bh: float,
     accent: colors.Color,
     hint: str = "",
+    overlay_answer: str | None = None,
 ):
     c.saveState()
-    c.setStrokeColor(accent)
-    c.setFillColor(colors.white)
-    c.setLineWidth(1.4)
-    c.setDash([4, 2.5])
+    c.setStrokeColor(accent if overlay_answer is None else colors.HexColor("#DC2626"))
+    c.setFillColor(colors.white if overlay_answer is None else colors.HexColor("#FEF2F2"))
+    c.setLineWidth(1.4 if overlay_answer is None else 2.0)
+    if overlay_answer is None:
+        c.setDash([4, 2.5])
     c.roundRect(bx, by, bw, bh, radius=5, stroke=1, fill=1)
     c.setDash([])
-    if hint:
+
+    if hint and overlay_answer is None:
         c.setFillColor(colors.HexColor("#64748B"))
         c.setFont("Helvetica", 7)
         c.drawCentredString(bx + bw / 2.0, by + bh + 2, hint)
+
+    if overlay_answer is not None:
+        c.setFillColor(colors.HexColor("#DC2626"))
+        font_sz = 13 if len(overlay_answer) <= 2 else 10
+        c.setFont("Helvetica-Bold", font_sz)
+        c.drawCentredString(bx + bw / 2.0, by + bh / 2.0 - font_sz * 0.35, overlay_answer)
     c.restoreState()
+
+
+def _resolve_frame_mode(page: PageData, frame_style: str) -> int:
+    fixed = FRAME_OPTIONS.get(frame_style, -1)
+    if fixed >= 0:
+        return fixed
+    return page.layout_id % 4
 
 
 def draw_page_chrome(
@@ -653,16 +808,17 @@ def draw_page_chrome(
     page: PageData,
     total_pages: int,
     cfg: WorksheetConfig,
+    is_answer_overlay: bool = False,
 ):
-    accent = colors.HexColor(page.accent_hex)
-    tint = colors.HexColor(page.tint_hex)
+    accent = colors.HexColor("#DC2626") if is_answer_overlay else colors.HexColor(page.accent_hex)
+    tint = colors.HexColor("#FEF2F2") if is_answer_overlay else colors.HexColor(page.tint_hex)
     margin_x = 0.38 * inch
     margin_top = 0.34 * inch
     margin_bottom = 0.48 * inch
     content_w = page_w - 2 * margin_x
 
     c.saveState()
-    mode = page.layout_id % 4
+    mode = _resolve_frame_mode(page, cfg.frame_style)
     c.setStrokeColor(accent)
     frame_bottom = 24.0
     frame_h = page_h - 38.0
@@ -693,16 +849,20 @@ def draw_page_chrome(
     c.setFillColor(tint)
     c.setLineWidth(1.2)
     c.roundRect(margin_x, hy - header_h, content_w, header_h, radius=8, stroke=1, fill=1)
+
+    display_title = f"[ANSWER KEY — Page {page.page_num}] {page.title}" if is_answer_overlay else page.title
     c.setFillColor(accent)
-    c.setFont(font_name, 18.5)
-    c.drawCentredString(margin_x + content_w / 2.0, hy - 24, page.title)
+    c.setFont(font_name, 16.5 if is_answer_overlay else 18.5)
+    c.drawCentredString(margin_x + content_w / 2.0, hy - 24, display_title[:78])
+
     c.setFillColor(colors.HexColor("#1E293B"))
-    c.setFont("Helvetica", 10)
-    c.drawCentredString(
-        margin_x + content_w / 2.0,
-        hy - header_h + 10,
-        "Name: _____________________________     Date: ___________________",
+    c.setFont("Helvetica-Bold" if is_answer_overlay else "Helvetica", 9.5)
+    sub_line = (
+        f"Answer Key for Worksheet Page {page.page_num} of {total_pages}  •  {cfg.grade_level}"
+        if is_answer_overlay
+        else "Name: _____________________________     Date: ___________________"
     )
+    c.drawCentredString(margin_x + content_w / 2.0, hy - header_h + 10, sub_line)
     c.restoreState()
 
     inst_h = 26.0
@@ -719,13 +879,14 @@ def draw_page_chrome(
     c.restoreState()
 
     c.saveState()
-    c.setFillColor(colors.HexColor("#475569"))
-    c.setFont("Helvetica", 8.5)
-    c.drawCentredString(
-        page_w / 2.0,
-        11.0,
-        f"Page {page.page_num} of {total_pages}  •  {cfg.grade_level}  •  {cfg.difficulty}",
+    c.setFillColor(colors.HexColor("#DC2626") if is_answer_overlay else colors.HexColor("#475569"))
+    c.setFont("Helvetica-Bold" if is_answer_overlay else "Helvetica", 8.5)
+    footer_str = (
+        f"ANSWER KEY — Page {page.page_num} of {total_pages}  •  {cfg.grade_level}  •  {cfg.difficulty}"
+        if is_answer_overlay
+        else f"Page {page.page_num} of {total_pages}  •  {cfg.grade_level}  •  {cfg.difficulty}"
     )
+    c.drawCentredString(page_w / 2.0, 11.0, footer_str)
     c.restoreState()
 
     body_top = iy - inst_h - 8.0
@@ -733,12 +894,20 @@ def draw_page_chrome(
     return margin_x, body_top, content_w, body_h
 
 
-def render_page_items(c: canvas.Canvas, x: float, top_y: float, w: float, h: float, page: PageData):
+def render_page_items(
+    c: canvas.Canvas,
+    x: float,
+    top_y: float,
+    w: float,
+    h: float,
+    page: PageData,
+    is_answer_overlay: bool = False,
+):
     accent = colors.HexColor(page.accent_hex)
     tint = colors.HexColor(page.tint_hex)
     t = page.topic
 
-    if t == "counting":
+    if t in ("counting", "science_habitat", "sel_feelings"):
         rows = page.extra.get("rows", 3)
         cols = page.extra.get("cols", 3)
         gap = 8.0
@@ -758,13 +927,22 @@ def render_page_items(c: canvas.Canvas, x: float, top_y: float, w: float, h: flo
             c.drawString(cx + 8, cy + ch - 14, f"{item['idx']}.")
             bw, bh = min(56.0, cw * 0.44), 28.0
             bx, by = cx + (cw - bw) / 2.0, cy + 7.0
-            draw_answer_box(c, bx, by, bw, bh, accent, "Answer")
+            draw_answer_box(
+                c,
+                bx,
+                by,
+                bw,
+                bh,
+                accent,
+                "Answer",
+                overlay_answer=item["answer"] if is_answer_overlay else None,
+            )
             img_y = by + bh + 12.0
             img_h = max(24.0, (cy + ch - 18.0) - img_y)
             draw_animal_cluster(c, item["src"], cx + 10, img_y, cw - 20, img_h, item["count"])
             c.restoreState()
 
-    elif t == "comparing":
+    elif t in ("comparing", "science_compare"):
         rows = len(page.items)
         gap = 8.0
         rh = (h - gap * (rows - 1)) / rows
@@ -778,7 +956,16 @@ def render_page_items(c: canvas.Canvas, x: float, top_y: float, w: float, h: flo
             box_sz = min(40.0, rh * 0.48)
             mid_x = x + w / 2.0 - box_sz / 2.0
             mid_y = ry + (rh - box_sz) / 2.0
-            draw_answer_box(c, mid_x, mid_y, box_sz, box_sz, accent, "> / < / =")
+            draw_answer_box(
+                c,
+                mid_x,
+                mid_y,
+                box_sz,
+                box_sz,
+                accent,
+                "> / < / =",
+                overlay_answer=item["answer"] if is_answer_overlay else None,
+            )
             left_w = (mid_x - 10) - (x + 10)
             right_x = mid_x + box_sz + 10
             right_w = (x + w - 10) - right_x
@@ -811,9 +998,23 @@ def render_page_items(c: canvas.Canvas, x: float, top_y: float, w: float, h: flo
             c.setFont("Helvetica-Bold", 20)
             c.drawCentredString(rx + right_w / 2.0, ny + num_box_h / 2.0 - 7, str(right_nums[idx]))
 
+            left_dot_x = x + left_w + 16
+            left_dot_y = ry + rh / 2.0
             c.setFillColor(accent)
-            c.circle(x + left_w + 16, ry + rh / 2.0, 4.0, stroke=1, fill=1)
-            c.circle(rx - 16, ry + rh / 2.0, 4.0, stroke=1, fill=1)
+            c.circle(left_dot_x, left_dot_y, 4.0, stroke=1, fill=1)
+
+            if is_answer_overlay:
+                match_row = right_nums.index(item["count"]) if item["count"] in right_nums else idx
+                m_ry = top_y - (match_row + 1) * rh - match_row * gap
+                right_dot_x = rx - 16
+                right_dot_y = m_ry + rh / 2.0
+                c.setStrokeColor(colors.HexColor("#DC2626"))
+                c.setLineWidth(2.2)
+                c.line(left_dot_x, left_dot_y, right_dot_x, right_dot_y)
+                c.setFillColor(colors.HexColor("#DC2626"))
+                c.circle(right_dot_x, right_dot_y, 4.5, stroke=1, fill=1)
+            else:
+                c.circle(rx - 16, ry + rh / 2.0, 4.0, stroke=1, fill=1)
             c.restoreState()
 
     elif t == "greater_less":
@@ -834,7 +1035,16 @@ def render_page_items(c: canvas.Canvas, x: float, top_y: float, w: float, h: flo
             c.setFillColor(accent)
             c.setFont("Helvetica-Bold", 8.5)
             c.drawString(x + 8, ry + 6, "Circle/Write Greater number:" if ask_g else "Circle/Write Less number:")
-            draw_answer_box(c, x + w - 64, ry + (rh - 28) / 2.0, 54, 28, accent, "Answer")
+            draw_answer_box(
+                c,
+                x + w - 64,
+                ry + (rh - 28) / 2.0,
+                54,
+                28,
+                accent,
+                "Answer",
+                overlay_answer=item["answer"] if is_answer_overlay else None,
+            )
             c.restoreState()
 
     elif t in ("addition", "subtraction"):
@@ -853,7 +1063,16 @@ def render_page_items(c: canvas.Canvas, x: float, top_y: float, w: float, h: flo
             bw, bh = 52.0, 32.0
             ans_x = x + w - bw - 10
             ans_y = ry + (rh - bh) / 2.0
-            draw_answer_box(c, ans_x, ans_y, bw, bh, accent, box_hint)
+            draw_answer_box(
+                c,
+                ans_x,
+                ans_y,
+                bw,
+                bh,
+                accent,
+                box_hint,
+                overlay_answer=item["answer"] if is_answer_overlay else None,
+            )
             c.setFillColor(accent)
             c.setFont("Helvetica-Bold", 18)
             c.drawCentredString(ans_x - 14, ry + rh / 2.0 - 6, "=")
@@ -864,7 +1083,7 @@ def render_page_items(c: canvas.Canvas, x: float, top_y: float, w: float, h: flo
             draw_animal_cluster(c, item["right_src"], x + 10 + part_w + 22, ry + 7, part_w, rh - 14, item["right_n"])
             c.restoreState()
 
-    elif t == "pattern":
+    elif t in ("pattern", "sel_pattern"):
         rows = len(page.items)
         gap = 8.0
         rh = (h - gap * (rows - 1)) / rows
@@ -895,16 +1114,18 @@ def render_page_items(c: canvas.Canvas, x: float, top_y: float, w: float, h: flo
 
             choices = item["choices"]
             labels = ["A", "B", "C"]
+            correct_idx = item.get("correct_idx", 0)
             ch_w = (choice_panel_w - 24) / 3.0
             ch_h = rh - 26
             for c_idx, c_src in enumerate(choices):
                 cx = panel_x + 6 + c_idx * (ch_w + 6)
                 cy = ry + 8
-                c.setStrokeColor(accent)
-                c.setFillColor(colors.white)
-                c.setLineWidth(1.0)
+                is_right = is_answer_overlay and (c_idx == correct_idx)
+                c.setStrokeColor(colors.HexColor("#DC2626") if is_right else accent)
+                c.setFillColor(colors.HexColor("#FEF2F2") if is_right else colors.white)
+                c.setLineWidth(2.2 if is_right else 1.0)
                 c.roundRect(cx, cy, ch_w, ch_h, radius=5, stroke=1, fill=1)
-                c.setFillColor(accent)
+                c.setFillColor(colors.HexColor("#DC2626") if is_right else accent)
                 c.setFont("Helvetica-Bold", 8)
                 c.drawString(cx + 3, cy + ch_h - 10, labels[c_idx])
                 draw_animal_image(c, c_src, cx + 3, cy + 3, ch_w - 6, ch_h - 14)
@@ -948,7 +1169,16 @@ def render_page_items(c: canvas.Canvas, x: float, top_y: float, w: float, h: flo
             c.roundRect(cx, cy, cw, ch, radius=8, stroke=1, fill=1)
             bw, bh = 50.0, 30.0
             bx, by = cx + cw - bw - 10, cy + (ch - bh) / 2.0
-            draw_answer_box(c, bx, by, bw, bh, accent, "Value")
+            draw_answer_box(
+                c,
+                bx,
+                by,
+                bw,
+                bh,
+                accent,
+                "Value",
+                overlay_answer=item["answer"] if is_answer_overlay else None,
+            )
             eq_w = (bx - 12) - (cx + 10)
             item_w = (eq_w - 34) / 2.0
             draw_animal_image(c, item["left_src"], cx + 10, cy + 12, item_w, ch - 24)
@@ -960,63 +1190,8 @@ def render_page_items(c: canvas.Canvas, x: float, top_y: float, w: float, h: flo
             c.restoreState()
 
 
-def render_answer_key_pages(
-    c: canvas.Canvas,
-    font_name: str,
-    page_w: float,
-    page_h: float,
-    pages: list[PageData],
-):
-    margin_x = 0.45 * inch
-    content_w = page_w - 2 * margin_x
-    per_page = 12
-    for start in range(0, len(pages), per_page):
-        chunk = pages[start : start + per_page]
-        c.saveState()
-        c.setStrokeColor(colors.HexColor("#0F172A"))
-        c.setLineWidth(1.6)
-        c.roundRect(16, 24, page_w - 32, page_h - 40, radius=12, stroke=1, fill=0)
-        c.setFillColor(colors.HexColor("#F1F5F9"))
-        c.roundRect(margin_x, page_h - 0.95 * inch, content_w, 46, radius=8, stroke=1, fill=1)
-        c.setFillColor(colors.HexColor("#0F172A"))
-        c.setFont(font_name, 17)
-        c.drawCentredString(page_w / 2.0, page_h - 0.72 * inch, "Teacher Answer Key")
-
-        cols, rows, gap = 2, 6, 8.0
-        top_y = page_h - 1.1 * inch
-        body_h = top_y - 36.0
-        cw = (content_w - gap) / cols
-        ch = (body_h - gap * (rows - 1)) / rows
-
-        for idx, p in enumerate(chunk):
-            r, col = divmod(idx, cols)
-            bx = margin_x + col * (cw + gap)
-            by = top_y - (r + 1) * ch - r * gap
-            c.setStrokeColor(colors.HexColor(p.accent_hex))
-            c.setFillColor(colors.white)
-            c.roundRect(bx, by, cw, ch, radius=6, stroke=1, fill=1)
-            c.setFillColor(colors.HexColor(p.accent_hex))
-            c.setFont("Helvetica-Bold", 9)
-            c.drawString(bx + 8, by + ch - 14, f"Page {p.page_num}: {p.title}")
-
-            ans_list = [f"#{it['idx']}: {it['answer']}" for it in p.items]
-            c.setFillColor(colors.HexColor("#1E293B"))
-            c.setFont("Helvetica", 8)
-            line1 = "  |  ".join(ans_list[:5])
-            line2 = "  |  ".join(ans_list[5:])
-            c.drawString(bx + 8, by + ch - 29, line1[:58])
-            if line2:
-                c.drawString(bx + 8, by + ch - 42, line2[:58])
-
-        c.setFillColor(colors.HexColor("#475569"))
-        c.setFont("Helvetica", 8.5)
-        c.drawCentredString(page_w / 2.0, 11.0, "Answer Key • Happy Paws Learning")
-        c.restoreState()
-        c.showPage()
-
-
 # ==============================================================================
-# 6. Export Functions
+# 6. Export Functions (Full PDF, Overlay Answer Key, 4-Page Preview, 1:1 Cover)
 # ==============================================================================
 def render_pdf_from_pages(
     pages: list[PageData],
@@ -1025,24 +1200,30 @@ def render_pdf_from_pages(
     page_subset: list[int] | None = None,
     include_answer_key: bool = False,
 ) -> bytes:
-    font_name = register_display_font(custom_font_path=custom_font_path)
+    font_name = register_display_font(
+        font_choice=cfg.font_choice,
+        custom_font_path=custom_font_path,
+    )
     page_w, page_h = letter
     buf = io.BytesIO()
     c = canvas.Canvas(buf, pagesize=letter)
-    c.setTitle(f"Math Worksheets - {cfg.grade_level}")
+    c.setTitle(f"Worksheets - {cfg.grade_level}")
 
     allowed = set(page_subset) if page_subset else None
     total_count = len(pages)
 
-    for p in pages:
-        if allowed is not None and p.page_num not in allowed:
-            continue
-        mx, b_top, cw, bh = draw_page_chrome(c, font_name, page_w, page_h, p, total_count, cfg)
-        render_page_items(c, mx, b_top, cw, bh, p)
+    selected_pages = [p for p in pages if allowed is None or p.page_num in allowed]
+
+    for p in selected_pages:
+        mx, b_top, cw, bh = draw_page_chrome(c, font_name, page_w, page_h, p, total_count, cfg, is_answer_overlay=False)
+        render_page_items(c, mx, b_top, cw, bh, p, is_answer_overlay=False)
         c.showPage()
 
     if include_answer_key and allowed is None:
-        render_answer_key_pages(c, font_name, page_w, page_h, pages)
+        for p in selected_pages:
+            mx, b_top, cw, bh = draw_page_chrome(c, font_name, page_w, page_h, p, total_count, cfg, is_answer_overlay=True)
+            render_page_items(c, mx, b_top, cw, bh, p, is_answer_overlay=True)
+            c.showPage()
 
     c.save()
     return buf.getvalue()
@@ -1069,10 +1250,10 @@ def render_square_cover_png(
     draw.text((82, 68), "HAPPY PAWS LEARNING", fill=navy)
 
     grade_short = GRADE_LEVELS.get(cfg.grade_level, {}).get("grade_tag", cfg.grade_level)
-    draw.text((64, 122), f"{grade_short} Math Worksheets", fill=white)
+    draw.text((64, 122), f"{grade_short} Activity Packet", fill=white)
     draw.text(
         (64, 185),
-        f"{len(pages)} Pages • {cfg.difficulty} • Unique Layouts + Answer Key",
+        f"{len(pages)} Pages • {cfg.difficulty} • Multi-Subject + Answer Key",
         fill=(226, 232, 240),
     )
 
@@ -1152,43 +1333,43 @@ def select_4_preview_pages(pages: list[PageData]) -> list[int]:
 
 
 def build_tpt_listing_kit(cfg: WorksheetConfig, pages: list[PageData]) -> dict[str, str]:
-    grade_tag = GRADE_LEVELS.get(cfg.grade_level, GRADE_LEVELS["Pre-K & Kindergarten (Ages 4-6)"])["grade_tag"]
+    grade_tag = GRADE_LEVELS.get(cfg.grade_level, GRADE_LEVELS["Kindergarten (Ages 5-6)"])["grade_tag"]
     topic_names = []
     for p in pages:
         if p.title not in topic_names:
             topic_names.append(p.title)
     topics_bullet = "\n".join(f"• {t}" for t in topic_names)
     title = (
-        f"{grade_tag} Math Worksheets | {len(pages)} Pages {cfg.difficulty} Practice "
-        f"(Counting, Addition, Subtraction, Patterns & Answer Key)"
+        f"{grade_tag} Worksheets | {len(pages)} Pages {cfg.difficulty} Practice "
+        f"(Math, Science & SEL + Answer Key)"
     )[:100]
 
     tags = ", ".join([
-        f"{grade_tag.lower()} math",
+        f"{grade_tag.lower()} worksheets",
         "math worksheets",
+        "science worksheets",
+        "sel worksheets",
         "counting worksheets",
         "addition and subtraction",
         "picture patterns",
-        "comparing numbers",
         "morning work",
-        "math centers",
-        "homeschool math",
-        "printable math",
+        "centers",
+        "homeschool",
         "answer key included",
         cfg.difficulty.lower(),
     ])
 
-    description = f"""Build strong early math skills with this {len(pages)}-page {grade_tag} Math Worksheets packet ({cfg.difficulty} level) plus a complete Teacher Answer Key, formatted on standard 8.5" x 11" pages!
+    description = f"""Engage learners with this {len(pages)}-page {grade_tag} Worksheets packet ({cfg.difficulty} level) plus a full Answer Key overlaid directly on matching worksheet pages, formatted on standard 8.5" x 11" pages!
 
 WHAT IS INCLUDED ({len(pages)} WORKSHEET PAGES + ANSWER KEY):
 {topics_bullet}
-• Complete Teacher Answer Key for fast grading
+• Matching Answer Key pages showing answers right on the worksheet layout
 
 KEY FEATURES:
 • Standard US Letter size (8.5" x 11") — ready to print for classroom or homeschool
-• Varied layouts across pages with clear dashed answer boxes
-• Multiple-choice picture options (A, B, C) for picture pattern activities
-• Ideal for morning work, math centers, small groups, homework, and sub plans"""
+• Selectable frames and fonts with real-time preview
+• Clear answer boxes and picture choices (A, B, C)
+• Ideal for morning work, centers, small groups, homework, and sub plans"""
 
     return {"title": title, "tags": tags, "description": description}
 
