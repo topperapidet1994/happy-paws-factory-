@@ -1,4 +1,5 @@
 import copy
+import inspect
 from pathlib import Path
 import streamlit as st
 
@@ -30,6 +31,44 @@ def _save_uploaded_files(uploaded_files, target_dir: Path) -> list[Path]:
         dest.write_bytes(uf.getbuffer())
         saved.append(dest)
     return saved
+
+
+def _build_config(**kwargs):
+    cfg_cls = getattr(wg, "WorksheetConfig")
+    try:
+        sig = inspect.signature(cfg_cls)
+        accepted_params = sig.parameters
+        has_var_kw = any(
+            p.kind == inspect.Parameter.VAR_KEYWORD for p in accepted_params.values()
+        )
+        if has_var_kw:
+            init_kwargs = dict(kwargs)
+            extra_kwargs = {}
+        else:
+            init_kwargs = {k: v for k, v in kwargs.items() if k in accepted_params}
+            extra_kwargs = {k: v for k, v in kwargs.items() if k not in accepted_params}
+
+        instance = cfg_cls(**init_kwargs)
+        for k, v in extra_kwargs.items():
+            try:
+                setattr(instance, k, v)
+            except Exception:
+                pass
+        return instance
+    except Exception:
+        # Fallback กรณี dataclass หรือ signature พิเศษ
+        valid_fields = getattr(cfg_cls, "__dataclass_fields__", None)
+        if valid_fields:
+            filtered = {k: v for k, v in kwargs.items() if k in valid_fields}
+            instance = cfg_cls(**filtered)
+            for k, v in kwargs.items():
+                if k not in valid_fields:
+                    try:
+                        setattr(instance, k, v)
+                    except Exception:
+                        pass
+            return instance
+        return cfg_cls()
 
 
 def main():
@@ -116,7 +155,7 @@ def main():
 
         generate_clicked = st.button("สร้างใบงาน", type="primary", use_container_width=True)
 
-    cfg = wg.WorksheetConfig(
+    cfg = _build_config(
         grade_level=grade_level,
         subject=subject,
         topic_choice="ALL",
@@ -146,14 +185,20 @@ def main():
 
     pages = st.session_state.pages
     active_cfg = st.session_state.active_cfg or cfg
-    active_cfg.frame_style = cfg.frame_style
-    active_cfg.font_choice = cfg.font_choice
-    active_cfg.include_answer_key = cfg.include_answer_key
-    active_cfg.layout_mode = cfg.layout_mode
-    active_cfg.cover_title_override = cfg.cover_title_override
-    active_cfg.cover_subtitle_override = cfg.cover_subtitle_override
-    active_cfg.cover_badge_text = cfg.cover_badge_text
-    active_cfg.selected_categories = cfg.selected_categories
+    for attr_name, attr_val in [
+        ("frame_style", cfg.frame_style),
+        ("font_choice", cfg.font_choice),
+        ("include_answer_key", cfg.include_answer_key),
+        ("layout_mode", getattr(cfg, "layout_mode", "Dynamic Mixed (Recommended)")),
+        ("cover_title_override", getattr(cfg, "cover_title_override", "")),
+        ("cover_subtitle_override", getattr(cfg, "cover_subtitle_override", "")),
+        ("cover_badge_text", getattr(cfg, "cover_badge_text", "No Prep")),
+        ("selected_categories", cfg.selected_categories),
+    ]:
+        try:
+            setattr(active_cfg, attr_name, attr_val)
+        except Exception:
+            pass
 
     if st.session_state.patch_status:
         st.success(st.session_state.patch_status)
