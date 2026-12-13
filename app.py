@@ -218,9 +218,9 @@ def main():
             active_topics_list = list(subj_topic_map.keys())
             mix_extra = st.multiselect(
                 "ปรับแต่งหัวข้อที่มิกซ์รวมกันเพิ่มเติม (เลือกได้ตามต้องการ)",
-                options=list(wg.TOPICS.keys()),
+                options=active_topics_list,
                 default=active_topics_list,
-                format_func=lambda k: wg.TOPICS[k][0],
+                format_func=lambda k: subj_topic_map[k][0],
             )
             selected_topics = mix_extra or active_topics_list
         else:
