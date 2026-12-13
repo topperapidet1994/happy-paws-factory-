@@ -51,11 +51,11 @@ UPLOAD_TEMP_DIR.mkdir(parents=True, exist_ok=True)
 
 def _github_raw_url(repo: str, branch: str, rel_path: str) -> str:
     clean_rel = rel_path.lstrip("/").replace("\\", "/")
-    return f"[https://raw.githubusercontent.com/](https://raw.githubusercontent.com/){repo}/{branch}/{clean_rel}"
+    return f"https://raw.githubusercontent.com/{repo}/{branch}/{clean_rel}"
 
 
 def _sync_github_assets_to_temp(repo: str, branch: str, token: str | None) -> tuple[int, int]:
-    api_url = f"[https://api.github.com/repos/](https://api.github.com/repos/){repo}/git/trees/{branch}?recursive=1"
+    api_url = f"https://api.github.com/repos/{repo}/git/trees/{branch}?recursive=1"
     headers = {"User-Agent": "HappyPawsStreamlitApp"}
     if token:
         headers["Authorization"] = f"Bearer {token}"
@@ -147,15 +147,73 @@ def _build_safe_config(**kwargs) -> WorksheetConfig:
     return cfg_obj
 
 
+def _build_standard_artifacts(
+    pages_data: list,
+    cfg: WorksheetConfig,
+    custom_font_path: Path | None,
+    include_answer_key: bool,
+    categories_map: dict[str, list[Path]],
+    seed_val: int,
+) -> dict:
+    full_pdf = render_pdf_from_pages(
+        pages_data,
+        cfg,
+        custom_font_path=custom_font_path,
+        include_answer_key=include_answer_key,
+    )
+    ws_only_pdf = render_pdf_from_pages(
+        pages_data,
+        cfg,
+        custom_font_path=custom_font_path,
+        include_answer_key=False,
+    )
+    preview_page_nums = select_4_preview_pages(pages_data)
+    preview_pdf = render_pdf_from_pages(
+        pages_data,
+        cfg,
+        custom_font_path=custom_font_path,
+        page_subset=preview_page_nums,
+        include_answer_key=False,
+    )
+
+    cover_first_3 = _render_pdf_to_png_bytes_list(ws_only_pdf, zoom=1.0, page_indices=[0, 1, 2])
+    cover_png = render_square_cover_png(
+        cfg,
+        pages_data,
+        [b for _, b in cover_first_3],
+        categories_map,
+        size_px=1200,
+    )
+
+    preview_pngs: list[tuple[int, bytes]] = []
+    if fitz:
+        doc_full = fitz.open(stream=ws_only_pdf, filetype="pdf")
+        for p_num in preview_page_nums:
+            if 1 <= p_num <= len(doc_full):
+                pix = doc_full[p_num - 1].get_pixmap(matrix=fitz.Matrix(1.3, 1.3), alpha=False)
+                preview_pngs.append((p_num, pix.tobytes("png")))
+        doc_full.close()
+
+    listing_kit = build_tpt_listing_kit(cfg, pages_data)
+    zip_bytes = build_zip_bundle(full_pdf, preview_pdf, cover_png, preview_pngs, listing_kit, int(seed_val))
+
+    return {
+        "full_pdf": full_pdf,
+        "preview_pdf": preview_pdf,
+        "preview_page_nums": preview_page_nums,
+        "cover_png": cover_png,
+        "preview_pngs": preview_pngs,
+        "listing_kit": listing_kit,
+        "zip_bytes": zip_bytes,
+    }
+
+
 st.title("🐾 Happy Paws Learning — No Prep Math Worksheet Factory")
 st.caption(
     '8.5" x 11" US Letter • แยกโหมดสร้างตามระบบ กับโหมดเลียนแบบใบงานต้นฉบับ (สูงสุด 100 หน้า) • '
     "เปลี่ยนรูป/ตัวเลข/กรอบไม่ซ้ำต้นฉบับ • พรีวิวครบ + เฉลย + ปก 1:1"
 )
 
-# ---------------------------------------------------------------------------
-# Sidebar: Assets, Fonts, Gemini API Key & Mode Selection
-# ---------------------------------------------------------------------------
 with st.sidebar:
     st.header("โหมดการทำงาน")
     work_mode = st.radio(
@@ -229,9 +287,6 @@ with st.sidebar:
     font_choice = st.selectbox("ฟอนต์หัวข้อ (.ttf)", font_names, index=0)
 
 
-# ===========================================================================
-# MODE 2: IMITATE UPLOADED TEMPLATE (แยกขาดจากระบบสร้างใบงานธรรมดา)
-# ===========================================================================
 if work_mode.startswith("2."):
     st.subheader("🧩 โหมดเลียนแบบใบงานต้นฉบับ (สร้างแยกต่างหากตามเรื่องของภาพ)")
     st.write(
@@ -281,6 +336,8 @@ if work_mode.startswith("2."):
             st.session_state["imitated_pages"] = im_pages_list
             st.session_state["imitated_include_ans"] = bool(im_ans_key)
             st.session_state["imitated_seed"] = int(im_seed)
+            st.session_state.pop("imitated_cache_key", None)
+            st.session_state.pop("imitated_artifacts", None)
 
     im_spec: ImitatedTemplateSpec | None = st.session_state.get("imitated_spec")
     im_pages_data: list | None = st.session_state.get("imitated_pages")
@@ -295,7 +352,6 @@ if work_mode.startswith("2."):
         if im_spec.raw_summary:
             st.caption(im_spec.raw_summary)
 
-        # ปรับเรื่อง/คำสั่งที่ตรวจพบได้หากต้องการ
         with st.expander("ปรับแต่งรายละเอียดเรื่องที่วิเคราะห์ได้ก่อนดาวน์โหลด"):
             new_topic = st.text_input("ชื่อเรื่อง (Topic)", value=im_spec.topic_name, key="edit_im_topic")
             new_inst = st.text_input("คำสั่งบนใบงาน (Instruction)", value=im_spec.instruction, key="edit_im_inst")
@@ -307,61 +363,86 @@ if work_mode.startswith("2."):
                     p_obj.instruction = im_spec.instruction
                 st.session_state["imitated_spec"] = im_spec
                 st.session_state["imitated_pages"] = im_pages_data
+                st.session_state.pop("imitated_cache_key", None)
                 st.rerun()
 
         inc_ans = bool(st.session_state.get("imitated_include_ans", im_ans_key))
         cur_seed = int(st.session_state.get("imitated_seed", im_seed))
-
-        im_full_pdf = render_imitated_pdf(
-            pages=im_pages_data,
-            spec=im_spec,
-            font_choice=font_choice,
-            custom_font_path=custom_font_path,
-            include_answer_key=inc_ans,
-        )
-        im_ws_pdf = render_imitated_pdf(
-            pages=im_pages_data,
-            spec=im_spec,
-            font_choice=font_choice,
-            custom_font_path=custom_font_path,
-            include_answer_key=False,
-        )
-        im_prev_nums = select_4_preview_pages(im_pages_data)
-        im_prev_pdf = render_imitated_pdf(
-            pages=im_pages_data,
-            spec=im_spec,
-            font_choice=font_choice,
-            custom_font_path=custom_font_path,
-            page_subset=im_prev_nums,
-            include_answer_key=False,
-        )
-
-        cover_3 = _render_pdf_to_png_bytes_list(im_ws_pdf, zoom=1.0, page_indices=[0, 1, 2])
         helper_cfg = _build_safe_config(
             grade_level=im_spec.grade_level,
             difficulty=im_spec.difficulty,
             selected_categories=selected_categories,
             total_pages=len(im_pages_data),
         )
-        im_cover_png = render_square_cover_png(
-            helper_cfg,
-            im_pages_data,
-            [b for _, b in cover_3],
-            categories_map,
-            size_px=1200,
+
+        im_cache_key = (
+            id(im_pages_data),
+            len(im_pages_data),
+            im_spec.topic_name,
+            im_spec.instruction,
+            im_spec.format_kind,
+            im_spec.grade_level,
+            im_spec.difficulty,
+            font_choice,
+            str(custom_font_path),
+            inc_ans,
+            cur_seed,
         )
+        if st.session_state.get("imitated_cache_key") != im_cache_key:
+            im_full_pdf = render_imitated_pdf(
+                pages=im_pages_data,
+                spec=im_spec,
+                font_choice=font_choice,
+                custom_font_path=custom_font_path,
+                include_answer_key=inc_ans,
+            )
+            im_ws_pdf = render_imitated_pdf(
+                pages=im_pages_data,
+                spec=im_spec,
+                font_choice=font_choice,
+                custom_font_path=custom_font_path,
+                include_answer_key=False,
+            )
+            im_prev_nums = select_4_preview_pages(im_pages_data)
+            im_prev_pdf = render_imitated_pdf(
+                pages=im_pages_data,
+                spec=im_spec,
+                font_choice=font_choice,
+                custom_font_path=custom_font_path,
+                page_subset=im_prev_nums,
+                include_answer_key=False,
+            )
+            cover_3 = _render_pdf_to_png_bytes_list(im_ws_pdf, zoom=1.0, page_indices=[0, 1, 2])
+            im_cover_png = render_square_cover_png(
+                helper_cfg,
+                im_pages_data,
+                [b for _, b in cover_3],
+                categories_map,
+                size_px=1200,
+            )
+            im_prev_pngs: list[tuple[int, bytes]] = []
+            if fitz:
+                doc_w = fitz.open(stream=im_ws_pdf, filetype="pdf")
+                for p_num in im_prev_nums:
+                    if 1 <= p_num <= len(doc_w):
+                        pix = doc_w[p_num - 1].get_pixmap(matrix=fitz.Matrix(1.3, 1.3), alpha=False)
+                        im_prev_pngs.append((p_num, pix.tobytes("png")))
+                doc_w.close()
+            im_kit = build_tpt_listing_kit(helper_cfg, im_pages_data)
+            im_zip = build_zip_bundle(im_full_pdf, im_prev_pdf, im_cover_png, im_prev_pngs, im_kit, cur_seed)
+            st.session_state["imitated_cache_key"] = im_cache_key
+            st.session_state["imitated_artifacts"] = {
+                "full_pdf": im_full_pdf,
+                "preview_pdf": im_prev_pdf,
+                "cover_png": im_cover_png,
+                "zip_bytes": im_zip,
+            }
 
-        im_prev_pngs: list[tuple[int, bytes]] = []
-        if fitz:
-            doc_w = fitz.open(stream=im_ws_pdf, filetype="pdf")
-            for p_num in im_prev_nums:
-                if 1 <= p_num <= len(doc_w):
-                    pix = doc_w[p_num - 1].get_pixmap(matrix=fitz.Matrix(1.3, 1.3), alpha=False)
-                    im_prev_pngs.append((p_num, pix.tobytes("png")))
-            doc_w.close()
-
-        im_kit = build_tpt_listing_kit(helper_cfg, im_pages_data)
-        im_zip = build_zip_bundle(im_full_pdf, im_prev_pdf, im_cover_png, im_prev_pngs, im_kit, cur_seed)
+        im_art = st.session_state["imitated_artifacts"]
+        im_full_pdf = im_art["full_pdf"]
+        im_prev_pdf = im_art["preview_pdf"]
+        im_cover_png = im_art["cover_png"]
+        im_zip = im_art["zip_bytes"]
 
         d1, d2, d3, d4 = st.columns(4)
         with d1:
@@ -421,10 +502,10 @@ if work_mode.startswith("2."):
             st.info("ดาวน์โหลดไฟล์ PDF เพื่อเปิดดูครบทุกหน้าครับ")
 
 
-# ===========================================================================
-# MODE 1: STANDARD SYSTEM WORKSHEET GENERATOR
-# ===========================================================================
 else:
+    if "std_seed_val" not in st.session_state:
+        st.session_state["std_seed_val"] = 2026
+
     with st.sidebar:
         st.divider()
         st.header("ตั้งค่าใบงานตามระบบ")
@@ -456,7 +537,14 @@ else:
         frame_style = st.selectbox("สไตล์กรอบ (Frame Style)", list(FRAME_OPTIONS.keys()), index=0)
         difficulty = st.selectbox("ระดับความยาก (Difficulty)", list(DIFFICULTY_PROFILES.keys()), index=1)
         total_pages = st.slider("จำนวนหน้าใบงาน (สูงสุด 100 หน้า)", min_value=1, max_value=100, value=25)
-        seed = st.number_input("Seed (สุ่มโจทย์ซ้ำได้)", min_value=1, max_value=999999, value=2026)
+        seed = st.number_input(
+            "Seed (สุ่มโจทย์ซ้ำได้)",
+            min_value=1,
+            max_value=999999,
+            value=int(st.session_state["std_seed_val"]),
+            key="std_seed_input",
+        )
+        st.session_state["std_seed_val"] = int(seed)
         topic_order_mode = st.selectbox("การเรียงลำดับหน้า", ["Varied Every Page", "Grouped by Topic"], index=0)
         include_answer_key = st.checkbox("รวมหน้าเฉลย (Answer Key Overlay)", value=True)
 
@@ -487,14 +575,28 @@ else:
     if "std_pages_data" not in st.session_state or st.session_state.get("std_last_cfg_key") != cfg_key:
         st.session_state["std_pages_data"] = generate_packet_data(cfg, categories_map)
         st.session_state["std_last_cfg_key"] = cfg_key
+        st.session_state.pop("std_art_cache_key", None)
 
     pages_data = st.session_state["std_pages_data"]
 
     col_a1, col_a2, col_a3 = st.columns([1, 1, 2])
     with col_a1:
         if st.button("🎲 สร้างชุดโจทย์ใหม่ทั้งหมด", use_container_width=True):
-            cfg.seed = int(seed) + 1
+            next_seed = int(seed) + 1
+            st.session_state["std_seed_val"] = next_seed
+            cfg.seed = next_seed
+            new_cfg_key = (
+                cfg.grade_level,
+                cfg.difficulty,
+                tuple(cfg.selected_topics),
+                tuple(cfg.selected_categories),
+                cfg.total_pages,
+                cfg.seed,
+                cfg.topic_order_mode,
+            )
             st.session_state["std_pages_data"] = generate_packet_data(cfg, categories_map)
+            st.session_state["std_last_cfg_key"] = new_cfg_key
+            st.session_state.pop("std_art_cache_key", None)
             st.rerun()
     with col_a2:
         if st.button("🖼️ เปลี่ยนภาพโจทย์ทั้งชุดตามหมวดที่เลือก", use_container_width=True):
@@ -502,6 +604,7 @@ else:
                 rebind_page_to_categories(p, categories_map, selected_categories, seed_salt=int(seed))
                 for p in pages_data
             ]
+            st.session_state.pop("std_art_cache_key", None)
             st.rerun()
     with col_a3:
         with st.expander("✏️ แก้ไขเฉพาะหน้าหรือรายข้อแบบเรียลไทม์"):
@@ -533,28 +636,38 @@ else:
                     categories_map,
                 )
                 st.session_state["std_pages_data"] = patched
+                st.session_state.pop("std_art_cache_key", None)
                 st.success(msg)
                 st.rerun()
 
-    full_pdf = render_pdf_from_pages(pages_data, cfg, custom_font_path=custom_font_path, include_answer_key=include_answer_key)
-    ws_only_pdf = render_pdf_from_pages(pages_data, cfg, custom_font_path=custom_font_path, include_answer_key=False)
-    preview_page_nums = select_4_preview_pages(pages_data)
-    preview_pdf = render_pdf_from_pages(pages_data, cfg, custom_font_path=custom_font_path, page_subset=preview_page_nums, include_answer_key=False)
+    art_cache_key = (
+        cfg_key,
+        cfg.frame_style,
+        cfg.font_choice,
+        str(custom_font_path),
+        cfg.include_answer_key,
+        len(pages_data),
+        tuple((p.title, p.instruction, p.layout_id, p.accent_hex, len(p.items)) for p in pages_data),
+    )
+    if st.session_state.get("std_art_cache_key") != art_cache_key:
+        st.session_state["std_artifacts"] = _build_standard_artifacts(
+            pages_data=pages_data,
+            cfg=cfg,
+            custom_font_path=custom_font_path,
+            include_answer_key=include_answer_key,
+            categories_map=categories_map,
+            seed_val=int(seed),
+        )
+        st.session_state["std_art_cache_key"] = art_cache_key
 
-    cover_first_3 = _render_pdf_to_png_bytes_list(ws_only_pdf, zoom=1.0, page_indices=[0, 1, 2])
-    cover_png = render_square_cover_png(cfg, pages_data, [b for _, b in cover_first_3], categories_map, size_px=1200)
-
-    preview_pngs: list[tuple[int, bytes]] = []
-    if fitz:
-        doc_full = fitz.open(stream=ws_only_pdf, filetype="pdf")
-        for p_num in preview_page_nums:
-            if 1 <= p_num <= len(doc_full):
-                pix = doc_full[p_num - 1].get_pixmap(matrix=fitz.Matrix(1.3, 1.3), alpha=False)
-                preview_pngs.append((p_num, pix.tobytes("png")))
-        doc_full.close()
-
-    listing_kit = build_tpt_listing_kit(cfg, pages_data)
-    zip_bytes = build_zip_bundle(full_pdf, preview_pdf, cover_png, preview_pngs, listing_kit, int(seed))
+    art = st.session_state["std_artifacts"]
+    full_pdf = art["full_pdf"]
+    preview_pdf = art["preview_pdf"]
+    preview_page_nums = art["preview_page_nums"]
+    cover_png = art["cover_png"]
+    preview_pngs = art["preview_pngs"]
+    listing_kit = art["listing_kit"]
+    zip_bytes = art["zip_bytes"]
 
     st.subheader(f"📥 ดาวน์โหลดไฟล์ทั้งหมด ({len(pages_data)} หน้าใบงาน)")
     d1, d2, d3, d4 = st.columns(4)
