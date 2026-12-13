@@ -5,24 +5,7 @@ from pathlib import Path
 import requests
 import streamlit as st
 
-from worksheet_generator import (
-    APP_DIR,
-    DIFFICULTY_PROFILES,
-    FRAME_OPTIONS,
-    GRADE_LEVELS,
-    TOPICS,
-    WorksheetConfig,
-    apply_real_patch_to_pages,
-    build_tpt_listing_kit,
-    build_zip_bundle,
-    discover_available_fonts,
-    generate_packet_data,
-    rebind_page_to_categories,
-    render_pdf_from_pages,
-    render_square_cover_png,
-    scan_categorized_images,
-    select_4_preview_pages,
-)
+import worksheet_generator as wg
 
 st.set_page_config(
     page_title="Happy Paws Worksheet & TpT Studio",
@@ -113,7 +96,7 @@ def ensure_session_state():
 
 def get_merged_categories() -> dict[str, list[Path]]:
     ensure_session_state()
-    session_store_root = APP_DIR / "_session_assets"
+    session_store_root = wg.APP_DIR / "_session_assets"
     cat_dirs: dict[str, Path] = {}
     for cat_name, dir_str in st.session_state["session_cat_dirs"].items():
         p = Path(dir_str)
@@ -121,27 +104,27 @@ def get_merged_categories() -> dict[str, list[Path]]:
             p = session_store_root / cat_name
         if p.exists():
             cat_dirs[cat_name] = p
-    return scan_categorized_images(extra_category_dirs=cat_dirs)
+    return wg.scan_categorized_images(extra_category_dirs=cat_dirs)
 
 
 def get_active_font_path() -> Path | None:
-    session_font = APP_DIR / "_session_fonts" / "uploaded_display_font.ttf"
+    session_font = wg.APP_DIR / "_session_fonts" / "uploaded_display_font.ttf"
     return session_font if session_font.exists() else None
 
 
-def rebuild_exports_from_pages(pages, cfg: WorksheetConfig, merged_cats: dict[str, list[Path]]):
+def rebuild_exports_from_pages(pages, cfg: wg.WorksheetConfig, merged_cats: dict[str, list[Path]]):
     font_path = get_active_font_path()
-    full_pdf = render_pdf_from_pages(
+    full_pdf = wg.render_pdf_from_pages(
         pages,
         cfg,
         custom_font_path=font_path,
         include_answer_key=cfg.include_answer_key,
     )
     full_pngs = render_pdf_to_pngs(full_pdf, dpi=135)
-    cover_png = render_square_cover_png(cfg, pages, full_pngs, merged_cats, size_px=1200)
+    cover_png = wg.render_square_cover_png(cfg, pages, full_pngs, merged_cats, size_px=1200)
 
-    preview_page_nums = select_4_preview_pages(pages)
-    preview_pdf = render_pdf_from_pages(
+    preview_page_nums = wg.select_4_preview_pages(pages)
+    preview_pdf = wg.render_pdf_from_pages(
         pages,
         cfg,
         custom_font_path=font_path,
@@ -153,8 +136,8 @@ def rebuild_exports_from_pages(pages, cfg: WorksheetConfig, merged_cats: dict[st
         (preview_page_nums[i], preview_png_list[i])
         for i in range(min(len(preview_page_nums), len(preview_png_list)))
     ]
-    listing_kit = build_tpt_listing_kit(cfg, pages)
-    zip_bytes = build_zip_bundle(
+    listing_kit = wg.build_tpt_listing_kit(cfg, pages)
+    zip_bytes = wg.build_zip_bundle(
         full_pdf=full_pdf,
         preview_pdf=preview_pdf,
         cover_png=cover_png,
@@ -179,7 +162,7 @@ def rebuild_exports_from_pages(pages, cfg: WorksheetConfig, merged_cats: dict[st
 
 def main():
     ensure_session_state()
-    st.title("🐾 Happy Paws Math Worksheet & TpT Studio")
+    st.title("🐾 Happy Paws Worksheet & TpT Studio")
     st.caption(
         "8.5\" × 11\" US Letter Worksheets • Real-Time Frame, Font & Image Category Controls • "
         "Pre-K to Grade 3 Multi-Subject • Overlaid Answer Key"
@@ -191,7 +174,7 @@ def main():
     if not st.session_state["live_page_categories"]:
         st.session_state["live_page_categories"] = list(all_cat_names)
 
-    available_fonts = discover_available_fonts(extra_font_path=get_active_font_path())
+    available_fonts = wg.discover_available_fonts(extra_font_path=get_active_font_path())
     font_options = ["Auto (Default)"] + list(available_fonts.keys())
 
     with st.sidebar:
@@ -202,17 +185,17 @@ def main():
             st.warning("ยังไม่ได้ตั้ง `[github] token` ใน Secrets")
 
         st.header("1. ช่วงชั้น, วิชา และหัวข้อ (Pre-K – Grade 3)")
-        grade_level = st.selectbox("ช่วงชั้น (Pre-K – Grade 3)", list(GRADE_LEVELS.keys()), index=1)
-        difficulty = st.selectbox("ระดับความยาก", list(DIFFICULTY_PROFILES.keys()), index=1)
+        grade_level = st.selectbox("ช่วงชั้น (Pre-K – Grade 3)", list(wg.GRADE_LEVELS.keys()), index=1)
+        difficulty = st.selectbox("ระดับความยาก", list(wg.DIFFICULTY_PROFILES.keys()), index=1)
         topic_order_mode = st.selectbox("การเรียงลำดับหน้า", ["Grouped by Topic", "Mixed"], index=0)
         include_answer_key = st.checkbox("แนบหน้าเฉลยทับบนหน้าโจทย์ (Answer Key)", value=True)
 
-        topic_keys = list(TOPICS.keys())
+        topic_keys = list(wg.TOPICS.keys())
         selected_topics = st.multiselect(
             "เลือกหัวข้อ (คณิตศาสตร์ / วิทยาศาสตร์ / ทักษะชีวิต)",
             options=topic_keys,
             default=topic_keys,
-            format_func=lambda k: TOPICS[k][0],
+            format_func=lambda k: wg.TOPICS[k][0],
         )
 
         total_pages = st.slider("จำนวนหน้าใบงาน (8.5×11 in)", min_value=5, max_value=30, value=25, step=1)
@@ -233,7 +216,7 @@ def main():
         )
         if uploaded_imgs and st.button("💾 บันทึกภาพ & ส่งขึ้น GitHub", use_container_width=True):
             clean_cat = target_cat_input.strip().replace("/", "_").replace("\\", "_") or "Animals"
-            target_dir = APP_DIR / "_session_assets" / clean_cat
+            target_dir = wg.APP_DIR / "_session_assets" / clean_cat
             target_dir.mkdir(parents=True, exist_ok=True)
             reports = []
             for idx, up in enumerate(uploaded_imgs):
@@ -252,7 +235,7 @@ def main():
         st.header("3. ฟอนต์ (.ttf)")
         uploaded_font = st.file_uploader("เลือกไฟล์ฟอนต์ (.ttf)", type=["ttf"], accept_multiple_files=False)
         if uploaded_font is not None and st.button("🔤 บันทึกฟอนต์ & ส่งขึ้น GitHub", use_container_width=True):
-            font_dir = APP_DIR / "_session_fonts"
+            font_dir = wg.APP_DIR / "_session_fonts"
             font_dir.mkdir(parents=True, exist_ok=True)
             raw_font = uploaded_font.getbuffer().tobytes()
             (font_dir / "uploaded_display_font.ttf").write_bytes(raw_font)
@@ -268,7 +251,7 @@ def main():
 
         generate_clicked = st.button("🚀 สร้างใบงานชุดใหม่ทั้งหมด", type="primary", use_container_width=True)
 
-    cfg = WorksheetConfig(
+    cfg = wg.WorksheetConfig(
         grade_level=grade_level,
         difficulty=difficulty,
         selected_topics=selected_topics or topic_keys,
@@ -284,15 +267,12 @@ def main():
     if "pages_data" not in st.session_state or generate_clicked:
         with st.spinner("กำลังสร้างใบงาน 8.5×11 นิ้ว หน้าปก 1:1 และชุด 4-Page Preview..."):
             merged = get_merged_categories()
-            pages = generate_packet_data(cfg, merged)
+            pages = wg.generate_packet_data(cfg, merged)
             rebuild_exports_from_pages(pages, cfg, merged)
             st.session_state["patch_feedback"] = ""
 
     pages = st.session_state["pages_data"]
 
-    # ==========================================================================
-    # REAL LIVE EDITOR (Edits Exact Page & Exact Item Immediately)
-    # ==========================================================================
     with st.expander("✏️ แก้ไขเฉพาะหน้า / เฉพาะข้อ (แก้ไขได้จริงทันทีโดยไม่กระทบหน้าอื่น)", expanded=False):
         ec1, ec2, ec3 = st.columns([1.0, 1.0, 2.2])
         with ec1:
@@ -338,7 +318,7 @@ def main():
         if st.button("✅ บันทึกการแก้ไขจุดนี้ทันที", type="primary"):
             with st.spinner(f"กำลังอัปเดตหน้า {edit_page} ข้อ {edit_item}..."):
                 merged = get_merged_categories()
-                new_pages, msg = apply_real_patch_to_pages(
+                new_pages, msg = wg.apply_real_patch_to_pages(
                     pages=pages,
                     page_num=int(edit_page),
                     item_num=int(edit_item),
@@ -406,7 +386,7 @@ def main():
                 else 0,
             )
         with rt2:
-            frame_keys = list(FRAME_OPTIONS.keys())
+            frame_keys = list(wg.FRAME_OPTIONS.keys())
             chosen_frame_live = st.selectbox(
                 "🖼️ เปลี่ยนกรอบ (เรียลไทม์)",
                 options=frame_keys,
@@ -441,7 +421,7 @@ def main():
             merged = get_merged_categories()
             working_pages = (
                 [
-                    rebind_page_to_categories(
+                    wg.rebind_page_to_categories(
                         p,
                         merged,
                         updated_cfg.selected_categories,
