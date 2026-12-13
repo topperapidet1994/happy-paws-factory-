@@ -1438,26 +1438,26 @@ def render_page_items(
 
     elif kind in ("pick_max", "pick_min"):
         rows = len(page.items)
-        gap = 6.5
-        rh = (h - gap * (rows - 1)) / rows
+        gap = 4.5
+        rh = (h - gap * max(0, rows - 1)) / max(1, rows)
         for idx, item in enumerate(page.items):
             ry = top_y - (idx + 1) * rh - idx * gap
             c.saveState()
             c.setStrokeColor(accent)
             c.setFillColor(colors.white if idx % 2 == 0 else tint)
             c.setLineWidth(1.3)
-            c.roundRect(x, ry, w, rh, radius=9, stroke=1, fill=1)
+            c.roundRect(x, ry, w, rh, radius=8, stroke=1, fill=1)
 
-            ans_bw = 62.0
-            ans_bh = min(28.0, rh * 0.26)
+            ans_bw = 60.0
+            ans_bh = min(26.0, max(18.0, rh * 0.24))
             ans_bx = x + w - ans_bw - 8
-            ans_by = ry + (rh - ans_bh) / 2.0
+            ans_by = ry + (rh - ans_bh) / 2.0 - 1.0
             draw_answer_box(c, ans_bx, ans_by, ans_bw, ans_bh, accent, "Answer", overlay_answer=item["answer"] if is_answer_overlay else None)
 
-            prompt_h = 13.0
+            prompt_h = 12.0
             img_bot = ry + prompt_h + 4.0
-            img_top = ry + rh - 5.0
-            img_h = max(16.0, img_top - img_bot)
+            img_top = ry + rh - 4.0
+            img_h = max(14.0, img_top - img_bot)
             groups_w = max(40.0, (ans_bx - 12) - (x + 8))
             half_w = (groups_w - 12) / 2.0
 
@@ -1466,13 +1466,13 @@ def render_page_items(
 
             ask_max = item.get("ask_max", page.extra.get("ask_max", kind == "pick_max"))
             c.setFillColor(accent)
-            c.setFont("Helvetica-Bold", 8.5)
+            c.setFont("Helvetica-Bold", 8.0)
             prompt_txt = (
                 f"Write GREATER number ({item['left_n']} or {item['right_n']}):"
                 if ask_max
                 else f"Write LESS number ({item['left_n']} or {item['right_n']}):"
             )
-            c.drawString(x + 8, ry + 4, prompt_txt)
+            c.drawString(x + 8, ry + 4.0, prompt_txt)
             c.restoreState()
 
     elif kind in ("add_row", "sub_row", "double_add"):
