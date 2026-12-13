@@ -631,6 +631,7 @@ def generate_single_page_data(
     secondary_topics: list[str] | None = None,
     ref_spec: Any = None,
 ) -> PageData:
+    _ = secondary_topics
     base_title, base_inst, kind = TOPICS.get(
         topic,
         ("1. Counting & Cardinality (1–10)", "Count the pictures in each box and write the number.", "count_box"),
@@ -671,6 +672,8 @@ def generate_single_page_data(
         badge_src=badge,
     )
 
+    seen_pairs: set[tuple] = set()
+
     if kind == "count_box":
         if use_ref:
             rows = int(getattr(ref_spec, "suggested_rows", 2) or 2)
@@ -702,11 +705,16 @@ def generate_single_page_data(
         rows = _row_count_for_grade_and_diff(cfg, grade_tag, default_even=4, default_odd=5, variant_index=variant_index, rng=rng)
         srcs = pick_unique_sources(rows * 2, rng, pool)
         for i in range(rows):
-            ln = rng.randint(low, high)
-            rn = rng.randint(low, high)
-            if rng.random() < 0.25:
-                rn = ln
-            sym = ">" if ln > rn else ("<" if ln < rn else "=")
+            ln, rn = rng.randint(low, high), rng.randint(low, high)
+            for _ in range(12):
+                if (ln, rn) not in seen_pairs:
+                    break
+                ln, rn = rng.randint(low, high), rng.randint(low, high)
+            seen_pairs.add((ln, rn))
+            if rng.random() < 0.25 and ln == rn:
+                sym = "="
+            else:
+                sym = ">" if ln > rn else ("<" if ln < rn else "=")
             page.items.append({
                 "idx": i + 1,
                 "left_src": srcs[2 * i],
@@ -738,6 +746,11 @@ def generate_single_page_data(
         srcs = pick_unique_sources(rows * 2, rng, pool)
         for i in range(rows):
             a, b = rng.sample(range(low, max(high, low + 4) + 1), 2)
+            for _ in range(12):
+                if (a, b) not in seen_pairs and (b, a) not in seen_pairs:
+                    break
+                a, b = rng.sample(range(low, max(high, low + 4) + 1), 2)
+            seen_pairs.add((a, b))
             ans = max(a, b) if kind == "pick_max" else min(a, b)
             page.items.append({
                 "idx": i + 1,
@@ -759,13 +772,13 @@ def generate_single_page_data(
                 total = rng.randint(3, max_sum)
                 take = rng.randint(1, max(1, total - 1))
                 rem = total - take
-                if rem in recent_rems and max_sum >= 5:
-                    for _ in range(6):
-                        t_try = rng.randint(3, max_sum)
-                        k_try = rng.randint(1, max(1, t_try - 1))
-                        if (t_try - k_try) not in recent_rems:
-                            total, take, rem = t_try, k_try, t_try - k_try
-                            break
+                for _ in range(15):
+                    if (total, take) not in seen_pairs and (rem not in recent_rems or max_sum < 5):
+                        break
+                    total = rng.randint(3, max_sum)
+                    take = rng.randint(1, max(1, total - 1))
+                    rem = total - take
+                seen_pairs.add((total, take))
                 recent_rems = (recent_rems + [rem])[-3:]
                 page.items.append({
                     "idx": i + 1,
@@ -778,6 +791,11 @@ def generate_single_page_data(
             elif kind == "double_add":
                 half_cap = max(2, max_sum // 2)
                 a = rng.randint(1, half_cap)
+                for _ in range(15):
+                    if (a, a) not in seen_pairs:
+                        break
+                    a = rng.randint(1, half_cap)
+                seen_pairs.add((a, a))
                 page.items.append({
                     "idx": i + 1,
                     "src": srcs[i],
@@ -789,6 +807,12 @@ def generate_single_page_data(
             else:
                 a = rng.randint(1, max(1, max_sum - 1))
                 b = rng.randint(1, max(1, max_sum - a))
+                for _ in range(15):
+                    if (a, b) not in seen_pairs:
+                        break
+                    a = rng.randint(1, max(1, max_sum - 1))
+                    b = rng.randint(1, max(1, max_sum - a))
+                seen_pairs.add((a, b))
                 page.items.append({
                     "idx": i + 1,
                     "src": srcs[i],
@@ -834,6 +858,13 @@ def generate_single_page_data(
             is_add = True if grade_tag == "Pre-K" else rng.choice([True, False])
             if not is_add and l1["val"] < l2["val"]:
                 l1, l2 = l2, l1
+            p_key = (l1["src"][0], l2["src"][0], "+" if is_add else "-")
+            if p_key in seen_pairs and grade_tag != "Pre-K":
+                is_add = not is_add
+                if not is_add and l1["val"] < l2["val"]:
+                    l1, l2 = l2, l1
+                p_key = (l1["src"][0], l2["src"][0], "+" if is_add else "-")
+            seen_pairs.add(p_key)
             ans = (l1["val"] + l2["val"]) if is_add else (l1["val"] - l2["val"])
             page.items.append({
                 "idx": idx + 1,
@@ -872,7 +903,15 @@ def generate_single_page_data(
         ) else 10
         srcs = pick_unique_sources(rows, rng, pool)
         for i in range(rows):
-            page.items.append(_build_expr_item(kind, i + 1, srcs[i], low, high, grade_tag, rng))
+            item_obj = _build_expr_item(kind, i + 1, srcs[i], low, high, grade_tag, rng)
+            tok_key = tuple(v for _, v in item_obj.get("tokens", []))
+            for _ in range(12):
+                if tok_key not in seen_pairs:
+                    break
+                item_obj = _build_expr_item(kind, i + 1, srcs[i], low, high, grade_tag, rng)
+                tok_key = tuple(v for _, v in item_obj.get("tokens", []))
+            seen_pairs.add(tok_key)
+            page.items.append(item_obj)
 
     return page
 
@@ -1269,6 +1308,25 @@ def _resolve_frame_mode(page: PageData, frame_style: str) -> int:
     return page.layout_id % 4
 
 
+def _fit_pdf_text(
+    c: canvas.Canvas,
+    txt: str,
+    font_name: str,
+    start_sz: float,
+    min_sz: float,
+    max_w: float,
+) -> tuple[str, float]:
+    sz = start_sz
+    while sz > min_sz and c.stringWidth(txt, font_name, sz) > max_w:
+        sz -= 0.5
+    if c.stringWidth(txt, font_name, sz) <= max_w:
+        return txt, sz
+    trimmed = txt
+    while len(trimmed) > 3 and c.stringWidth(trimmed + "...", font_name, sz) > max_w:
+        trimmed = trimmed[:-1]
+    return trimmed + "...", sz
+
+
 def draw_page_chrome(
     c: canvas.Canvas,
     font_name: str,
@@ -1320,24 +1378,29 @@ def draw_page_chrome(
     c.roundRect(margin_x, hy - header_h, content_w, header_h, radius=8, stroke=1, fill=1)
 
     if is_answer_overlay:
-        display_title = f"[ANSWER KEY — Page {page.page_num}] {page.title}"
-        title_font_sz = 12.5 if len(display_title) > 54 else 14.0
+        raw_title = f"[ANSWER KEY — Page {page.page_num}] {page.title}"
+        init_sz = 12.5 if len(raw_title) > 54 else 14.0
     else:
-        display_title = page.title
-        title_font_sz = 14.5 if len(display_title) > 42 else 16.5
+        raw_title = page.title
+        init_sz = 14.5 if len(raw_title) > 42 else 16.5
 
+    display_title, title_font_sz = _fit_pdf_text(
+        c, raw_title, font_name, start_sz=init_sz, min_sz=10.0, max_w=content_w - 24.0
+    )
     c.setFillColor(accent)
     c.setFont(font_name, title_font_sz)
     c.drawCentredString(margin_x + content_w / 2.0, hy - 21, display_title)
 
     c.setFillColor(colors.HexColor("#1E293B"))
-    c.setFont("Helvetica-Bold" if is_answer_overlay else "Helvetica", 9.0)
+    sub_font = "Helvetica-Bold" if is_answer_overlay else "Helvetica"
     sub_line = (
         f"Answer Key for Worksheet Page {page.page_num} of {total_pages}  •  {cfg.grade_level}"
         if is_answer_overlay
         else "Name: _____________________________     Date: ___________________"
     )
-    c.drawCentredString(margin_x + content_w / 2.0, hy - header_h + 9, sub_line)
+    fit_sub, sub_sz = _fit_pdf_text(c, sub_line, sub_font, start_sz=9.0, min_sz=7.5, max_w=content_w - 24.0)
+    c.setFont(sub_font, sub_sz)
+    c.drawCentredString(margin_x + content_w / 2.0, hy - header_h + 9, fit_sub)
     c.restoreState()
 
     inst_h = 24.0
@@ -1349,19 +1412,24 @@ def draw_page_chrome(
     c.roundRect(margin_x, iy - inst_h, content_w, inst_h, radius=6, stroke=1, fill=1)
     draw_animal_image(c, page.badge_src, margin_x + 6, iy - inst_h + 2, inst_h - 4, inst_h - 4)
     c.setFillColor(colors.HexColor("#0F172A"))
-    c.setFont("Helvetica-Bold", 8.8)
-    c.drawString(margin_x + inst_h + 4, iy - inst_h / 2.0 - 3.0, page.instruction)
+    inst_x = margin_x + inst_h + 4
+    inst_max_w = max(40.0, (margin_x + content_w - 8.0) - inst_x)
+    fit_inst, inst_sz = _fit_pdf_text(c, page.instruction, "Helvetica-Bold", start_sz=8.8, min_sz=7.2, max_w=inst_max_w)
+    c.setFont("Helvetica-Bold", inst_sz)
+    c.drawString(inst_x, iy - inst_h / 2.0 - 3.0, fit_inst)
     c.restoreState()
 
     c.saveState()
     c.setFillColor(colors.HexColor("#DC2626") if is_answer_overlay else colors.HexColor("#475569"))
-    c.setFont("Helvetica-Bold" if is_answer_overlay else "Helvetica", 8.5)
+    foot_font = "Helvetica-Bold" if is_answer_overlay else "Helvetica"
     footer_str = (
         f"ANSWER KEY — Page {page.page_num} of {total_pages}  •  {cfg.grade_level}  •  {cfg.difficulty}"
         if is_answer_overlay
         else f"Page {page.page_num} of {total_pages}  •  {cfg.grade_level}  •  {cfg.difficulty}"
     )
-    c.drawCentredString(page_w / 2.0, 9.0, footer_str)
+    fit_foot, foot_sz = _fit_pdf_text(c, footer_str, foot_font, start_sz=8.5, min_sz=7.0, max_w=content_w)
+    c.setFont(foot_font, foot_sz)
+    c.drawCentredString(page_w / 2.0, 9.0, fit_foot)
     c.restoreState()
 
     body_top = iy - inst_h - 6.0
@@ -1666,7 +1734,7 @@ def render_page_items(
 
     elif kind == "value_grid":
         legend = page.extra.get("legend", [])
-        legend_h = 54.0
+        legend_h = 56.0
         legend_y = top_y - legend_h
         c.saveState()
         c.setStrokeColor(accent)
@@ -1682,12 +1750,12 @@ def render_page_items(
         col_w = inner_leg_w / n_leg
         for idx, l_item in enumerate(legend):
             lx = x + 12.0 + idx * col_w
-            pic_box_sz = 26.0
-            pic_y = legend_y + 5.0
+            pic_box_sz = 30.0
+            pic_y = legend_y + 4.0
             draw_animal_image(c, l_item["src"], lx + 4.0, pic_y, pic_box_sz, pic_box_sz)
             c.setFillColor(colors.HexColor("#0F172A"))
-            c.setFont("Helvetica-Bold", 12.0)
-            c.drawString(lx + pic_box_sz + 10.0, pic_y + 8.0, f"= {l_item['val']}")
+            c.setFont("Helvetica-Bold", 12.5)
+            c.drawString(lx + pic_box_sz + 12.0, pic_y + 9.0, f"= {l_item['val']}")
         c.restoreState()
 
         grid_top = legend_y - 7.0
@@ -1715,7 +1783,7 @@ def render_page_items(
             c.setFont("Helvetica-Bold", 9.0)
             c.drawString(cx + 8, cy + ch - 12, f"{item['idx']}.")
 
-            bw = 46.0
+            bw = 42.0
             bh = min(24.0, max(18.0, ch * 0.34))
             bx = cx + cw - bw - 8.0
             by = cy + (ch - bh) / 2.0 - 2.0
@@ -1730,17 +1798,17 @@ def render_page_items(
                 overlay_answer=item["answer"] if is_answer_overlay else None,
             )
 
-            eq_x = bx - 12.0
+            eq_x = bx - 10.0
             c.setFillColor(accent)
             c.setFont("Helvetica-Bold", 12.0)
             c.drawCentredString(eq_x, cy + ch / 2.0 - 6, "=")
 
             left_bound = cx + 22.0
             right_bound = eq_x - 8.0
-            avail_eq_w = max(36.0, right_bound - left_bound)
-            op_w = 16.0
-            pic_w = max(14.0, (avail_eq_w - op_w) / 2.0)
-            pic_h = max(18.0, min(ch - 20.0, 32.0))
+            avail_eq_w = max(44.0, right_bound - left_bound)
+            op_w = 14.0
+            pic_w = max(18.0, (avail_eq_w - op_w) / 2.0)
+            pic_h = max(22.0, min(ch - 18.0, 38.0))
             pic_y = cy + (ch - pic_h) / 2.0 - 2.0
 
             draw_animal_image(c, item["left_src"], left_bound, pic_y, pic_w, pic_h)
@@ -1936,11 +2004,12 @@ def render_square_cover_png(
     worksheet_png_pages: list[bytes],
     categories_map: dict[str, list[Path]],
     size_px: int = 1200,
+    cover_plan: Any = None,
 ) -> bytes:
-    bg_top = (146, 218, 128)
-    bg_bot = (104, 190, 96)
+    bg_top = getattr(cover_plan, "bg_top_rgb", (146, 218, 128))
+    bg_bot = getattr(cover_plan, "bg_bot_rgb", (104, 190, 96))
     ink_dark = (22, 36, 48)
-    teal_title = (9, 126, 122)
+    teal_title = getattr(cover_plan, "accent_rgb", (9, 126, 122))
     crimson_badge = (214, 38, 62)
     amber_badge = (250, 196, 25)
     white = (255, 255, 255)
@@ -1963,8 +2032,9 @@ def render_square_cover_png(
         draw.polygon([(cx0, cy0), (x_end, y_end), (x_end2, y_end2)], fill=(168, 232, 148))
 
     grade_short = GRADE_LEVELS.get(cfg.grade_level, {}).get("grade_tag", cfg.grade_level)
-    line1_text = f"{grade_short} Math"
-    line2_text = f"{cfg.difficulty} Skill Pack"
+    line1_text = getattr(cover_plan, "headline", None) or f"{grade_short} Math"
+    line2_text = getattr(cover_plan, "subheadline", None) or f"{cfg.difficulty} Skill Pack"
+    badge_label = getattr(cover_plan, "badge_text", None) or "NO PREP"
 
     font_line1 = _fit_font_to_width(line1_text, max_width=760, start_size=64, bold=True)
     font_line2 = _fit_font_to_width(line2_text, max_width=760, start_size=46, bold=True)
@@ -1974,9 +2044,10 @@ def render_square_cover_png(
 
     badge_box = [48, 168, 410, 284]
     draw.rounded_rectangle(badge_box, radius=20, fill=amber_badge, outline=white, width=5)
-    font_noprep = _load_pil_font(28, bold=True)
-    draw.text((72, 182), "NO PREP", fill=crimson_badge, font=font_noprep)
-    draw.text((72, 228), "PRINTABLE", fill=ink_dark, font=font_noprep)
+    font_noprep = _fit_font_to_width(badge_label, max_width=310, start_size=28, bold=True)
+    font_printable = _load_pil_font(28, bold=True)
+    draw.text((72, 182), badge_label, fill=crimson_badge, font=font_noprep)
+    draw.text((72, 228), "PRINTABLE", fill=ink_dark, font=font_printable)
 
     ws_only_count = len(pages)
     avail_ws_pngs = worksheet_png_pages[:ws_only_count] if ws_only_count > 0 else worksheet_png_pages
