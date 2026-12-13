@@ -1,207 +1,79 @@
-"""Streamlit worksheet factory with real-time layout editing, Gemini assist, and PDF export."""
-
-from __future__ import annotations
-
-import io
+import inspect
 import json
+import math
 import os
-import random
 import re
 import tempfile
 import urllib.request
-import zipfile
-from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
 
 import streamlit as st
-from PIL import Image, ImageDraw
-from reportlab.lib import colors
-from reportlab.lib.pagesizes import letter
-from reportlab.pdfgen import canvas
+
+from template_imitation import (
+    ImitatedTemplateSpec,
+    analyze_template_for_imitation,
+    generate_imitated_packet_data,
+    render_imitated_pdf,
+)
+from worksheet_generator import (
+    DIFFICULTY_PROFILES,
+    FRAME_OPTIONS,
+    GRADE_LEVELS,
+    WorksheetConfig,
+    apply_real_patch_to_pages,
+    build_tpt_listing_kit,
+    build_zip_bundle,
+    discover_available_fonts,
+    generate_packet_data,
+    get_topics_for_grade,
+    rebind_page_to_categories,
+    render_pdf_from_pages,
+    render_square_cover_png,
+    scan_categorized_images,
+    select_4_preview_pages,
+)
 
 try:
     import fitz  # PyMuPDF
 except Exception:
     fitz = None
 
-_CLONE_ENGINE_IMPORT_ERROR = ""
-try:
-    from clone_engine import (
-        POPULAR_WORKSHEET_FONTS,
-        CloneElement,
-        ClonedPageTemplate,
-        apply_editable_code_to_template,
-        clone_worksheet_exact,
-        edit_cloned_element,
-        edit_worksheet_with_gemini_prompt,
-        enforce_non_overlapping_layout,
-        ensure_popular_font,
-        generate_and_verify_standard_packets_with_gemini,
-        mutate_cloned_pages,
-        register_display_font,
-        render_cloned_pdf,
-        render_overlay_guide_png,
-        template_to_editable_code,
-    )
-except Exception as exc:
-    _CLONE_ENGINE_IMPORT_ERROR = f"{type(exc).__name__}: {exc}"
-    POPULAR_WORKSHEET_FONTS = {
-        "Fredoka (ยอดฮิตใบงานเด็ก กลมน่ารัก)": [],
-        "Nunito (ยอดฮิตอ่านง่าย สบายตา)": [],
-        "Noto Sans Thai (ภาษาไทยอ่านง่าย มาตรฐาน)": [],
-        "Sarabun (ภาษาไทยสุภาพ ใบงาน/แบบฝึกหัด)": [],
-    }
 
-    @dataclass
-    class CloneElement:
-        """Fallback element dataclass when clone_engine fails to import."""
+st.set_page_config(
+    page_title="Happy Paws Learning — Worksheet Factory",
+    page_icon="🐾",
+    layout="wide",
+)
 
-        el_type: str = "text"
-        x: float = 50.0
-        y: float = 50.0
-        w: float = 120.0
-        h: float = 40.0
-        text: str = ""
-        num_val: int | None = None
-        count: int = 1
-        font_size: float = 12.0
-        bold: bool = False
-        align: str = "center"
-        font_name: str = ""
-        stroke_hex: str = "#0F172A"
-        fill_hex: str = ""
-        dashed: bool = False
-        src: tuple[str, str | None] = ("bear", None)
-        crop_bytes: bytes | None = None
-
-    @dataclass
-    class ClonedPageTemplate:
-        """Fallback template dataclass when clone_engine fails to import."""
-
-        width_px: int = 800
-        height_px: int = 1000
-        title: str = "Cloned Worksheet"
-        border_stroke_hex: str = "#0F172A"
-        elements: list[CloneElement] = field(default_factory=list)
-        analysis_source: str = "Fallback"
-        diagnostic_msg: str = ""
-
-    def enforce_non_overlapping_layout(elements: list[CloneElement], margin: float = 24.0, gap: float = 8.0) -> list[CloneElement]:
-        """Fallback layout helper."""
-        return elements
-
-    def ensure_popular_font(font_label: str) -> Path | None:
-        """Fallback font resolver."""
-        return None
-
-    def register_display_font(font_choice: str = "Auto (Default)", custom_font_path: Path | str | None = None) -> str:
-        """Fallback font registration."""
-        return "Helvetica"
-
-    def clone_worksheet_exact(image_bytes: bytes, mime_type: str = "image/png", gemini_api_key: str = "", preferred_model: str = "auto") -> ClonedPageTemplate:
-        """Raise explicit error message if clone_engine failed to load."""
-        raise RuntimeError(f"clone_engine.py โหลดไม่สำเร็จ: {_CLONE_ENGINE_IMPORT_ERROR}")
-
-    def template_to_editable_code(page: ClonedPageTemplate) -> str:
-        """Fallback code serializer."""
-        return json.dumps({"title": page.title, "elements": []}, ensure_ascii=False, indent=2)
-
-    def apply_editable_code_to_template(base_page: ClonedPageTemplate, code_text: str, image_lookup: dict[str, tuple[str, str | None]] | None = None) -> tuple[ClonedPageTemplate, str]:
-        """Fallback code applier."""
-        return base_page, "Fallback mode"
-
-    def edit_worksheet_with_gemini_prompt(page: ClonedPageTemplate, instruction_prompt: str, api_key: str, preferred_model: str = "auto", available_image_names: list[str] | None = None) -> tuple[ClonedPageTemplate, str]:
-        """Fallback prompt editor."""
-        return page, "ไม่สามารถเรียก Gemini ได้ในโหมดสำรอง"
-
-    def generate_and_verify_standard_packets_with_gemini(grade_level: str, subject: str, difficulty: str, topic_labels: list[str], total_pages: int, seed: int, api_key: str, preferred_model: str = "auto", available_image_names: list[str] | None = None) -> tuple[list[dict[str, Any]] | None, str]:
-        """Fallback standard generator."""
-        return None, "ไม่สามารถเรียก Gemini ได้ในโหมดสำรอง"
-
-    def edit_cloned_element(page: ClonedPageTemplate, element_index: int, **kwargs: Any) -> ClonedPageTemplate:
-        """Fallback element editor."""
-        return page
-
-    def render_overlay_guide_png(orig_bytes: bytes, page: ClonedPageTemplate, selected_idx: int = 0) -> bytes:
-        """Fallback overlay renderer."""
-        return orig_bytes
-
-    def mutate_cloned_pages(base_tpl: ClonedPageTemplate, categories_map: dict[str, list[Path]], selected_categories: list[str], total_pages: int = 1, seed: int = 2026, swap_images: bool = True, swap_numbers: bool = True, swap_colors: bool = False) -> list[ClonedPageTemplate]:
-        """Fallback page mutator."""
-        return [base_tpl for _ in range(max(1, int(total_pages)))]
-
-    def render_cloned_pdf(pages: list[ClonedPageTemplate], font_choice: str = "Auto (Default)", custom_font_path: Path | str | None = None) -> bytes:
-        """Fallback PDF renderer."""
-        buf = io.BytesIO()
-        c = canvas.Canvas(buf, pagesize=letter)
-        c.drawString(50, 720, "Fallback PDF")
-        c.save()
-        return buf.getvalue()
-
-
-UPLOAD_TEMP_DIR = Path(tempfile.gettempdir()) / "happy_paws_factory_uploads"
+UPLOAD_TEMP_DIR = Path(tempfile.gettempdir()) / "happy_paws_uploads"
 UPLOAD_TEMP_DIR.mkdir(parents=True, exist_ok=True)
 
 
-def _init_session_state() -> None:
-    """Initialize all Streamlit session state variables cleanly."""
-    defaults: dict[str, Any] = {
-        "factory_mode": "โคลนใบงานและแก้ไขแบบเรียลไทม์",
-        "gemini_api_key": os.environ.get("GEMINI_API_KEY", ""),
-        "gemini_model": "auto",
-        "font_choice": "Fredoka (ยอดฮิตใบงานเด็ก กลมน่ารัก)",
-        "custom_font_path": None,
-        "categories_map": {},
-        "selected_categories": [],
-        "last_sample_signature": None,
-        "cloned_pages": [],
-        "active_page_idx": 0,
-        "selected_el_idx": 0,
-        "clone_status_msg": "",
-        "clone_editor_code": "",
-        "prompt_edit_history": [],
-        "standard_pages": [],
-        "standard_note": "",
-        "standard_pdf_bytes": None,
-    }
-    for k, v in defaults.items():
-        if k not in st.session_state:
-            st.session_state[k] = v
+def _github_raw_url(repo: str, branch: str, rel_path: str) -> str:
+    clean_rel = rel_path.lstrip("/").replace("\\", "/")
+    return f"[https://raw.githubusercontent.com/](https://raw.githubusercontent.com/){repo}/{branch}/{clean_rel}"
 
 
-def _github_raw_url(repo: str, branch: str, path_in_repo: str) -> str:
-    """Build a raw GitHub content URL for a repository file path."""
-    clean_repo = repo.strip().strip("/")
-    clean_branch = (branch or "main").strip()
-    clean_path = path_in_repo.strip().lstrip("/")
-    return f"https://raw.githubusercontent.com/{clean_repo}/{clean_branch}/{clean_path}"
-
-
-def _sync_github_assets_to_temp(repo: str, branch: str = "main", token: str | None = None) -> tuple[int, int]:
-    """Download image assets and TTF fonts from GitHub into temporary directory."""
-    if not repo or not repo.strip():
-        return 0, 0
-    api_url = f"https://api.github.com/repos/{repo.strip().strip('/')}/git/trees/{(branch or 'main').strip()}?recursive=1"
-    headers = {"User-Agent": "HappyPawsSync/1.0"}
+def _sync_github_assets_to_temp(repo: str, branch: str, token: str | None) -> tuple[int, int]:
+    api_url = f"[https://api.github.com/repos/](https://api.github.com/repos/){repo}/git/trees/{branch}?recursive=1"
+    headers = {"User-Agent": "HappyPawsStreamlitApp"}
     if token:
-        headers["Authorization"] = f"Bearer {token.strip()}"
+        headers["Authorization"] = f"Bearer {token}"
 
     req = urllib.request.Request(api_url, headers=headers)
-    with urllib.request.urlopen(req, timeout=25) as resp:
-        tree_payload = json.loads(resp.read().decode("utf-8"))
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
 
-    tree_items = tree_payload.get("tree") if isinstance(tree_payload, dict) else []
     img_count = 0
     font_count = 0
-    img_exts = (".png", ".jpg", ".jpeg", ".webp")
-
-    for item in tree_items or []:
-        if not isinstance(item, dict) or item.get("type") != "blob":
+    for node in data.get("tree", []):
+        if node.get("type") != "blob":
             continue
-        p_str = str(item.get("path", "") or "")
+        p_str = node.get("path", "")
         lower_p = p_str.lower()
-        is_asset_img = lower_p.endswith(img_exts)
+        is_asset_img = any(lower_p.startswith(pref) for pref in ("assets/", "images/")) and lower_p.endswith(
+            (".png", ".jpg", ".jpeg", ".webp")
+        )
         is_ttf = lower_p.endswith(".ttf")
         if not (is_asset_img or is_ttf):
             continue
@@ -222,644 +94,525 @@ def _sync_github_assets_to_temp(repo: str, branch: str = "main", token: str | No
     return img_count, font_count
 
 
-def _scan_local_categories(extra_dirs: list[Path] | None = None) -> dict[str, list[Path]]:
-    """Scan local folders and uploaded directories for image categories."""
-    categories: dict[str, list[Path]] = {}
-    search_roots: list[Path] = [Path("."), UPLOAD_TEMP_DIR]
-    if extra_dirs:
-        for d in extra_dirs:
-            if d and Path(d).exists():
-                search_roots.append(Path(d))
-
-    img_exts = {".png", ".jpg", ".jpeg", ".webp"}
-    for root in search_roots:
-        for dirpath, _, filenames in os.walk(root):
-            p_dir = Path(dirpath)
-            if any(part.startswith(".") or part in {"__pycache__", ".git", ".venv", "venv"} for part in p_dir.parts):
-                continue
-            imgs: list[Path] = []
-            for fn in sorted(filenames):
-                fp = p_dir / fn
-                if fp.suffix.lower() in img_exts and fp.is_file():
-                    imgs.append(fp)
-            if imgs:
-                cat_name = p_dir.name if p_dir != Path(".") else "Root Images"
-                existing = categories.setdefault(cat_name, [])
-                seen_paths = {str(x.resolve()) for x in existing if x.exists()}
-                for im_p in imgs:
-                    rp = str(im_p.resolve())
-                    if rp not in seen_paths:
-                        existing.append(im_p)
-                        seen_paths.add(rp)
-
-    if not categories:
-        sample_dir = UPLOAD_TEMP_DIR / "default_tokens"
-        sample_dir.mkdir(parents=True, exist_ok=True)
-        for name, col in [("bear", "#DBEAFE"), ("cat", "#FEF3C7"), ("dog", "#DCFCE7"), ("bunny", "#FCE7F3")]:
-            fp = sample_dir / f"{name}.png"
-            if not fp.exists():
-                im = Image.new("RGBA", (128, 128), (255, 255, 255, 0))
-                dr = ImageDraw.Draw(im)
-                dr.ellipse([18, 22, 110, 114], fill=col, outline="#1E293B", width=3)
-                dr.ellipse([16, 12, 46, 42], fill=col, outline="#1E293B", width=3)
-                dr.ellipse([82, 12, 112, 42], fill=col, outline="#1E293B", width=3)
-                dr.ellipse([44, 52, 54, 62], fill="#0F172A")
-                dr.ellipse([74, 52, 84, 62], fill="#0F172A")
-                im.save(fp, format="PNG")
-            categories.setdefault("Default Tokens", []).append(fp)
-
-    return categories
+def _save_uploaded_files(uploaded_files, subdir: str) -> list[Path]:
+    saved: list[Path] = []
+    if not uploaded_files:
+        return saved
+    target_dir = UPLOAD_TEMP_DIR / subdir
+    target_dir.mkdir(parents=True, exist_ok=True)
+    for uf in uploaded_files:
+        safe_name = re.sub(r"[^A-Za-z0-9._-]", "_", uf.name)
+        dest = target_dir / safe_name
+        dest.write_bytes(uf.getvalue())
+        saved.append(dest)
+    return saved
 
 
-def _pdf_bytes_to_preview_images(pdf_bytes: bytes, max_pages: int = 4) -> list[Image.Image]:
-    """Convert PDF bytes to PIL images using PyMuPDF if available, else draw a clean summary page."""
-    if not pdf_bytes:
+def _render_pdf_to_png_bytes_list(
+    pdf_bytes: bytes,
+    zoom: float = 1.2,
+    page_indices: list[int] | None = None,
+) -> list[tuple[int, bytes]]:
+    if not fitz or not pdf_bytes:
         return []
-    if fitz is not None:
-        try:
-            doc = fitz.open(stream=pdf_bytes, filetype="pdf")
-            out_imgs: list[Image.Image] = []
-            for idx in range(min(max_pages, len(doc))):
-                page = doc[idx]
-                pix = page.get_pixmap(dpi=130)
-                im = Image.open(io.BytesIO(pix.tobytes("png"))).convert("RGB")
-                out_imgs.append(im)
-            return out_imgs
-        except Exception:
-            pass
-
-    im = Image.new("RGB", (612, 792), "#FFFFFF")
-    dr = ImageDraw.Draw(im)
-    dr.rectangle([28, 28, 584, 764], outline="#0F172A", width=2)
-    dr.text((52, 64), "Worksheet PDF Ready — Download to view full pages", fill="#0F172A")
-    return [im]
+    doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+    out: list[tuple[int, bytes]] = []
+    mat = fitz.Matrix(zoom, zoom)
+    total = len(doc)
+    indices = page_indices if page_indices is not None else list(range(total))
+    for idx in indices:
+        if 0 <= idx < total:
+            pix = doc[idx].get_pixmap(matrix=mat, alpha=False)
+            out.append((idx + 1, pix.tobytes("png")))
+    doc.close()
+    return out
 
 
-def _build_local_standard_pages(
-    grade_level: str,
-    subject: str,
-    difficulty: str,
-    topic_labels: list[str],
-    total_pages: int,
-    seed: int,
-    categories_map: dict[str, list[Path]],
-    selected_categories: list[str],
-) -> tuple[list[dict[str, Any]], str]:
-    """Build varied, grade-scaled worksheet pages locally when Gemini is not used."""
-    rng = random.Random(int(seed))
-    pool: list[str] = []
-    for cat in selected_categories or list(categories_map.keys()):
-        for p in categories_map.get(cat, []):
-            pool.append(p.stem)
-    if not pool:
-        pool = ["bear", "cat", "dog", "bunny", "frog"]
+def _get_secret(key: str, default: str = "") -> str:
+    try:
+        if key in st.secrets:
+            return str(st.secrets[key])
+    except Exception:
+        pass
+    return os.environ.get(key, default)
 
-    grade_num = 1
-    m_grade = re.search(r"(\d+)", grade_level or "")
-    if m_grade:
-        grade_num = max(1, min(6, int(m_grade.group(1))))
 
-    diff_low = (difficulty or "").lower()
-    if "ง่าย" in diff_low or "easy" in diff_low:
-        max_num = min(10, 5 + grade_num * 3)
-    elif "ยาก" in diff_low or "hard" in diff_low or "ท้าทาย" in diff_low:
-        max_num = min(500, 25 + grade_num * 45)
-    else:
-        max_num = min(120, 12 + grade_num * 18)
+def _build_safe_config(**kwargs) -> WorksheetConfig:
+    valid_keys = set(inspect.signature(WorksheetConfig).parameters.keys())
+    filtered = {k: v for k, v in kwargs.items() if k in valid_keys}
+    cfg_obj = WorksheetConfig(**filtered)
+    for k, v in kwargs.items():
+        if hasattr(cfg_obj, k):
+            setattr(cfg_obj, k, v)
+    return cfg_obj
 
-    topics = topic_labels or ["การนับและการบวก"]
-    styles = [
-        "นับจำนวนกลุ่มภาพและเขียนคำตอบ",
-        "เติมตัวเลขที่หายไปในแบบรูป/ประโยคสัญลักษณ์",
-        "เปรียบเทียบมากกว่า/น้อยกว่าหรือเท่ากับ",
-        "โจทย์คำใบ้สั้นๆ ฝึกคิดวิเคราะห์",
-        "ตรวจสอบความถูกต้องของคำตอบ",
-    ]
 
-    pages: list[dict[str, Any]] = []
-    for p_idx in range(max(1, min(25, int(total_pages)))):
-        topic = topics[p_idx % len(topics)]
-        style = styles[(p_idx + rng.randint(0, len(styles) - 1)) % len(styles)]
-        items: list[dict[str, Any]] = []
+st.title("🐾 Happy Paws Learning — No Prep Math Worksheet Factory")
+st.caption(
+    '8.5" x 11" US Letter • แยกโหมดสร้างตามระบบ กับโหมดเลียนแบบใบงานต้นฉบับ (สูงสุด 100 หน้า) • '
+    "เปลี่ยนรูป/ตัวเลข/กรอบไม่ซ้ำต้นฉบับ • พรีวิวครบ + เฉลย + ปก 1:1"
+)
 
-        for q_i in range(6):
-            a = rng.randint(1, max(2, max_num))
-            b = rng.randint(1, max(2, max_num))
-            img_name = rng.choice(pool)
-            if "ลบ" in topic or "-" in topic:
-                if b > a:
-                    a, b = b, a
-                prompt_txt = f"{a} - {b} = ___"
-                ans_txt = str(a - b)
-            elif "คูณ" in topic or "×" in topic or "*" in topic:
-                sa = rng.randint(2, max(3, min(12, 4 + grade_num * 2)))
-                sb = rng.randint(2, max(3, min(12, 3 + grade_num * 2)))
-                prompt_txt = f"{sa} × {sb} = ___"
-                ans_txt = str(sa * sb)
-                a, b = sa, sb
-            elif "เปรียบเทียบ" in style:
-                sym = ">" if a > b else ("<" if a < b else "=")
-                prompt_txt = f"{a}   [   ]   {b}"
-                ans_txt = sym
-            elif "เติมตัวเลข" in style:
-                step = rng.randint(1, max(2, grade_num * 2))
-                prompt_txt = f"{a}, {a + step}, ___, {a + 3 * step}"
-                ans_txt = str(a + 2 * step)
-            else:
-                prompt_txt = f"{a} + {b} = ___"
-                ans_txt = str(a + b)
+# ---------------------------------------------------------------------------
+# Sidebar: Assets, Fonts, Gemini API Key & Mode Selection
+# ---------------------------------------------------------------------------
+with st.sidebar:
+    st.header("โหมดการทำงาน")
+    work_mode = st.radio(
+        "เลือกเส้นทางการสร้างใบงาน",
+        [
+            "1. สร้างตามระบบ (Standard System)",
+            "2. เลียนแบบใบงานต้นฉบับ (Imitate Template — แยกต่างหาก)",
+        ],
+        index=0,
+    )
 
-            items.append(
-                {
-                    "q_num": q_i + 1,
-                    "prompt": prompt_txt,
-                    "answer": ans_txt,
-                    "count": max(1, min(9, (a % 8) + 1)),
-                    "num_a": a,
-                    "num_b": b,
-                    "image_name": img_name,
-                }
+    st.divider()
+    st.header("Gemini API (ช่วยวิเคราะห์ภาพตัวอย่าง)")
+    secret_gemini_key = _get_secret("GEMINI_API_KEY", "")
+    user_gemini_key = st.text_input(
+        "GEMINI_API_KEY (ถ้าไม่กรอกจะดึงจาก Secrets หรือใช้ Local Vision)",
+        value="",
+        type="password",
+    )
+    active_gemini_key = (user_gemini_key or secret_gemini_key).strip()
+
+    st.divider()
+    st.header("รูปภาพโจทย์ & ฟอนต์ (.ttf)")
+    uploaded_imgs = st.file_uploader(
+        "อัปโหลดรูปภาพโจทย์เพิ่มเติม",
+        type=["png", "jpg", "jpeg", "webp"],
+        accept_multiple_files=True,
+    )
+    uploaded_fonts = st.file_uploader(
+        "อัปโหลดฟอนต์เพิ่มเติม (.ttf)",
+        type=["ttf"],
+        accept_multiple_files=True,
+    )
+
+    extra_cat_dirs: dict[str, Path] = {}
+    saved_user_imgs = _save_uploaded_files(uploaded_imgs, "custom_images")
+    if saved_user_imgs:
+        extra_cat_dirs["Uploaded Images"] = UPLOAD_TEMP_DIR / "custom_images"
+
+    saved_user_fonts = _save_uploaded_files(uploaded_fonts, "custom_fonts")
+    custom_font_path: Path | None = saved_user_fonts[0] if saved_user_fonts else None
+
+    gh_repo = _get_secret("GITHUB_REPO", "")
+    gh_branch = _get_secret("GITHUB_BRANCH", "main")
+    gh_token = _get_secret("GITHUB_TOKEN", "")
+    if gh_repo:
+        if st.button("🔄 ซิงก์รูปภาพ & ฟอนต์จาก GitHub"):
+            try:
+                ic, fc = _sync_github_assets_to_temp(gh_repo, gh_branch, gh_token or None)
+                st.success(f"ซิงก์สำเร็จ: รูปภาพ {ic} ไฟล์, ฟอนต์ {fc} ไฟล์")
+            except Exception as e:
+                st.warning(f"ซิงก์ GitHub ไม่สำเร็จ: {e}")
+        gh_sync_root = UPLOAD_TEMP_DIR / "github_sync"
+        if (gh_sync_root / "assets").exists():
+            extra_cat_dirs["GitHub Assets"] = gh_sync_root / "assets"
+        if (gh_sync_root / "fonts").exists():
+            for fp in (gh_sync_root / "fonts").rglob("*.ttf"):
+                if custom_font_path is None:
+                    custom_font_path = fp
+
+    categories_map = scan_categorized_images(extra_category_dirs=extra_cat_dirs or None)
+    all_cats = list(categories_map.keys())
+    selected_categories = st.multiselect(
+        "หมวดรูปภาพโจทย์ (ปล่อยว่าง = ใช้ทุกหมวด)",
+        all_cats,
+        default=all_cats,
+    )
+
+    avail_fonts = discover_available_fonts(extra_font_path=custom_font_path)
+    font_names = ["Auto (Default)"] + list(avail_fonts.keys())
+    font_choice = st.selectbox("ฟอนต์หัวข้อ (.ttf)", font_names, index=0)
+
+
+# ===========================================================================
+# MODE 2: IMITATE UPLOADED TEMPLATE (แยกขาดจากระบบสร้างใบงานธรรมดา)
+# ===========================================================================
+if work_mode.startswith("2."):
+    st.subheader("🧩 โหมดเลียนแบบใบงานต้นฉบับ (สร้างแยกต่างหากตามเรื่องของภาพ)")
+    st.write(
+        "อัปโหลดภาพใบงานตัวอย่าง ระบบจะวิเคราะห์เรื่องและโครงสร้างของใบงานนั้น "
+        "แล้วสร้างชุดใหม่ (1–100 หน้า) โดยเปลี่ยนรูปภาพ ตัวเลข และกรอบใหม่ไม่ให้ซ้ำต้นฉบับ"
+    )
+
+    c_up, c_opt = st.columns([1.1, 1.2])
+    with c_up:
+        sample_file = st.file_uploader(
+            "อัปโหลดภาพใบงานตัวอย่าง (PNG / JPG)",
+            type=["png", "jpg", "jpeg", "webp"],
+            accept_multiple_files=False,
+            key="imitate_uploader",
+        )
+        if sample_file is not None:
+            st.image(sample_file.getvalue(), caption="ใบงานต้นฉบับที่อัปโหลด", use_container_width=True)
+
+    with c_opt:
+        im_pages = st.slider("จำนวนหน้าใบงานที่ต้องการสร้าง (สูงสุด 100 หน้า)", min_value=1, max_value=100, value=25, key="im_pages")
+        im_seed = st.number_input("Seed สำหรับสุ่มโจทย์/ภาพใหม่", min_value=1, max_value=999999, value=2026, key="im_seed")
+        im_ans_key = st.checkbox("รวมหน้าเฉลยท้ายชุด", value=True, key="im_ans_key")
+        im_follow_pal = st.checkbox("อิงโทนสีหลักของใบงานต้นฉบับ (สลับสีเสริมไม่ให้ซ้ำทุกหน้า)", value=True, key="im_follow_pal")
+        run_imitate_btn = st.button(
+            "🚀 วิเคราะห์เรื่อง & สร้างใบงานเลียนแบบ (แยกจากระบบ)",
+            type="primary",
+            use_container_width=True,
+            disabled=(sample_file is None),
+        )
+
+    if run_imitate_btn and sample_file is not None:
+        with st.spinner("กำลังวิเคราะห์เรื่องและโครงสร้างของใบงานตัวอย่าง..."):
+            spec = analyze_template_for_imitation(
+                image_bytes=sample_file.getvalue(),
+                mime_type=sample_file.type or "image/png",
+                gemini_api_key=active_gemini_key,
+            )
+            im_pages_list = generate_imitated_packet_data(
+                spec=spec,
+                categories_map=categories_map,
+                selected_categories=selected_categories,
+                total_pages=int(im_pages),
+                seed=int(im_seed),
+                follow_palette=bool(im_follow_pal),
+            )
+            st.session_state["imitated_spec"] = spec
+            st.session_state["imitated_pages"] = im_pages_list
+            st.session_state["imitated_include_ans"] = bool(im_ans_key)
+            st.session_state["imitated_seed"] = int(im_seed)
+
+    im_spec: ImitatedTemplateSpec | None = st.session_state.get("imitated_spec")
+    im_pages_data: list | None = st.session_state.get("imitated_pages")
+
+    if im_spec is not None and im_pages_data:
+        st.divider()
+        st.success(
+            f"**วิเคราะห์เรียบร้อย ({im_spec.analysis_source}):** เรื่อง **{im_spec.topic_name}** | "
+            f"รูปแบบ `{im_spec.format_kind}` | กริด {im_spec.rows}x{im_spec.cols} | "
+            f"จุดคำตอบ: `{im_spec.answer_zone}` | สร้างแล้ว **{len(im_pages_data)} หน้า**"
+        )
+        if im_spec.raw_summary:
+            st.caption(im_spec.raw_summary)
+
+        # ปรับเรื่อง/คำสั่งที่ตรวจพบได้หากต้องการ
+        with st.expander("ปรับแต่งรายละเอียดเรื่องที่วิเคราะห์ได้ก่อนดาวน์โหลด"):
+            new_topic = st.text_input("ชื่อเรื่อง (Topic)", value=im_spec.topic_name, key="edit_im_topic")
+            new_inst = st.text_input("คำสั่งบนใบงาน (Instruction)", value=im_spec.instruction, key="edit_im_inst")
+            if st.button("อัปเดตหัวข้อ & คำสั่งทั้งชุด", key="apply_im_meta"):
+                im_spec.topic_name = new_topic.strip() or im_spec.topic_name
+                im_spec.instruction = new_inst.strip() or im_spec.instruction
+                for idx_p, p_obj in enumerate(im_pages_data):
+                    p_obj.title = im_spec.topic_name if idx_p == 0 else f"{im_spec.topic_name} — Practice {idx_p + 1}"
+                    p_obj.instruction = im_spec.instruction
+                st.session_state["imitated_spec"] = im_spec
+                st.session_state["imitated_pages"] = im_pages_data
+                st.rerun()
+
+        inc_ans = bool(st.session_state.get("imitated_include_ans", im_ans_key))
+        cur_seed = int(st.session_state.get("imitated_seed", im_seed))
+
+        im_full_pdf = render_imitated_pdf(
+            pages=im_pages_data,
+            spec=im_spec,
+            font_choice=font_choice,
+            custom_font_path=custom_font_path,
+            include_answer_key=inc_ans,
+        )
+        im_ws_pdf = render_imitated_pdf(
+            pages=im_pages_data,
+            spec=im_spec,
+            font_choice=font_choice,
+            custom_font_path=custom_font_path,
+            include_answer_key=False,
+        )
+        im_prev_nums = select_4_preview_pages(im_pages_data)
+        im_prev_pdf = render_imitated_pdf(
+            pages=im_pages_data,
+            spec=im_spec,
+            font_choice=font_choice,
+            custom_font_path=custom_font_path,
+            page_subset=im_prev_nums,
+            include_answer_key=False,
+        )
+
+        cover_3 = _render_pdf_to_png_bytes_list(im_ws_pdf, zoom=1.0, page_indices=[0, 1, 2])
+        helper_cfg = _build_safe_config(
+            grade_level=im_spec.grade_level,
+            difficulty=im_spec.difficulty,
+            selected_categories=selected_categories,
+            total_pages=len(im_pages_data),
+        )
+        im_cover_png = render_square_cover_png(
+            helper_cfg,
+            im_pages_data,
+            [b for _, b in cover_3],
+            categories_map,
+            size_px=1200,
+        )
+
+        im_prev_pngs: list[tuple[int, bytes]] = []
+        if fitz:
+            doc_w = fitz.open(stream=im_ws_pdf, filetype="pdf")
+            for p_num in im_prev_nums:
+                if 1 <= p_num <= len(doc_w):
+                    pix = doc_w[p_num - 1].get_pixmap(matrix=fitz.Matrix(1.3, 1.3), alpha=False)
+                    im_prev_pngs.append((p_num, pix.tobytes("png")))
+            doc_w.close()
+
+        im_kit = build_tpt_listing_kit(helper_cfg, im_pages_data)
+        im_zip = build_zip_bundle(im_full_pdf, im_prev_pdf, im_cover_png, im_prev_pngs, im_kit, cur_seed)
+
+        d1, d2, d3, d4 = st.columns(4)
+        with d1:
+            st.download_button(
+                "📄 ดาวน์โหลด PDF ทั้งชุด",
+                data=im_full_pdf,
+                file_name=f"imitated_{im_spec.format_kind}_{len(im_pages_data)}p_seed_{cur_seed}.pdf",
+                mime="application/pdf",
+                use_container_width=True,
+            )
+        with d2:
+            st.download_button(
+                "👀 พรีวิว 4 หน้า (PDF)",
+                data=im_prev_pdf,
+                file_name=f"imitated_preview_4p_seed_{cur_seed}.pdf",
+                mime="application/pdf",
+                use_container_width=True,
+            )
+        with d3:
+            st.download_button(
+                "🖼️ ปก 1:1 (PNG)",
+                data=im_cover_png,
+                file_name="imitated_cover_1x1.png",
+                mime="image/png",
+                use_container_width=True,
+            )
+        with d4:
+            st.download_button(
+                "📦 ดาวน์โหลด ZIP",
+                data=im_zip,
+                file_name=f"imitated_bundle_{len(im_pages_data)}p_seed_{cur_seed}.zip",
+                mime="application/zip",
+                use_container_width=True,
             )
 
-        pages.append(
-            {
-                "page_num": p_idx + 1,
-                "title": f"{grade_level} • {topic} (ชุดที่ {p_idx + 1})",
-                "subtitle": f"ระดับความยาก: {difficulty} • รูปแบบ: {style}",
-                "instruction": f"คำชี้แจง ({style}): พิจารณาโจทย์แต่ละข้อและเขียนคำตอบให้ถูกต้อง",
-                "format_kind": style,
-                "items": items,
-            }
+        total_pdf_pgs = len(im_pages_data) * (2 if inc_ans else 1)
+        per_batch = 12
+        num_batches = max(1, math.ceil(total_pdf_pgs / per_batch))
+        b_idx = st.selectbox(
+            f"เลือกช่วงหน้าพรีวิว (รวม {total_pdf_pgs} หน้า)",
+            list(range(num_batches)),
+            format_func=lambda b: f"หน้า {b * per_batch + 1} – {min((b + 1) * per_batch, total_pdf_pgs)}",
+            key="im_prev_batch",
         )
-
-    return pages, f"สร้างชุดโจทย์มาตรฐาน {len(pages)} หน้า (ปรับระดับตาม {grade_level} • {difficulty} และสลับรูปแบบหลากหลาย)"
-
-
-def _render_standard_pdf(
-    pages_data: list[dict[str, Any]],
-    font_choice: str,
-    custom_font_path: Path | str | None,
-    include_answer_key: bool = True,
-) -> bytes:
-    """Render standard worksheet pages and optional answer key onto US Letter PDF."""
-    resolved_font = custom_font_path
-    if resolved_font is None and font_choice in POPULAR_WORKSHEET_FONTS:
-        resolved_font = ensure_popular_font(font_choice)
-    font_name = register_display_font(font_choice=font_choice, custom_font_path=resolved_font)
-
-    w, h = letter
-    buf = io.BytesIO()
-    c = canvas.Canvas(buf, pagesize=letter)
-
-    for p_idx, pg in enumerate(pages_data):
-        if p_idx > 0:
-            c.showPage()
-        c.setStrokeColor(colors.HexColor("#0F172A"))
-        c.setLineWidth(1.2)
-        c.rect(28, 28, w - 56, h - 56, stroke=1, fill=0)
-
-        c.setFont(font_name, 16)
-        c.setFillColor(colors.HexColor("#0F172A"))
-        c.drawString(44, h - 58, str(pg.get("title", f"Worksheet {p_idx + 1}")))
-
-        c.setFont(font_name, 10)
-        c.setFillColor(colors.HexColor("#475569"))
-        c.drawString(44, h - 76, str(pg.get("subtitle", "")))
-        c.drawString(44, h - 94, str(pg.get("instruction", "")))
-
-        y_cursor = h - 130
-        for it in pg.get("items", []):
-            if y_cursor < 80:
-                break
-            c.setStrokeColor(colors.HexColor("#CBD5E1"))
-            c.rect(44, y_cursor - 52, w - 88, 60, stroke=1, fill=0)
-            c.setFillColor(colors.HexColor("#0F172A"))
-            c.setFont(font_name, 12)
-            line_txt = f"ข้อ {it.get('q_num', '')}:  {it.get('prompt', '')}    [ภาพ: {it.get('image_name', '')} x{it.get('count', 1)}]"
-            c.drawString(56, y_cursor - 26, line_txt)
-            y_cursor -= 74
-
-    if include_answer_key and pages_data:
-        c.showPage()
-        c.setStrokeColor(colors.HexColor("#0F172A"))
-        c.setLineWidth(1.2)
-        c.rect(28, 28, w - 56, h - 56, stroke=1, fill=0)
-        c.setFont(font_name, 15)
-        c.setFillColor(colors.HexColor("#0F172A"))
-        c.drawString(44, h - 58, "Answer Key / เฉลยคำตอบ")
-
-        y_k = h - 92
-        for pg in pages_data:
-            if y_k < 64:
-                c.showPage()
-                c.setFont(font_name, 14)
-                c.drawString(44, h - 56, "Answer Key / เฉลยคำตอบ (ต่อ)")
-                y_k = h - 88
-            ans_pairs = ", ".join(f"#{x.get('q_num')}={x.get('answer')}" for x in pg.get("items", []))
-            c.setFont(font_name, 10)
-            c.setFillColor(colors.HexColor("#1E293B"))
-            c.drawString(44, y_k, f"หน้า {pg.get('page_num')}: {ans_pairs[:115]}")
-            y_k -= 24
-
-    c.save()
-    return buf.getvalue()
+        batch_imgs = _render_pdf_to_png_bytes_list(
+            im_full_pdf,
+            zoom=1.15,
+            page_indices=list(range(b_idx * per_batch, min(total_pdf_pgs, (b_idx + 1) * per_batch))),
+        )
+        if batch_imgs:
+            cols_ui = st.columns(3)
+            for idx_b, (pg_n, png_b) in enumerate(batch_imgs):
+                lbl = f"ใบงาน หน้า {pg_n}" if pg_n <= len(im_pages_data) else f"เฉลย หน้า {pg_n - len(im_pages_data)}"
+                with cols_ui[idx_b % 3]:
+                    st.image(png_b, caption=lbl, use_container_width=True)
+        else:
+            st.info("ดาวน์โหลดไฟล์ PDF เพื่อเปิดดูครบทุกหน้าครับ")
 
 
-def _build_zip_bundle(pdf_bytes: bytes, pages_data: list[dict[str, Any]]) -> bytes:
-    """Create a ZIP file containing the rendered PDF and JSON packet metadata."""
-    zbuf = io.BytesIO()
-    with zipfile.ZipFile(zbuf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr("worksheets_packet.pdf", pdf_bytes)
-        zf.writestr("packet_data.json", json.dumps(pages_data, ensure_ascii=False, indent=2).encode("utf-8"))
-    return zbuf.getvalue()
-
-
-def main() -> None:
-    """Run the Streamlit worksheet factory interface."""
-    st.set_page_config(page_title="Happy Paws Worksheet Factory", layout="wide")
-    _init_session_state()
-
-    if _CLONE_ENGINE_IMPORT_ERROR:
-        st.warning(f"คำเตือน: โมดูล `clone_engine.py` โหลดไม่สมบูรณ์ ({_CLONE_ENGINE_IMPORT_ERROR}) — ระบบกำลังทำงานในโหมดสำรอง")
-
-    # Sidebar controls
+# ===========================================================================
+# MODE 1: STANDARD SYSTEM WORKSHEET GENERATOR
+# ===========================================================================
+else:
     with st.sidebar:
-        st.title("ตั้งค่าระบบและฟอนต์")
-        mode_choice = st.radio(
-            "เลือกโหมดหลัก",
-            options=["โคลนใบงานและแก้ไขแบบเรียลไทม์", "โหมดสร้างมาตรฐาน (Standard Factory)"],
-            index=0 if st.session_state["factory_mode"] == "โคลนใบงานและแก้ไขแบบเรียลไทม์" else 1,
-        )
-        st.session_state["factory_mode"] = mode_choice
+        st.divider()
+        st.header("ตั้งค่าใบงานตามระบบ")
+        grade_level = st.selectbox("ระดับชั้น (Grade Level)", list(GRADE_LEVELS.keys()), index=1)
+        subject = st.selectbox("วิชา (Subject)", ["Math"], index=0)
+        grade_topic_map = get_topics_for_grade(grade_level)
 
-        st.markdown("### ผู้ช่วย Gemini")
-        api_val = st.text_input(
-            "GEMINI_API_KEY",
-            value=st.session_state["gemini_api_key"],
-            type="password",
-            help="ใส่คีย์ Gemini เพื่อถอดแบบใบงาน แก้ไขด้วย Prompt และช่วยตรวจทานโจทย์",
-        )
-        st.session_state["gemini_api_key"] = api_val.strip()
-
-        model_choice = st.selectbox(
-            "โมเดล Gemini",
-            options=["auto", "gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-4-hydrogen"],
+        topic_mode_ui = st.radio(
+            "โหมดเลือกหัวข้อ",
+            ["ใช้ทุกหัวข้อในระดับชั้น (All 30)", "เลือกผสมหลายหัวข้อ (Mix Topics)", "เลือกหัวข้อเดียว (Single Topic)"],
             index=0,
         )
-        st.session_state["gemini_model"] = model_choice
-
-        st.markdown("### เลือกฟอนต์แบบเรียลไทม์")
-        font_names = list(POPULAR_WORKSHEET_FONTS.keys())
-        cur_font_idx = font_names.index(st.session_state["font_choice"]) if st.session_state["font_choice"] in font_names else 0
-        selected_font = st.selectbox("ฟอนต์ยอดนิยมสำหรับใบงาน", options=font_names, index=cur_font_idx)
-        st.session_state["font_choice"] = selected_font
-
-        uploaded_ttf = st.file_uploader("หรืออัปโหลดฟอนต์ (.ttf) เอง", type=["ttf"])
-        if uploaded_ttf is not None:
-            ttf_target = UPLOAD_TEMP_DIR / uploaded_ttf.name
-            ttf_target.write_bytes(uploaded_ttf.getvalue())
-            st.session_state["custom_font_path"] = str(ttf_target)
-
-        st.markdown("### คลังรูปภาพและซิงก์ GitHub")
-        uploaded_imgs = st.file_uploader(
-            "อัปโหลดรูปภาพประกอบเพิ่มเติม",
-            type=["png", "jpg", "jpeg", "webp"],
-            accept_multiple_files=True,
-        )
-        if uploaded_imgs:
-            custom_img_dir = UPLOAD_TEMP_DIR / "user_uploaded_images"
-            custom_img_dir.mkdir(parents=True, exist_ok=True)
-            for uf in uploaded_imgs:
-                (custom_img_dir / uf.name).write_bytes(uf.getvalue())
-
-        with st.expander("ซิงก์รูปภาพและฟอนต์จาก GitHub Repo"):
-            gh_repo = st.text_input("GitHub Repo (owner/repo)", value="")
-            gh_branch = st.text_input("Branch", value="main")
-            gh_token = st.text_input("GitHub Token (ถ้าเป็น Private Repo)", value="", type="password")
-            if st.button("ซิงก์ไฟล์จาก GitHub"):
-                try:
-                    ic, fc = _sync_github_assets_to_temp(gh_repo, gh_branch, gh_token or None)
-                    st.success(f"ซิงก์สำเร็จ: รูปภาพ {ic} ไฟล์, ฟอนต์ {fc} ไฟล์")
-                except Exception as exc:
-                    st.error(f"ซิงก์ไม่สำเร็จ: {exc}")
-
-        cats_map = _scan_local_categories()
-        st.session_state["categories_map"] = cats_map
-        all_cat_names = list(cats_map.keys())
-        prev_sel = [c for c in st.session_state["selected_categories"] if c in all_cat_names] or all_cat_names
-        st.session_state["selected_categories"] = st.multiselect(
-            "หมวดรูปภาพที่ใช้งาน",
-            options=all_cat_names,
-            default=prev_sel,
-        )
-
-    # Mode 1: Clone & Real-Time Edit
-    if st.session_state["factory_mode"] == "โคลนใบงานและแก้ไขแบบเรียลไทม์":
-        st.header("โคลนใบงานและแก้ไขแบบเรียลไทม์")
-        st.caption("อัปโหลดรูปใบงานต้นฉบับ ถอดชิ้นส่วน สั่งแก้ด้วย Prompt หรือปรับค่าด้วยตนเองพร้อมกรอบไกด์เทียบต้นฉบับ")
-
-        sample_file = st.file_uploader("อัปโหลดรูปใบงานต้นฉบับ", type=["png", "jpg", "jpeg", "webp"])
-        c_opt1, c_opt2, c_opt3 = st.columns([1, 1, 1])
-        with c_opt1:
-            n_pages_clone = st.number_input("จำนวนหน้า (1–100)", min_value=1, max_value=100, value=1, step=1)
-        with c_opt2:
-            seed_clone = st.number_input("Seed สุ่มชุด", min_value=1, max_value=999999, value=2026, step=1)
-        with c_opt3:
-            auto_reclone = st.checkbox("ถอดชิ้นส่วนอัตโนมัติเมื่อเปลี่ยนไฟล์", value=True)
-
-        m_col1, m_col2, m_col3 = st.columns(3)
-        with m_col1:
-            swap_imgs_flag = st.checkbox("สุ่มเปลี่ยนรูปภาพ", value=True)
-        with m_col2:
-            swap_nums_flag = st.checkbox("สุ่มเปลี่ยนตัวเลข/โจทย์", value=True)
-        with m_col3:
-            swap_cols_flag = st.checkbox("สุ่มเปลี่ยนสีกรอบ", value=False)
-
-        trigger_clone = st.button("ถอดชิ้นส่วนใบงานตอนนี้", type="primary")
-
-        if sample_file is not None:
-            sample_bytes = sample_file.getvalue()
-            sample_mime = sample_file.type or "image/png"
-            sig = f"{sample_file.name}:{len(sample_bytes)}:{st.session_state['gemini_model']}"
-
-            should_run = trigger_clone or (auto_reclone and sig != st.session_state["last_sample_signature"])
-            if should_run:
-                with st.spinner("กำลังถอดโครงสร้างชิ้นส่วนใบงานและจัดวางไม่ให้ทับกัน..."):
-                    base_tpl = clone_worksheet_exact(
-                        image_bytes=sample_bytes,
-                        mime_type=sample_mime,
-                        gemini_api_key=st.session_state["gemini_api_key"],
-                        preferred_model=st.session_state["gemini_model"],
-                    )
-                    mutated = mutate_cloned_pages(
-                        base_tpl=base_tpl,
-                        categories_map=st.session_state["categories_map"],
-                        selected_categories=st.session_state["selected_categories"],
-                        total_pages=int(n_pages_clone),
-                        seed=int(seed_clone),
-                        swap_images=swap_imgs_flag,
-                        swap_numbers=swap_nums_flag,
-                        swap_colors=swap_cols_flag,
-                    )
-                    st.session_state["cloned_pages"] = mutated
-                    st.session_state["active_page_idx"] = 0
-                    st.session_state["selected_el_idx"] = 0
-                    st.session_state["last_sample_signature"] = sig
-                    st.session_state["clone_editor_code"] = template_to_editable_code(mutated[0])
-                    st.session_state["clone_status_msg"] = f"ถอดสำเร็จ ({base_tpl.analysis_source}) • พบ {len(base_tpl.elements)} ชิ้นส่วน"
-
-            if st.session_state["clone_status_msg"]:
-                st.info(st.session_state["clone_status_msg"])
-
-            cloned_pages: list[ClonedPageTemplate] = st.session_state["cloned_pages"]
-            if cloned_pages:
-                pg_idx = st.selectbox(
-                    "เลือกหน้าที่ต้องการแก้ไข/ดูตัวอย่าง",
-                    options=list(range(len(cloned_pages))),
-                    format_func=lambda i: f"หน้าที่ {i + 1} / {len(cloned_pages)}",
-                    index=min(int(st.session_state["active_page_idx"]), len(cloned_pages) - 1),
-                )
-                st.session_state["active_page_idx"] = int(pg_idx)
-                cur_page = cloned_pages[int(pg_idx)]
-
-                # Prompt editor with Gemini
-                st.markdown("### สั่งแก้ใบงานด้วย Prompt ผ่าน Gemini")
-                p_col1, p_col2 = st.columns([4, 1])
-                with p_col1:
-                    prompt_instr = st.text_input(
-                        "พิมพ์คำสั่งแก้ไขใบงาน",
-                        placeholder="เช่น เปลี่ยนโจทย์ทั้งหมดเป็นการลบเลข ขยับกล่องคำตอบลงมาเล็กน้อย และเปลี่ยนสีกรอบเป็นสีน้ำเงิน",
-                    )
-                with p_col2:
-                    st.write("")
-                    st.write("")
-                    run_prompt_btn = st.button("ให้ Gemini แก้ไข")
-
-                if run_prompt_btn and prompt_instr.strip():
-                    avail_names: list[str] = []
-                    for cat_imgs in st.session_state["categories_map"].values():
-                        for ip in cat_imgs:
-                            avail_names.append(ip.stem)
-                    with st.spinner("กำลังให้ Gemini ปรับโครงสร้างใบงาน..."):
-                        new_pg, p_msg = edit_worksheet_with_gemini_prompt(
-                            page=cur_page,
-                            instruction_prompt=prompt_instr,
-                            api_key=st.session_state["gemini_api_key"],
-                            preferred_model=st.session_state["gemini_model"],
-                            available_image_names=avail_names,
-                        )
-                        st.session_state["cloned_pages"][int(pg_idx)] = new_pg
-                        st.session_state["clone_editor_code"] = template_to_editable_code(new_pg)
-                        st.session_state["prompt_edit_history"].append(f"คำสั่ง: {prompt_instr} -> {p_msg}")
-                        cur_page = new_pg
-                        st.success(p_msg)
-
-                # Manual element editor + overlay guide + live PDF preview
-                left_col, right_col = st.columns([1.05, 1.15])
-
-                with left_col:
-                    st.markdown("### แก้ไขชิ้นส่วนแบบแมนนวล (เรียลไทม์)")
-                    if cur_page.elements:
-                        el_options = list(range(len(cur_page.elements)))
-                        sel_idx = st.selectbox(
-                            "เลือกชิ้นส่วน",
-                            options=el_options,
-                            index=min(int(st.session_state["selected_el_idx"]), len(el_options) - 1),
-                            format_func=lambda i: f"#{i + 1} [{cur_page.elements[i].el_type}] {cur_page.elements[i].text or cur_page.elements[i].src[0]}",
-                        )
-                        st.session_state["selected_el_idx"] = int(sel_idx)
-                        el_obj = cur_page.elements[int(sel_idx)]
-
-                        type_choices = ["box", "answer_box", "line", "text", "number", "image", "image_group"]
-                        t_idx = type_choices.index(el_obj.el_type) if el_obj.el_type in type_choices else 3
-                        new_type = st.selectbox("ชนิดชิ้นส่วน", options=type_choices, index=t_idx)
-                        new_txt = st.text_input("ข้อความ / โจทย์", value=el_obj.text)
-                        new_fsize = st.slider("ขนาดฟอนต์", min_value=8.0, max_value=42.0, value=float(el_obj.font_size), step=0.5)
-
-                        c_xy1, c_xy2 = st.columns(2)
-                        with c_xy1:
-                            new_x = st.slider("ตำแหน่ง X (0-1000)", min_value=0.0, max_value=980.0, value=float(el_obj.x), step=2.0)
-                            new_w = st.slider("ความกว้าง W", min_value=10.0, max_value=980.0, value=float(el_obj.w), step=2.0)
-                        with c_xy2:
-                            new_y = st.slider("ตำแหน่ง Y (0-1000)", min_value=0.0, max_value=980.0, value=float(el_obj.y), step=2.0)
-                            new_h = st.slider("ความสูง H", min_value=10.0, max_value=980.0, value=float(el_obj.h), step=2.0)
-
-                        img_choices: list[tuple[str, str | None]] = [("bear", None), ("cat", None), ("dog", None), ("bunny", None)]
-                        for cat_imgs in st.session_state["categories_map"].values():
-                            for ip in cat_imgs:
-                                img_choices.append((ip.stem, str(ip)))
-                        img_labels = [x[0] for x in img_choices]
-                        cur_img_lbl = el_obj.src[0] if el_obj.src and el_obj.src[0] in img_labels else "bear"
-                        picked_img_lbl = st.selectbox("เลือกรูปภาพประกอบ", options=img_labels, index=img_labels.index(cur_img_lbl))
-                        picked_src = img_choices[img_labels.index(picked_img_lbl)]
-                        new_cnt = st.number_input("จำนวนภาพในกลุ่ม (count)", min_value=1, max_value=30, value=int(el_obj.count), step=1)
-
-                        edited_pg = edit_cloned_element(
-                            page=cur_page,
-                            element_index=int(sel_idx),
-                            new_el_type=new_type,
-                            new_text=new_txt,
-                            new_count=int(new_cnt),
-                            new_font_size=float(new_fsize),
-                            new_x=float(new_x),
-                            new_y=float(new_y),
-                            new_w=float(new_w),
-                            new_h=float(new_h),
-                            new_src=picked_src,
-                        )
-                        st.session_state["cloned_pages"][int(pg_idx)] = edited_pg
-                        cur_page = edited_pg
-
-                    st.markdown("### กรอบพิกัดเทียบกับภาพต้นฉบับ")
-                    overlay_png = render_overlay_guide_png(sample_bytes, cur_page, selected_idx=int(st.session_state["selected_el_idx"]))
-                    st.image(overlay_png, caption="กรอบสีแดง = ชิ้นส่วนที่เลือก, กรอบสีน้ำเงิน = ชิ้นส่วนอื่น", use_container_width=True)
-
-                with right_col:
-                    st.markdown("### ตัวอย่างหน้า PDF แบบเรียลไทม์")
-                    custom_fp = st.session_state.get("custom_font_path")
-                    pdf_now = render_cloned_pdf(
-                        pages=[cur_page],
-                        font_choice=st.session_state["font_choice"],
-                        custom_font_path=custom_fp,
-                    )
-                    prev_imgs = _pdf_bytes_to_preview_images(pdf_now, max_pages=1)
-                    if prev_imgs:
-                        st.image(prev_imgs[0], caption=f"พรีวิวหน้า {int(pg_idx) + 1} • ฟอนต์: {st.session_state['font_choice']}", use_container_width=True)
-
-                    full_pdf = render_cloned_pdf(
-                        pages=st.session_state["cloned_pages"],
-                        font_choice=st.session_state["font_choice"],
-                        custom_font_path=custom_fp,
-                    )
-                    st.download_button(
-                        label=f"ดาวน์โหลดไฟล์ PDF ทั้งหมด ({len(st.session_state['cloned_pages'])} หน้า)",
-                        data=full_pdf,
-                        file_name="cloned_worksheets.pdf",
-                        mime="application/pdf",
-                        type="primary",
-                    )
-
-                with st.expander("แก้ไขโค้ด JSON ของหน้านี้โดยตรง"):
-                    code_input = st.text_area(
-                        "JSON Layout",
-                        value=template_to_editable_code(cur_page),
-                        height=240,
-                    )
-                    if st.button("นำโค้ด JSON ไปใช้"):
-                        applied_pg, apply_msg = apply_editable_code_to_template(cur_page, code_input)
-                        st.session_state["cloned_pages"][int(pg_idx)] = applied_pg
-                        st.success(apply_msg)
-
-    # Mode 2: Standard Factory
-    else:
-        st.header("โหมดสร้างมาตรฐาน (Standard Factory)")
-        st.caption("ออกแบบและตรวจทานโจทย์ตามระดับชั้น ความยาก หัวข้อ และฟอนต์เดียวกับหน้าโคลน พร้อมสลับรูปแบบหลากหลาย")
-
-        s1, s2, s3 = st.columns(3)
-        with s1:
-            grade_sel = st.selectbox(
-                "ระดับชั้น",
-                options=["ป.1 (Grade 1)", "ป.2 (Grade 2)", "ป.3 (Grade 3)", "ป.4 (Grade 4)", "ป.5 (Grade 5)", "ป.6 (Grade 6)"],
-                index=0,
+        all_t_keys = list(grade_topic_map.keys())
+        if topic_mode_ui == "เลือกหัวข้อเดียว (Single Topic)":
+            single_t = st.selectbox("เลือกหัวข้อ", all_t_keys, format_func=lambda k: grade_topic_map[k][0])
+            selected_topics = [single_t]
+        elif topic_mode_ui == "เลือกผสมหลายหัวข้อ (Mix Topics)":
+            selected_topics = st.multiselect(
+                "เลือกหัวข้อที่ต้องการผสม",
+                all_t_keys,
+                default=all_t_keys[:6],
+                format_func=lambda k: grade_topic_map[k][0],
             )
-        with s2:
-            subject_sel = st.selectbox("กลุ่มสาระ / วิชา", options=["คณิตศาสตร์ (Math)"], index=0)
-        with s3:
-            diff_sel = st.selectbox("ระดับความยาก", options=["ง่าย (Easy)", "ปานกลาง (Medium)", "ท้าทาย / ยาก (Hard)"], index=1)
+            if not selected_topics:
+                selected_topics = all_t_keys
+        else:
+            selected_topics = all_t_keys
 
-        topic_options = [
-            "การนับและการเปรียบเทียบจำนวน",
-            "การบวกจำนวน",
-            "การลบจำนวน",
-            "การคูณและการจัดกลุ่ม",
-            "แบบรูปและความสัมพันธ์",
-        ]
-        selected_topics = st.multiselect("เลือกหัวข้อ (เลือกเพียงหัวข้อเดียวระบบก็สลับรูปแบบให้หลากหลาย)", options=topic_options, default=["การบวกจำนวน"])
+        frame_style = st.selectbox("สไตล์กรอบ (Frame Style)", list(FRAME_OPTIONS.keys()), index=0)
+        difficulty = st.selectbox("ระดับความยาก (Difficulty)", list(DIFFICULTY_PROFILES.keys()), index=1)
+        total_pages = st.slider("จำนวนหน้าใบงาน (สูงสุด 100 หน้า)", min_value=1, max_value=100, value=25)
+        seed = st.number_input("Seed (สุ่มโจทย์ซ้ำได้)", min_value=1, max_value=999999, value=2026)
+        topic_order_mode = st.selectbox("การเรียงลำดับหน้า", ["Varied Every Page", "Grouped by Topic"], index=0)
+        include_answer_key = st.checkbox("รวมหน้าเฉลย (Answer Key Overlay)", value=True)
 
-        sc1, sc2, sc3 = st.columns(3)
-        with sc1:
-            std_pages_cnt = st.number_input("จำนวนหน้า (1–25)", min_value=1, max_value=25, value=6, step=1)
-        with sc2:
-            std_seed = st.number_input("Seed", min_value=1, max_value=999999, value=101, step=1)
-        with sc3:
-            use_gemini_std = st.checkbox("ให้ Gemini ช่วยออกแบบและตรวจทานโจทย์", value=bool(st.session_state["gemini_api_key"]))
+    cfg = _build_safe_config(
+        grade_level=grade_level,
+        subject=subject,
+        difficulty=difficulty,
+        selected_topics=selected_topics,
+        selected_categories=selected_categories,
+        total_pages=total_pages,
+        seed=int(seed),
+        topic_order_mode=topic_order_mode,
+        include_answer_key=include_answer_key,
+        frame_style=frame_style,
+        font_choice=font_choice,
+    )
 
-        include_key_flag = st.checkbox("แนบหน้าเฉลย (Answer Key) ท้ายไฟล์ PDF", value=True)
+    cfg_key = (
+        cfg.grade_level,
+        cfg.difficulty,
+        tuple(cfg.selected_topics),
+        tuple(cfg.selected_categories),
+        cfg.total_pages,
+        cfg.seed,
+        cfg.topic_order_mode,
+    )
 
-        if st.button("สร้างชุดใบงานมาตรฐาน", type="primary"):
-            avail_img_names: list[str] = []
-            for cat_imgs in st.session_state["categories_map"].values():
-                for ip in cat_imgs:
-                    avail_img_names.append(ip.stem)
+    if "std_pages_data" not in st.session_state or st.session_state.get("std_last_cfg_key") != cfg_key:
+        st.session_state["std_pages_data"] = generate_packet_data(cfg, categories_map)
+        st.session_state["std_last_cfg_key"] = cfg_key
 
-            with st.spinner("กำลังสร้างและตรวจสอบชุดใบงาน..."):
-                gen_pages: list[dict[str, Any]] | None = None
-                gen_msg = ""
-                if use_gemini_std:
-                    gen_pages, gen_msg = generate_and_verify_standard_packets_with_gemini(
-                        grade_level=grade_sel,
-                        subject=subject_sel,
-                        difficulty=diff_sel,
-                        topic_labels=selected_topics,
-                        total_pages=int(std_pages_cnt),
-                        seed=int(std_seed),
-                        api_key=st.session_state["gemini_api_key"],
-                        preferred_model=st.session_state["gemini_model"],
-                        available_image_names=avail_img_names,
-                    )
-                if not gen_pages:
-                    fb_pages, fb_msg = _build_local_standard_pages(
-                        grade_level=grade_sel,
-                        subject=subject_sel,
-                        difficulty=diff_sel,
-                        topic_labels=selected_topics,
-                        total_pages=int(std_pages_cnt),
-                        seed=int(std_seed),
-                        categories_map=st.session_state["categories_map"],
-                        selected_categories=st.session_state["selected_categories"],
-                    )
-                    gen_pages = fb_pages
-                    gen_msg = f"{gen_msg} -> {fb_msg}" if gen_msg else fb_msg
+    pages_data = st.session_state["std_pages_data"]
 
-                pdf_bytes = _render_standard_pdf(
-                    pages_data=gen_pages,
-                    font_choice=st.session_state["font_choice"],
-                    custom_font_path=st.session_state.get("custom_font_path"),
-                    include_answer_key=include_key_flag,
+    col_a1, col_a2, col_a3 = st.columns([1, 1, 2])
+    with col_a1:
+        if st.button("🎲 สร้างชุดโจทย์ใหม่ทั้งหมด", use_container_width=True):
+            cfg.seed = int(seed) + 1
+            st.session_state["std_pages_data"] = generate_packet_data(cfg, categories_map)
+            st.rerun()
+    with col_a2:
+        if st.button("🖼️ เปลี่ยนภาพโจทย์ทั้งชุดตามหมวดที่เลือก", use_container_width=True):
+            st.session_state["std_pages_data"] = [
+                rebind_page_to_categories(p, categories_map, selected_categories, seed_salt=int(seed))
+                for p in pages_data
+            ]
+            st.rerun()
+    with col_a3:
+        with st.expander("✏️ แก้ไขเฉพาะหน้าหรือรายข้อแบบเรียลไทม์"):
+            p_target = st.number_input("หน้า", min_value=1, max_value=len(pages_data), value=1)
+            i_target = st.number_input("ข้อที่", min_value=1, max_value=20, value=1)
+            act_choice = st.selectbox(
+                "การแก้ไข",
+                [
+                    "สุ่มรูปภาพข้อนี้ใหม่ (Change Picture)",
+                    "แก้ตัวเลขข้อนี้ (Update Numbers)",
+                    "เปลี่ยนหัวข้อหน้านี้ (Title)",
+                    "เปลี่ยนคำสั่งหน้านี้ (Instruction)",
+                    "สุ่มหน้านี้ใหม่ทั้งหมด (Regenerate Page)",
+                ],
+            )
+            txt_in = st.text_input("ข้อความหัวข้อ/คำสั่งใหม่", value="")
+            n1_in = st.number_input("ตัวเลข A / จำนวน", min_value=1, max_value=25, value=5)
+            n2_in = st.number_input("ตัวเลข B / ตัวลบ", min_value=1, max_value=25, value=2)
+            if st.button("ใช้การแก้ไขนี้"):
+                patched, msg = apply_real_patch_to_pages(
+                    pages_data,
+                    int(p_target),
+                    int(i_target),
+                    act_choice,
+                    txt_in,
+                    int(n1_in),
+                    int(n2_in),
+                    cfg,
+                    categories_map,
                 )
-                st.session_state["standard_pages"] = gen_pages
-                st.session_state["standard_note"] = gen_msg
-                st.session_state["standard_pdf_bytes"] = pdf_bytes
+                st.session_state["std_pages_data"] = patched
+                st.success(msg)
+                st.rerun()
 
-        if st.session_state["standard_note"]:
-            st.info(st.session_state["standard_note"])
+    full_pdf = render_pdf_from_pages(pages_data, cfg, custom_font_path=custom_font_path, include_answer_key=include_answer_key)
+    ws_only_pdf = render_pdf_from_pages(pages_data, cfg, custom_font_path=custom_font_path, include_answer_key=False)
+    preview_page_nums = select_4_preview_pages(pages_data)
+    preview_pdf = render_pdf_from_pages(pages_data, cfg, custom_font_path=custom_font_path, page_subset=preview_page_nums, include_answer_key=False)
 
-        if st.session_state["standard_pdf_bytes"]:
-            prevs = _pdf_bytes_to_preview_images(st.session_state["standard_pdf_bytes"], max_pages=4)
-            if prevs:
-                p_cols = st.columns(min(2, len(prevs)))
-                for i, pim in enumerate(prevs):
-                    with p_cols[i % len(p_cols)]:
-                        st.image(pim, caption=f"ตัวอย่างหน้าที่ {i + 1}", use_container_width=True)
+    cover_first_3 = _render_pdf_to_png_bytes_list(ws_only_pdf, zoom=1.0, page_indices=[0, 1, 2])
+    cover_png = render_square_cover_png(cfg, pages_data, [b for _, b in cover_first_3], categories_map, size_px=1200)
 
-            dl1, dl2 = st.columns(2)
-            with dl1:
-                st.download_button(
-                    label="ดาวน์โหลดไฟล์ PDF ชุดมาตรฐาน",
-                    data=st.session_state["standard_pdf_bytes"],
-                    file_name="standard_worksheets.pdf",
-                    mime="application/pdf",
-                    type="primary",
-                )
-            with dl2:
-                zip_bytes = _build_zip_bundle(st.session_state["standard_pdf_bytes"], st.session_state["standard_pages"])
-                st.download_button(
-                    label="ดาวน์โหลดแพ็กเกจ ZIP (PDF + JSON)",
-                    data=zip_bytes,
-                    file_name="standard_worksheets_bundle.zip",
-                    mime="application/zip",
-                )
+    preview_pngs: list[tuple[int, bytes]] = []
+    if fitz:
+        doc_full = fitz.open(stream=ws_only_pdf, filetype="pdf")
+        for p_num in preview_page_nums:
+            if 1 <= p_num <= len(doc_full):
+                pix = doc_full[p_num - 1].get_pixmap(matrix=fitz.Matrix(1.3, 1.3), alpha=False)
+                preview_pngs.append((p_num, pix.tobytes("png")))
+        doc_full.close()
 
+    listing_kit = build_tpt_listing_kit(cfg, pages_data)
+    zip_bytes = build_zip_bundle(full_pdf, preview_pdf, cover_png, preview_pngs, listing_kit, int(seed))
 
-if __name__ == "__main__":
-    main()
+    st.subheader(f"📥 ดาวน์โหลดไฟล์ทั้งหมด ({len(pages_data)} หน้าใบงาน)")
+    d1, d2, d3, d4 = st.columns(4)
+    with d1:
+        st.download_button("📄 ดาวน์โหลด PDF ทั้งชุด", data=full_pdf, file_name=f"math_worksheet_seed_{seed}.pdf", mime="application/pdf", use_container_width=True)
+    with d2:
+        st.download_button("👀 พรีวิว TpT 4 หน้า (PDF)", data=preview_pdf, file_name=f"tpt_4_page_preview_seed_{seed}.pdf", mime="application/pdf", use_container_width=True)
+    with d3:
+        st.download_button("🖼️ ดาวน์โหลดปก 1:1 (PNG)", data=cover_png, file_name="cover_1x1_square.png", mime="image/png", use_container_width=True)
+    with d4:
+        st.download_button("📦 ดาวน์โหลด ZIP แพ็กเกจ TpT", data=zip_bytes, file_name=f"happy_paws_bundle_seed_{seed}.zip", mime="application/zip", use_container_width=True)
+
+    tab1, tab2, tab3, tab4 = st.tabs(
+        ["🎨 ปก 1:1 & พรีวิว 4 หน้า", "📄 พรีวิวทุกหน้า & เฉลย (แบ่งหน้าดูง่าย)", "📋 สรุปรายละเอียดรายหน้า", "🛍️ ข้อมูลลงขาย TpT"]
+    )
+    with tab1:
+        c_left, c_right = st.columns([1, 1.4])
+        with c_left:
+            st.markdown("### หน้าปก 1:1 (1200x1200 px)")
+            st.image(cover_png, use_container_width=True)
+        with c_right:
+            st.markdown("### พรีวิว 4 หน้าสำหรับ TpT")
+            if preview_pngs:
+                p_cols = st.columns(2)
+                for idx, (p_num, p_bytes) in enumerate(preview_pngs):
+                    with p_cols[idx % 2]:
+                        st.image(p_bytes, caption=f"หน้า {p_num}", use_container_width=True)
+            else:
+                st.info(f"หน้าพรีวิวที่เลือก: {preview_page_nums}")
+
+    with tab2:
+        total_pdf_pages = len(pages_data) * (2 if include_answer_key else 1)
+        per_batch = 12
+        num_batches = max(1, math.ceil(total_pdf_pages / per_batch))
+        batch_idx = st.selectbox(
+            f"เลือกช่วงหน้าพรีวิว (ทั้งหมด {total_pdf_pages} หน้า)",
+            list(range(num_batches)),
+            format_func=lambda b: f"หน้า {b * per_batch + 1} – {min((b + 1) * per_batch, total_pdf_pages)}",
+        )
+        rendered_batch = _render_pdf_to_png_bytes_list(
+            full_pdf,
+            zoom=1.15,
+            page_indices=list(range(batch_idx * per_batch, min(total_pdf_pages, (batch_idx + 1) * per_batch))),
+        )
+        if rendered_batch:
+            view_cols = st.columns(3)
+            for col_i, (pdf_pg_num, png_b) in enumerate(rendered_batch):
+                lbl = f"ใบงาน หน้า {pdf_pg_num}" if pdf_pg_num <= len(pages_data) else f"เฉลย หน้า {pdf_pg_num - len(pages_data)}"
+                with view_cols[col_i % 3]:
+                    st.image(png_b, caption=lbl, use_container_width=True)
+        else:
+            st.info("ดาวน์โหลดไฟล์ PDF เพื่อเปิดดูครบทุกหน้าครับ")
+
+    with tab3:
+        for p in pages_data:
+            st.write(f"**หน้า {p.page_num}:** {p.title} — *{p.format_kind}* ({len(p.items)} ข้อ)")
+
+    with tab4:
+        st.text_input("TpT Title", value=listing_kit["title"])
+        st.text_area("TpT Tags", value=listing_kit["tags"], height=80)
+        st.text_area("TpT Description", value=listing_kit["description"], height=260)
