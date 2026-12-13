@@ -164,8 +164,8 @@ def main():
     ensure_session_state()
     st.title("🐾 Happy Paws Worksheet & TpT Studio")
     st.caption(
-        "8.5\" × 11\" US Letter • No Prep Printable • Real-Time Frame, Font & Image Category Controls • "
-        "Grade -> Subject -> Topic Dropdowns • Overlaid Answer Key"
+        "No Prep Printable 8.5\" × 11\" Worksheets • Step-by-Step Grade → Subject → Topic Dropdowns • "
+        "Real-Time Frame, Font & Image Category Controls • Overlaid Answer Key"
     )
 
     gh_token, gh_repo, gh_branch = get_github_secrets()
@@ -184,60 +184,57 @@ def main():
         else:
             st.warning("ยังไม่ได้ตั้ง `[github] token` ใน Secrets")
 
-        # 1 -> 2 -> 3 Dropdown hierarchy
-        st.header("1. เลือกช่วงชั้น")
+        st.header("สร้างชุดใบงานตามลำดับ")
+        # ๑. เลือกช่วงชั้น
         grade_level = st.selectbox(
-            "ช่วงชั้น (Pre-K – Grade 3)",
+            "๑. เลือกช่วงชั้น (Pre-K – Grade 3)",
             list(wg.GRADE_LEVELS.keys()),
             index=1,
         )
 
-        st.header("2. เลือกวิชา")
-        subject_keys = list(wg.SUBJECTS.keys())
-        chosen_subject = st.selectbox(
-            "วิชา",
-            options=subject_keys,
-            index=0,
-            format_func=lambda s: wg.SUBJECTS[s],
-        )
-
-        st.header("3. เลือกหัวข้อ (ดรอปดาวน์)")
-        subject_topic_keys = wg.get_topics_by_subject(chosen_subject)
-        topic_mode = st.selectbox(
-            "โหมดการเลือกหัวข้อ",
-            options=[
-                "Single Topic (Varied Layouts)",
-                "Mix Multiple Topics in Subject",
-            ],
+        # ๒. เลือกวิชา
+        subject_options = ["All Subjects (Mix & Match)"] + list(wg.SUBJECT_TOPICS.keys())
+        subject_choice = st.selectbox(
+            "๒. เลือกวิชา",
+            subject_options,
             index=0,
         )
 
-        if topic_mode == "Single Topic (Varied Layouts)":
-            single_topic = st.selectbox(
-                "เลือกหัวข้อเดียว (สร้างรูปแบบและโจทย์หลากหลายไม่ซ้ำ)",
-                options=subject_topic_keys,
-                index=0,
-                format_func=lambda k: wg.TOPICS[k][1],
+        # ๓. เลือกหัวข้อ (ดรอปดาวน์) — รองรับมิกซ์ทุกหัวข้อในวิชา หรือเลือกเจาะจงทีละหัวข้อ
+        subj_topic_map = wg.get_topics_for_subject(subject_choice)
+        topic_dropdown_keys = ["ALL_IN_SUBJECT"] + list(subj_topic_map.keys())
+        topic_choice = st.selectbox(
+            "๓. เลือกหัวข้อ (มิกซ์รวมได้ หรือเลือกหัวข้อเดียว)",
+            options=topic_dropdown_keys,
+            index=0,
+            format_func=lambda k: (
+                f"มิกซ์ทุกหัวข้อใน {subject_choice} (Mix All)"
+                if k == "ALL_IN_SUBJECT"
+                else subj_topic_map[k][0]
+            ),
+        )
+
+        if topic_choice == "ALL_IN_SUBJECT":
+            active_topics_list = list(subj_topic_map.keys())
+            mix_extra = st.multiselect(
+                "ปรับแต่งหัวข้อที่มิกซ์รวมกันเพิ่มเติม (เลือกได้ตามต้องการ)",
+                options=list(wg.TOPICS.keys()),
+                default=active_topics_list,
+                format_func=lambda k: wg.TOPICS[k][0],
             )
-            selected_topics = [single_topic]
+            selected_topics = mix_extra or active_topics_list
         else:
-            selected_topics = st.multiselect(
-                "มิกซ์หลายหัวข้อในวิชานี้รวมกัน",
-                options=subject_topic_keys,
-                default=subject_topic_keys,
-                format_func=lambda k: wg.TOPICS[k][1],
-            )
-            if not selected_topics:
-                selected_topics = [subject_topic_keys[0]]
+            selected_topics = [topic_choice]
 
         difficulty = st.selectbox("ระดับความยาก", list(wg.DIFFICULTY_PROFILES.keys()), index=1)
-        topic_order_mode = st.selectbox("การเรียงลำดับหน้า", ["Mixed / Varied", "Grouped by Topic"], index=0)
+        topic_order_mode = st.selectbox("การเรียงลำดับหน้า", ["Varied Every Page", "Grouped by Topic"], index=0)
         include_answer_key = st.checkbox("แนบหน้าเฉลยทับบนหน้าโจทย์ (Answer Key)", value=True)
+
         total_pages = st.slider("จำนวนหน้าใบงาน (8.5×11 in)", min_value=5, max_value=30, value=25, step=1)
         seed = st.number_input("Seed (เปลี่ยนเลขเพื่อสุ่มชุดใหม่)", min_value=1, max_value=9999999, value=2026)
 
         st.divider()
-        st.header("4. คลังภาพตามหมวดหมู่ (GitHub)")
+        st.header("คลังภาพและฟอนต์ (GitHub)")
         selected_categories = st.multiselect(
             "หมวดหมู่ภาพเริ่มต้น",
             options=all_cat_names,
@@ -266,8 +263,6 @@ def main():
             st.session_state["last_upload_report"] = reports
             st.rerun()
 
-        st.divider()
-        st.header("5. ฟอนต์ (.ttf)")
         uploaded_font = st.file_uploader("เลือกไฟล์ฟอนต์ (.ttf)", type=["ttf"], accept_multiple_files=False)
         if uploaded_font is not None and st.button("🔤 บันทึกฟอนต์ & ส่งขึ้น GitHub", use_container_width=True):
             font_dir = wg.APP_DIR / "_session_fonts"
@@ -288,10 +283,10 @@ def main():
 
     cfg = wg.WorksheetConfig(
         grade_level=grade_level,
-        subject=chosen_subject,
-        topic_mode=topic_mode,
-        selected_topics=selected_topics,
+        subject=subject_choice,
+        topic_choice=topic_choice,
         difficulty=difficulty,
+        selected_topics=selected_topics,
         selected_categories=selected_categories,
         total_pages=int(total_pages),
         seed=int(seed),
@@ -302,7 +297,7 @@ def main():
     )
 
     if "pages_data" not in st.session_state or generate_clicked:
-        with st.spinner("กำลังสร้างใบงาน 8.5×11 นิ้ว หน้าปก 1:1 และชุด 4-Page Preview..."):
+        with st.spinner("กำลังสร้างใบงาน 8.5×11 นิ้ว หน้าปก No Prep Printable และชุด 4-Page Preview..."):
             merged = get_merged_categories()
             pages = wg.generate_packet_data(cfg, merged)
             rebuild_exports_from_pages(pages, cfg, merged)
@@ -381,7 +376,7 @@ def main():
         st.download_button(
             "📥 ดาวน์โหลดใบงานเต็ม (8.5×11 PDF)",
             data=b["full_pdf"],
-            file_name=f"no_prep_printable_seed_{seed}.pdf",
+            file_name=f"no_prep_printable_worksheet_8.5x11_seed_{seed}.pdf",
             mime="application/pdf",
             type="primary",
             use_container_width=True,
@@ -407,7 +402,7 @@ def main():
 
     tab1, tab2, tab3, tab4 = st.tabs([
         "📘 หน้าใบงานจริง & เฉลย (8.5×11 in)",
-        "🖼️ หน้าปก 1:1 (Square Cover)",
+        "🖼️ หน้าปก 1:1 (No Prep Printable)",
         "⭐ 4-Page TpT Preview (PDF & PNG)",
         "🏷️ ข้อมูลโพสขาย TpT",
     ])
@@ -489,12 +484,12 @@ def main():
     with tab2:
         c_img, c_btn = st.columns([2, 1])
         with c_img:
-            st.image(b["cover_png"], caption="1:1 Square Cover (1200×1200 px) • No Prep Printable", use_container_width=True)
+            st.image(b["cover_png"], caption="1:1 Square Cover — No Prep Printable (1200×1200 px)", use_container_width=True)
         with c_btn:
             st.download_button(
                 "🖼️ ดาวน์โหลดหน้าปก 1:1 (PNG)",
                 data=b["cover_png"],
-                file_name=f"cover_1x1_seed_{seed}.png",
+                file_name=f"cover_1x1_no_prep_printable_seed_{seed}.png",
                 mime="image/png",
                 type="primary",
                 use_container_width=True,
