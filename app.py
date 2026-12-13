@@ -20,14 +20,12 @@ from worksheet_generator import (
     DIFFICULTY_PROFILES,
     FRAME_OPTIONS,
     GRADE_LEVELS,
-    TPT_10_FONTS,
     WorksheetConfig,
     apply_real_patch_to_pages,
     build_tpt_listing_kit,
     build_zip_bundle,
     deduplicate_packet_items,
     discover_available_fonts,
-    ensure_tpt_10_fonts_ready,
     generate_packet_data,
     get_topics_for_grade,
     rebind_page_to_categories,
@@ -50,6 +48,102 @@ st.set_page_config(
 
 UPLOAD_TEMP_DIR = Path(tempfile.gettempdir()) / "happy_paws_uploads"
 UPLOAD_TEMP_DIR.mkdir(parents=True, exist_ok=True)
+
+FONT_CACHE_DIR = Path(tempfile.gettempdir()) / "happy_paws_tpt_fonts"
+FONT_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+
+# 10 ฟอนต์ยอดนิยมสำหรับใบงาน TpT (โหลดออนไลน์จาก Google Fonts อัตโนมัติ)
+TPT_10_FONTS: list[tuple[str, str]] = [
+    ("✨ Fredoka (TpT Cute Rounded)", "Fredoka:wght@600"),
+    ("✨ Baloo 2 (TpT Playful Kids)", "Baloo+2:wght@600"),
+    ("✨ Nunito (TpT Friendly Clean)", "Nunito:wght@700"),
+    ("✨ Quicksand (TpT Soft Modern)", "Quicksand:wght@700"),
+    ("✨ Patrick Hand (TpT Handwriting)", "Patrick+Hand"),
+    ("✨ Comfortaa (TpT Bubble Round)", "Comfortaa:wght@700"),
+    ("✨ Indie Flower (TpT Sketchy Fun)", "Indie+Flower"),
+    ("✨ Caveat (TpT Marker Note)", "Caveat:wght@700"),
+    ("✨ Chewy (TpT Bold Cartoon)", "Chewy"),
+    ("✨ Gloria Hallelujah (TpT Classroom)", "Gloria+Hallelujah"),
+]
+
+
+def _download_tpt_font_ttf(label: str, css_family: str) -> Path | None:
+    try:
+        safe_stem = re.sub(r"[^A-Za-z0-9_-]+", "_", label).strip("_") or "tpt_font"
+        dest = FONT_CACHE_DIR / f"{safe_stem}.ttf"
+        if dest.exists() and dest.stat().st_size > 8000:
+            return dest
+
+        css_url = f"https://fonts.googleapis.com/css2?family={css_family}&display=swap"
+        req = urllib.request.Request(
+            css_url,
+            headers={
+                "User-Agent": "Mozilla/5.0 (Windows NT 6.1; WOW64; rv:40.0) Gecko/20100101 Firefox/40.0"
+            },
+        )
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            css_text = resp.read().decode("utf-8", errors="ignore")
+
+        ttf_url = None
+        for line in css_text.splitlines():
+            if "src:" in line and "https://fonts.gstatic.com/" in line:
+                start = line.find("https://fonts.gstatic.com/")
+                end = line.find(")", start)
+                if start != -1 and end != -1:
+                    cand = line[start:end].strip("'\"")
+                    if cand:
+                        ttf_url = cand
+                        break
+
+        if not ttf_url:
+            return None
+
+        f_req = urllib.request.Request(ttf_url, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(f_req, timeout=10) as f_resp:
+            content = f_resp.read()
+        if len(content) > 8000:
+            dest.write_bytes(content)
+            return dest
+    except Exception:
+        return None
+    return None
+
+
+@st.cache_data(show_spinner=False)
+def _prepare_tpt_10_fonts_cached() -> dict[str, str]:
+    ready: dict[str, str] = {}
+    local_fonts = discover_available_fonts()
+    local_norm = {
+        re.sub(r"[^a-z0-9]+", "", k.lower()): v
+        for k, v in local_fonts.items()
+    }
+    for label, css_fam in TPT_10_FONTS:
+        fam_key = re.sub(r"[^a-z0-9]+", "", css_fam.split(":")[0].lower())
+        matched = None
+        for nk, npath in local_norm.items():
+            if fam_key and fam_key in nk and Path(npath).exists():
+                matched = npath
+                break
+        if matched:
+            ready[label] = matched
+            continue
+        dl = _download_tpt_font_ttf(label, css_fam)
+        if dl and dl.exists():
+            ready[label] = str(dl)
+    return ready
+
+
+def _resolve_font_override(font_choice: str, custom_font_path: Path | None, tpt_ready_map: dict[str, str]) -> Path | None:
+    if custom_font_path and Path(custom_font_path).exists():
+        return Path(custom_font_path)
+    if font_choice in tpt_ready_map and Path(tpt_ready_map[font_choice]).exists():
+        return Path(tpt_ready_map[font_choice])
+    for lbl, css_fam in TPT_10_FONTS:
+        if lbl == font_choice:
+            dl = _download_tpt_font_ttf(lbl, css_fam)
+            if dl and dl.exists():
+                return dl
+    return None
 
 
 def _github_raw_url(repo: str, branch: str, rel_path: str) -> str:
@@ -148,7 +242,7 @@ def _build_safe_config(**kwargs) -> WorksheetConfig:
 def _build_standard_artifacts(
     pages_data: list,
     cfg: WorksheetConfig,
-    custom_font_path: Path | None,
+    effective_font_path: Path | None,
     include_answer_key: bool,
     categories_map: dict[str, list[Path]],
     seed_val: int,
@@ -158,20 +252,20 @@ def _build_standard_artifacts(
     full_pdf = render_pdf_from_pages(
         pages_data,
         cfg,
-        custom_font_path=custom_font_path,
+        custom_font_path=effective_font_path,
         include_answer_key=include_answer_key,
     )
     ws_only_pdf = render_pdf_from_pages(
         pages_data,
         cfg,
-        custom_font_path=custom_font_path,
+        custom_font_path=effective_font_path,
         include_answer_key=False,
     )
     preview_page_nums = select_4_preview_pages(pages_data)
     preview_pdf = render_pdf_from_pages(
         pages_data,
         cfg,
-        custom_font_path=custom_font_path,
+        custom_font_path=effective_font_path,
         page_subset=preview_page_nums,
         include_answer_key=False,
     )
@@ -210,7 +304,6 @@ def _build_standard_artifacts(
 
 
 def _count_duplicate_issues(pages: list) -> tuple[int, int]:
-    """นับจำนวนข้อที่ซ้ำภายในหน้าเดียวกัน และจำนวนข้อที่ซ้ำข้ามหน้าทั้งชุด"""
     within_page_dups = 0
     cross_page_dups = 0
     seen_all: set[str] = set()
@@ -388,8 +481,7 @@ with st.sidebar:
     include_answer_key = st.checkbox("รวมหน้าเฉลย (Answer Key Overlay)", value=True)
 
 
-# รวม 10 ฟอนต์ TpT ออนไลน์ + ฟอนต์ในเครื่อง/อัปโหลด
-tpt_10_map = ensure_tpt_10_fonts_ready()
+tpt_10_map = _prepare_tpt_10_fonts_cached()
 other_fonts_map = discover_available_fonts(extra_font_path=custom_font_path)
 combined_font_names: list[str] = []
 for lbl, _ in TPT_10_FONTS:
@@ -405,6 +497,8 @@ current_font_choice = st.session_state["active_font_choice"]
 if current_font_choice not in combined_font_names:
     current_font_choice = combined_font_names[0]
     st.session_state["active_font_choice"] = current_font_choice
+
+effective_font_path = _resolve_font_override(current_font_choice, custom_font_path, tpt_10_map)
 
 cfg = _build_safe_config(
     grade_level=grade_level,
@@ -432,7 +526,7 @@ cfg_key = (
 
 if "std_pages_data" not in st.session_state or st.session_state.get("std_last_cfg_key") != cfg_key:
     fresh_pages = generate_packet_data(cfg, categories_map)
-    fresh_pages, _ = deduplicate_packet_items(fresh_pages, cfg, categories_map, seed_val=int(seed), strict_cross_page=True)
+    fresh_pages, _ = deduplicate_packet_items(fresh_pages, cfg, categories_map, seed_val=int(seed))
     st.session_state["std_pages_data"] = fresh_pages
     st.session_state["std_last_cfg_key"] = cfg_key
     st.session_state["dedup_status_msg"] = ""
@@ -466,7 +560,6 @@ listing_plan: ListingDesignPlan = st.session_state["listing_plan"]
 
 
 def _gemini_guided_seed_and_dedup(current_pages: list) -> tuple[list, int, str]:
-    """ใช้ Gemini ช่วยแนะนำทิศทาง/seed หรือตรวจชุดโจทย์เมื่อเชื่อมต่อแล้ว และรันระบบแก้ซ้ำจนไม่เหลือซ้ำ"""
     seed_offset = 0
     gemini_note = ""
     conn = st.session_state.get("gemini_conn_state", {})
@@ -499,27 +592,11 @@ def _gemini_guided_seed_and_dedup(current_pages: list) -> tuple[list, int, str]:
             cfg,
             categories_map,
             seed_val=int(seed) + seed_offset + pass_i * 37,
-            strict_cross_page=True,
         )
         total_changed += chg
         w_dup, c_dup = _count_duplicate_issues(pgs)
         if w_dup == 0 and c_dup == 0:
             break
-
-    # หากยังเหลือซ้ำข้ามหน้า ให้รันโหมดแก้ซ้ำในหน้าเดียวกันเป็นด่านสุดท้าย
-    w_dup_final, c_dup_final = _count_duplicate_issues(pgs)
-    if w_dup_final > 0:
-        for pass_j in range(4):
-            pgs, chg2 = deduplicate_packet_items(
-                pgs,
-                cfg,
-                categories_map,
-                seed_val=int(seed) + 9000 + pass_j * 19,
-                strict_cross_page=False,
-            )
-            total_changed += chg2
-            if _count_duplicate_issues(pgs)[0] == 0:
-                break
 
     w_after, c_after = _count_duplicate_issues(pgs)
     summary = (
@@ -553,7 +630,7 @@ with col_a1:
             cfg.topic_order_mode,
         )
         fresh = generate_packet_data(cfg, categories_map)
-        fresh, _ = deduplicate_packet_items(fresh, cfg, categories_map, seed_val=next_seed, strict_cross_page=True)
+        fresh, _ = deduplicate_packet_items(fresh, cfg, categories_map, seed_val=next_seed)
         st.session_state["std_pages_data"] = fresh
         st.session_state["std_last_cfg_key"] = new_cfg_key
         st.session_state["dedup_status_msg"] = ""
@@ -644,7 +721,7 @@ art_cache_key = (
     cfg_key,
     cfg.frame_style,
     cfg.font_choice,
-    str(custom_font_path),
+    str(effective_font_path),
     cfg.include_answer_key,
     len(pages_data),
     tuple((p.title, p.instruction, p.layout_id, p.accent_hex, len(p.items)) for p in pages_data),
@@ -663,7 +740,7 @@ if st.session_state.get("std_art_cache_key") != art_cache_key:
     st.session_state["std_artifacts"] = _build_standard_artifacts(
         pages_data=pages_data,
         cfg=cfg,
-        custom_font_path=custom_font_path,
+        effective_font_path=effective_font_path,
         include_answer_key=include_answer_key,
         categories_map=categories_map,
         seed_val=int(seed),
