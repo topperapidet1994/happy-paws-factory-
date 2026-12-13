@@ -302,8 +302,281 @@ def _number_range(cfg: WorksheetConfig) -> tuple[int, int]:
     g = GRADE_LEVELS.get(cfg.grade_level, GRADE_LEVELS["Kindergarten (Ages 5-6)"])
     d = DIFFICULTY_PROFILES.get(cfg.difficulty, DIFFICULTY_PROFILES["Medium"])
     low = g["min_n"]
-    high = max(low + 3, int(g["max_n"] * d["scale"]))
+    if cfg.difficulty == "Easy":
+        high = max(low + 2, int(round(g["max_n"] * d["scale"])))
+    elif cfg.difficulty == "Challenge":
+        high = max(low + 4, int(round(g["max_n"] * d["scale"])))
+    else:
+        high = max(low + 3, int(g["max_n"] * d["scale"]))
     return low, min(25, high)
+
+
+def _row_count_for_grade_and_diff(
+    cfg: WorksheetConfig,
+    default_even: int = 4,
+    default_odd: int = 5,
+    variant_index: int = 0,
+) -> int:
+    grade_tag = GRADE_LEVELS.get(cfg.grade_level, GRADE_LEVELS["Kindergarten (Ages 5-6)"])["grade_tag"]
+    if grade_tag == "Pre-K" or cfg.difficulty == "Easy":
+        return 3 if (variant_index % 2 == 0) else 4
+    if cfg.difficulty == "Challenge" or grade_tag in ("Grade 2", "Grade 3"):
+        return 5 if (variant_index % 2 == 0) else 6
+    return default_even if (variant_index % 2 == 0) else default_odd
+
+
+def _subject_title_and_inst(topic: str, cfg: WorksheetConfig, rng: random.Random) -> tuple[str, str]:
+    base_title, base_inst = TOPICS[topic]
+    grade_tag = GRADE_LEVELS.get(cfg.grade_level, GRADE_LEVELS["Kindergarten (Ages 5-6)"])["grade_tag"]
+    subj = cfg.subject
+
+    if subj == "Science" or topic.startswith("science_"):
+        if topic == "science_habitat":
+            prompts = [
+                f"Science Lab ({grade_tag}): Observe each group and record the specimen count.",
+                f"Nature Observation ({grade_tag}): Count the organisms in each group carefully.",
+            ]
+            return f"Science: {base_title}", rng.choice(prompts)
+        if topic == "science_compare":
+            return (
+                f"Science: {base_title}",
+                f"Compare specimen counts ({grade_tag}): write >, <, or = in the center box.",
+            )
+        if topic == "science_match":
+            return (
+                f"Science: {base_title}",
+                f"Match each specimen group on the left to its count ({grade_tag}).",
+            )
+        if topic == "science_pattern":
+            return (
+                f"Science: {base_title}",
+                f"Observe the repeating nature cycle ({grade_tag}) and circle A, B, or C.",
+            )
+
+    if subj == "SEL & Life Skills" or topic.startswith("sel_"):
+        if topic == "sel_feelings":
+            return (
+                f"SEL: {base_title}",
+                f"Check-in count ({grade_tag}): count each feeling/mood set and write the number.",
+            )
+        if topic == "sel_compare":
+            return (
+                f"SEL: {base_title}",
+                f"Compare habit sets ({grade_tag}): write >, <, or = in the middle box.",
+            )
+        if topic == "sel_pattern":
+            return (
+                f"SEL: {base_title}",
+                f"Routine sequence ({grade_tag}): circle A, B, or C that comes next.",
+            )
+        if topic == "sel_value":
+            return (
+                f"SEL: {base_title}",
+                f"Habit points ({grade_tag}): use the key at the top to solve each box.",
+            )
+
+    return base_title, base_inst
+
+
+def generate_single_page_data(
+    page_num: int,
+    topic: str,
+    cfg: WorksheetConfig,
+    pool: list[Path],
+    rng: random.Random,
+    variant_index: int = 0,
+) -> PageData:
+    chosen_title_base, chosen_inst = _subject_title_and_inst(topic, cfg, rng)
+    accent, tint = PALETTES[(page_num - 1 + variant_index + rng.randint(0, 3)) % len(PALETTES)]
+    badge = pick_unique_sources(1, rng, pool)[0]
+    low, high = _number_range(cfg)
+    layout_id = page_num * 3 + variant_index + rng.randint(0, 5)
+
+    title_variants = [
+        chosen_title_base,
+        f"{chosen_title_base} - Set {variant_index + 1}",
+        f"{chosen_title_base} (Practice {page_num})",
+        f"{chosen_title_base} - {cfg.difficulty}",
+    ]
+    chosen_title = title_variants[variant_index % len(title_variants)] if variant_index > 0 else chosen_title_base
+
+    page = PageData(
+        page_num=page_num,
+        topic=topic,
+        title=chosen_title,
+        instruction=chosen_inst,
+        layout_id=layout_id,
+        accent_hex=accent,
+        tint_hex=tint,
+        badge_src=badge,
+    )
+
+    if topic in ("counting", "science_habitat", "sel_feelings"):
+        if cfg.difficulty == "Easy":
+            grid_shapes = [(2, 2), (2, 3), (1, 4)]
+        elif cfg.difficulty == "Challenge":
+            grid_shapes = [(3, 3), (3, 4), (4, 3)]
+        else:
+            grid_shapes = [(3, 3), (2, 4), (2, 3), (3, 2)]
+        rows, cols = grid_shapes[(page_num + variant_index) % len(grid_shapes)]
+        n = rows * cols
+        srcs = pick_unique_sources(n, rng, pool)
+        page.extra = {"rows": rows, "cols": cols}
+        used_counts: list[int] = []
+        for i in range(n):
+            cnt = rng.randint(low, high)
+            if cnt in used_counts and (high - low + 1) >= n:
+                candidates = [k for k in range(low, high + 1) if k not in used_counts]
+                if candidates:
+                    cnt = rng.choice(candidates)
+            used_counts.append(cnt)
+            ans_str = f"{cnt}" if topic == "counting" else f"{cnt} ({srcs[i][0].replace('_', ' ')})"
+            page.items.append({"idx": i + 1, "src": srcs[i], "count": cnt, "answer": ans_str[:10]})
+
+    elif topic in ("comparing", "science_compare", "sel_compare"):
+        rows = _row_count_for_grade_and_diff(cfg, default_even=4, default_odd=5, variant_index=page_num + variant_index)
+        srcs = pick_unique_sources(rows * 2, rng, pool)
+        for i in range(rows):
+            ln = rng.randint(low, high)
+            rn = rng.randint(low, high)
+            if cfg.difficulty == "Easy" and ln == rn:
+                rn = min(25, ln + 1)
+            elif cfg.difficulty == "Challenge" and i == rows - 1:
+                rn = ln
+            elif i == 0 and ln == rn:
+                rn = min(25, ln + 1)
+            sym = ">" if ln > rn else ("<" if ln < rn else "=")
+            page.items.append({
+                "idx": i + 1,
+                "left_src": srcs[2 * i],
+                "right_src": srcs[2 * i + 1],
+                "left_n": ln,
+                "right_n": rn,
+                "answer": sym,
+            })
+
+    elif topic in ("matching", "science_match"):
+        rows = _row_count_for_grade_and_diff(cfg, default_even=4, default_odd=5, variant_index=page_num + variant_index + 1)
+        srcs = pick_unique_sources(rows, rng, pool)
+        pool_nums = list(range(low, max(high, low + rows + 2) + 1))
+        true_nums = rng.sample(pool_nums, min(rows, len(pool_nums)))
+        right_nums = list(true_nums)
+        rng.shuffle(right_nums)
+        page.extra = {"right_nums": right_nums}
+        for i in range(rows):
+            page.items.append({
+                "idx": i + 1,
+                "src": srcs[i],
+                "count": true_nums[i],
+                "answer": str(true_nums[i]),
+            })
+
+    elif topic == "greater_less":
+        rows = _row_count_for_grade_and_diff(cfg, default_even=4, default_odd=5, variant_index=page_num + variant_index)
+        srcs = pick_unique_sources(rows * 2, rng, pool)
+        ask_greater = ((page_num + variant_index) % 2 == 0)
+        page.extra = {"ask_greater": ask_greater}
+        for i in range(rows):
+            a, b = rng.sample(range(low, max(high, low + 4) + 1), 2)
+            ans = max(a, b) if ask_greater else min(a, b)
+            page.items.append({
+                "idx": i + 1,
+                "left_src": srcs[2 * i],
+                "right_src": srcs[2 * i + 1],
+                "left_n": a,
+                "right_n": b,
+                "answer": str(ans),
+            })
+
+    elif topic == "addition":
+        g = GRADE_LEVELS.get(cfg.grade_level, GRADE_LEVELS["Kindergarten (Ages 5-6)"])
+        d = DIFFICULTY_PROFILES.get(cfg.difficulty, DIFFICULTY_PROFILES["Medium"])
+        max_sum = min(25, max(4, int(round(g["max_add"] * d["scale"]))))
+        rows = _row_count_for_grade_and_diff(cfg, default_even=4, default_odd=5, variant_index=page_num + variant_index + 1)
+        srcs = pick_unique_sources(rows * 2, rng, pool)
+        for i in range(rows):
+            a = rng.randint(1, max(2, max_sum // 2))
+            b = rng.randint(1, max(2, max_sum - a))
+            page.items.append({
+                "idx": i + 1,
+                "left_src": srcs[2 * i],
+                "right_src": srcs[2 * i + 1],
+                "left_n": a,
+                "right_n": b,
+                "answer": str(a + b),
+            })
+
+    elif topic == "subtraction":
+        rows = _row_count_for_grade_and_diff(cfg, default_even=4, default_odd=5, variant_index=page_num + variant_index + 1)
+        srcs = pick_unique_sources(rows * 2, rng, pool)
+        for i in range(rows):
+            total = rng.randint(max(3, low + 1), max(4, high))
+            take = rng.randint(1, max(1, total - 1))
+            page.items.append({
+                "idx": i + 1,
+                "left_src": srcs[2 * i],
+                "right_src": srcs[2 * i + 1],
+                "left_n": total,
+                "right_n": take,
+                "answer": str(total - take),
+            })
+
+    elif topic in ("pattern", "science_pattern", "sel_pattern"):
+        rows = _row_count_for_grade_and_diff(cfg, default_even=4, default_odd=5, variant_index=page_num + variant_index + 1)
+        srcs = pick_unique_sources(rows * 3, rng, pool)
+        labels = ["A", "B", "C"]
+        for i in range(rows):
+            a, b, c_dist = srcs[3 * i], srcs[3 * i + 1], srcs[3 * i + 2]
+            if cfg.difficulty == "Easy":
+                pattern_type = 0
+            elif cfg.difficulty == "Challenge":
+                pattern_type = (i + variant_index + 1) % 3
+            else:
+                pattern_type = (i + variant_index) % 3
+
+            if pattern_type == 0:
+                seq, correct = [a, b, a, b], a
+            elif pattern_type == 1:
+                seq, correct = [a, a, b, a], a
+            else:
+                seq, correct = [a, b, b, a], b
+
+            choices = [a, b, c_dist]
+            rng.shuffle(choices)
+            correct_idx = choices.index(correct)
+            correct_label = labels[correct_idx]
+            page.items.append({
+                "idx": i + 1,
+                "seq": seq,
+                "choices": choices,
+                "correct_idx": correct_idx,
+                "answer": f"{correct_label} ({correct[0]})",
+            })
+
+    else:
+        srcs = pick_unique_sources(3, rng, pool)
+        max_val = 5 if cfg.difficulty == "Easy" else (10 if cfg.difficulty == "Challenge" else 7)
+        vals = rng.sample(range(1, max(4, max_val + 1)), 3)
+        legend = [{"src": srcs[k], "val": vals[k]} for k in range(3)]
+        page.extra = {"legend": legend}
+        num_q = 4 if cfg.difficulty == "Easy" else 6
+        for idx in range(num_q):
+            l1 = legend[(idx + variant_index) % 3]
+            l2 = legend[(idx + variant_index + 1) % 3]
+            is_add = True if cfg.difficulty == "Easy" else ((idx + variant_index) % 2 == 0)
+            if not is_add and l1["val"] < l2["val"]:
+                l1, l2 = l2, l1
+            ans = (l1["val"] + l2["val"]) if is_add else (l1["val"] - l2["val"])
+            page.items.append({
+                "idx": idx + 1,
+                "left_src": l1["src"],
+                "right_src": l2["src"],
+                "op": "+" if is_add else "-",
+                "answer": str(ans),
+            })
+
+    return page
+
 
 
 def generate_single_page_data(
