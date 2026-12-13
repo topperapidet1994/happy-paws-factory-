@@ -24,6 +24,7 @@ from worksheet_generator import (
     apply_real_patch_to_pages,
     build_tpt_listing_kit,
     build_zip_bundle,
+    deduplicate_packet_items,
     discover_available_fonts,
     generate_packet_data,
     get_topics_for_grade,
@@ -219,7 +220,7 @@ def _build_standard_artifacts(
 st.title("🐾 Happy Paws Learning — Worksheet Studio")
 st.caption(
     '8.5" x 11" US Letter • แก้ฟอนต์/กรอบ/หน้าใบงานแบบเรียลไทม์ • Gemini ช่วยออกแบบปก & รายละเอียดมาตรฐาน • '
-    "เชื่อมต่อ Gemini ครั้งเดียวไม่ต้องเชื่อมซ้ำ + ระบบตรวจความถูกต้อง"
+    "เชื่อมต่อ Gemini ครั้งเดียวไม่ต้องเชื่อมซ้ำ + ระบบตรวจความถูกต้อง & แก้โจทย์ซ้ำ"
 )
 
 if "std_seed_val" not in st.session_state:
@@ -231,6 +232,8 @@ if "gemini_conn_state" not in st.session_state:
         "model": "gemini-2.5-flash",
         "message": "ยังไม่เชื่อมต่อ Gemini API",
     }
+if "dedup_status_msg" not in st.session_state:
+    st.session_state["dedup_status_msg"] = ""
 
 secret_gemini_key = _get_secret("GEMINI_API_KEY", "")
 initial_key_input = st.session_state["gemini_conn_state"]["api_key"] or secret_gemini_key
@@ -274,7 +277,7 @@ with st.sidebar:
             st.rerun()
 
     st.divider()
-    st.header("2. รูปภาพโจทย์ & ฟอนต์ (.ttf)")
+    st.header("2. รูปภาพโจทย์ & อัปโหลดฟอนต์ (.ttf)")
     uploaded_imgs = st.file_uploader(
         "อัปโหลดรูปภาพโจทย์เพิ่มเติม",
         type=["png", "jpg", "jpeg", "webp"],
@@ -322,7 +325,6 @@ with st.sidebar:
 
     avail_fonts = discover_available_fonts(extra_font_path=custom_font_path)
     font_names = ["Auto (Default)"] + list(avail_fonts.keys())
-    font_choice = st.selectbox("ฟอนต์หัวข้อ (.ttf)", font_names, index=0, key="font_dropdown_main")
 
     st.divider()
     st.header("3. ตั้งค่าชุดใบงาน")
@@ -351,7 +353,10 @@ with st.sidebar:
     else:
         selected_topics = all_t_keys
 
+    # กรอบอยู่ก่อน แล้วตามด้วยดรอบดาวน์ฟอนต์น่ารักๆ ทันที
     frame_style = st.selectbox("สไตล์กรอบ (Frame Style)", list(FRAME_OPTIONS.keys()), index=0, key="frame_dropdown_main")
+    font_choice = st.selectbox("ฟอนต์หัวข้อ (.ttf)", font_names, index=0, key="font_dropdown_after_frame")
+
     difficulty = st.selectbox("ระดับความยาก (Difficulty)", list(DIFFICULTY_PROFILES.keys()), index=1)
     total_pages = st.slider("จำนวนหน้าใบงาน (สูงสุด 100 หน้า)", min_value=1, max_value=100, value=25)
     seed = st.number_input(
@@ -393,6 +398,7 @@ cfg_key = (
 if "std_pages_data" not in st.session_state or st.session_state.get("std_last_cfg_key") != cfg_key:
     st.session_state["std_pages_data"] = generate_packet_data(cfg, categories_map)
     st.session_state["std_last_cfg_key"] = cfg_key
+    st.session_state["dedup_status_msg"] = ""
     st.session_state.pop("std_art_cache_key", None)
 
 pages_data = st.session_state["std_pages_data"]
@@ -422,6 +428,25 @@ cover_plan: CoverDesignPlan = st.session_state["cover_plan"]
 listing_plan: ListingDesignPlan = st.session_state["listing_plan"]
 
 
+def _run_one_click_dedup():
+    current_pgs = st.session_state["std_pages_data"]
+    total_changed = 0
+    for _ in range(4):
+        current_pgs, chg = deduplicate_packet_items(current_pgs, cfg, categories_map, seed_val=int(seed) + total_changed)
+        total_changed += chg
+        chk = verify_worksheet_packet(current_pgs)
+        if not chk.warnings:
+            break
+    st.session_state["std_pages_data"] = current_pgs
+    st.session_state.pop("std_art_cache_key", None)
+    after_chk = verify_worksheet_packet(current_pgs)
+    rem_w = len(after_chk.warnings)
+    if rem_w == 0:
+        st.session_state["dedup_status_msg"] = f"เปลี่ยนโจทย์ซ้ำแล้ว {total_changed} ข้อ — ไม่เหลือโจทย์ซ้ำในหน้าเดียวกันแล้ว!"
+    else:
+        st.session_state["dedup_status_msg"] = f"เปลี่ยนโจทย์ซ้ำแล้ว {total_changed} ข้อ (เหลือข้อสังเกต {rem_w} รายการ)"
+
+
 col_a1, col_a2, col_a3 = st.columns([1.1, 1.1, 2.2])
 with col_a1:
     if st.button("🎲 สร้างชุดโจทย์ใหม่ทั้งหมด", use_container_width=True):
@@ -439,6 +464,7 @@ with col_a1:
         )
         st.session_state["std_pages_data"] = generate_packet_data(cfg, categories_map)
         st.session_state["std_last_cfg_key"] = new_cfg_key
+        st.session_state["dedup_status_msg"] = ""
         st.session_state.pop("std_art_cache_key", None)
         st.rerun()
 
@@ -452,7 +478,17 @@ with col_a2:
         st.rerun()
 
 with col_a3:
-    with st.expander("✏️ แก้ไขหน้าใบงาน / กรอบ / โจทย์ แบบเรียลไทม์"):
+    with st.expander("✏️ แก้ไขหน้าใบงาน / กรอบ / ฟอนต์ / โจทย์ แบบเรียลไทม์"):
+        col_f1, col_f2 = st.columns(2)
+        with col_f1:
+            st.caption(f"กรอบปัจจุบัน: **{cfg.frame_style}**")
+        with col_f2:
+            rt_font = st.selectbox("เปลี่ยนฟอนต์ด่วน (เรียลไทม์)", font_names, index=font_names.index(font_choice) if font_choice in font_names else 0, key="rt_font_select")
+            if rt_font != font_choice:
+                cfg.font_choice = rt_font
+                font_choice = rt_font
+                st.session_state.pop("std_art_cache_key", None)
+
         p_target = st.number_input("เลือกหน้าใบงาน", min_value=1, max_value=len(pages_data), value=1, key="rt_page_num")
         current_pg = pages_data[int(p_target) - 1]
         st.caption(f"หน้า {int(p_target)} ปัจจุบัน: **{current_pg.title}** | กรอบ: `{cfg.frame_style}` | ฟอนต์: `{cfg.font_choice}`")
@@ -494,6 +530,9 @@ with col_a3:
             st.rerun()
 
 
+if st.session_state["dedup_status_msg"]:
+    st.success(f"✨ {st.session_state['dedup_status_msg']}")
+
 qa_report = verify_worksheet_packet(pages_data)
 if qa_report.passed and not qa_report.warnings:
     st.success(
@@ -501,10 +540,16 @@ if qa_report.passed and not qa_report.warnings:
         "— ไม่พบข้อผิดพลาดคำนวณและไม่พบโจทย์ซ้ำในหน้าเดียวกัน"
     )
 elif qa_report.passed:
-    st.info(
-        f"🔍 **ตรวจสอบความถูกต้อง:** {qa_report.checked_pages} หน้า ({qa_report.checked_items} ข้อ) "
-        f"ผ่านเกณฑ์คำนวณ แต่มีข้อสังเกต {len(qa_report.warnings)} รายการ (ดูในแท็บ 'ตรวจสอบความถูกต้อง')"
-    )
+    q_col1, q_col2 = st.columns([3.2, 1.1])
+    with q_col1:
+        st.info(
+            f"🔍 **ตรวจสอบความถูกต้อง:** {qa_report.checked_pages} หน้า ({qa_report.checked_items} ข้อ) "
+            f"ผ่านเกณฑ์คำนวณ แต่พบโจทย์ซ้ำในหน้าเดียวกัน {len(qa_report.warnings)} จุด"
+        )
+    with q_col2:
+        if st.button("⚡ แก้โจทย์ซ้ำคลิกเดียว (ไม่ซ้ำเลย)", type="primary", use_container_width=True, key="banner_dedup_btn"):
+            _run_one_click_dedup()
+            st.rerun()
 else:
     st.error(
         f"⚠️ **พบจุดต้องแก้ไข {len(qa_report.errors)} รายการ** ใน {qa_report.checked_pages} หน้า "
@@ -678,6 +723,11 @@ with tab2:
 
 with tab3:
     st.markdown("### รายงานผลการตรวจสอบความถูกต้องของชุดใบงาน")
+    if qa_report.warnings:
+        if st.button("⚡ กดปุ่มเดียวแก้โจทย์ซ้ำทั้งหมดให้ไม่ซ้ำเลย", type="primary", key="qa_tab_dedup_btn"):
+            _run_one_click_dedup()
+            st.rerun()
+
     st.write(f"- **จำนวนหน้าใบงานที่ตรวจ:** {qa_report.checked_pages} หน้า")
     st.write(f"- **จำนวนข้อคำถามที่ตรวจ:** {qa_report.checked_items} ข้อ")
     st.write(f"- **ข้อผิดพลาด (Errors):** {len(qa_report.errors)} รายการ")
