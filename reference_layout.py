@@ -18,8 +18,8 @@ class ReferenceLayoutSpec:
     suggested_cols: int
     answer_zone: str  # "right", "bottom", or "center"
     dominant_rgb: tuple[int, int, int]
-    suggested_accent_hex: str
-    suggested_tint_hex: str
+    suggested_accent_hex: str = "#1E3A8A"
+    suggested_tint_hex: str = "#EFF6FF"
     detected_topic_key: str = "kindergarten_t01"
     detected_topic_label: str = "Counting & Cardinality (1–10)"
     detected_grade_level: str = "Kindergarten (Ages 5-6)"
@@ -43,10 +43,8 @@ def _infer_topic_from_text_and_shape(
     rows: int,
     cols: int,
 ) -> tuple[str, str, str, str]:
-    """วิเคราะห์เรื่อง/หัวข้อ ระดับชั้น และความยากจากข้อความในภาพและโครงกริด"""
     t = (text or "").lower()
 
-    # ตรวจจับระดับชั้นจากข้อความถ้ามี
     grade = "Kindergarten (Ages 5-6)"
     if any(k in t for k in ["pre-k", "prek", "pre k", "ages 3-4"]):
         grade = "Pre-K (Ages 3-4)"
@@ -57,14 +55,12 @@ def _infer_topic_from_text_and_shape(
     elif any(k in t for k in ["grade 1", "1st grade"]):
         grade = "Grade 1 (Ages 6-7)"
 
-    # ตรวจจับความยากคร่าวๆ
     diff = "Medium"
     if any(k in t for k in ["easy", "pre-k", "1-5"]):
         diff = "Easy"
     elif any(k in t for k in ["challenge", "hard", "multiply", "multiplication", "two-step"]):
         diff = "Challenge"
 
-    # ตรวจจับประเภทโจทย์ (จับคู่กับ key ใน GRADE_TOPICS ของ Kindergarten เป็นหลัก)
     if any(k in t for k in ["pattern", "comes next", "circle a", "circle b", "ab pattern", "abb"]):
         return ("kindergarten_t08", "Picture Patterns (A, B, C)", grade, diff)
     if any(k in t for k in ["value key", "picture value", "value grid"]):
@@ -82,7 +78,6 @@ def _infer_topic_from_text_and_shape(
     if "+" in t or any(k in t for k in ["add", "addition", "sum", "plus", "make 10"]):
         return ("kindergarten_t06", "Addition to 10", grade, diff)
 
-    # หากอ่านข้อความไม่ได้หรือไม่มีคีย์เวิร์ด ให้เดาจากสัดส่วน/กริด
     if rows >= 5 and cols == 1:
         return ("kindergarten_t02", "Comparing Groups (>, <, =)", grade, diff)
     if ratio > 1.25:
@@ -92,7 +87,6 @@ def _infer_topic_from_text_and_shape(
 
 
 def analyze_reference_image(image_bytes: bytes) -> ReferenceLayoutSpec:
-    """วิเคราะห์สัดส่วน โครงโซน แถว/คอลัมน์ โทนสี และเรื่องของโจทย์จากภาพตัวอย่าง"""
     img = Image.open(io.BytesIO(image_bytes)).convert("RGB")
     w, h = img.size
     ratio = w / max(1, h)
@@ -127,7 +121,6 @@ def analyze_reference_image(image_bytes: bytes) -> ReferenceLayoutSpec:
     ocr_text = ""
     if pytesseract is not None:
         try:
-            # ขยายภาพเล็กน้อยช่วยให้ OCR อ่านตัวเลข/สัญลักษณ์ได้ดีขึ้น
             up = img.resize((min(1800, w * 2), min(2400, h * 2)))
             ocr_text = pytesseract.image_to_string(up) or ""
             ocr_text = re.sub(r"\s+", " ", ocr_text).strip()
