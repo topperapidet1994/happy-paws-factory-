@@ -30,14 +30,13 @@ GRADE_LEVELS = {
 
 
 def _build_30_topics_for_grade(grade_tag: str) -> dict[str, tuple[str, str, str]]:
-    """Return 30 age-appropriate math topics (title, instruction, format_kind) for a given grade."""
     if grade_tag == "Pre-K":
         specs = [
             ("Count Objects 1–5", "Count the pictures in each box and write the number.", "count_box"),
             ("Match Pictures to Numbers", "Count the pictures on the left and draw a line to the matching number.", "match_num"),
             ("Compare Group Sizes", "Compare Left and Right picture groups and write > or <.", "compare_sym"),
-            ("Find the Bigger Group", "Look at both picture groups and write the larger number.", "pick_max"),
-            ("Find the Smaller Group", "Look at both picture groups and write the smaller number.", "pick_min"),
+            ("Find the Bigger Group", "Count both groups and write the larger number.", "pick_max"),
+            ("Find the Smaller Group", "Count both groups and write the smaller number.", "pick_min"),
             ("AB Picture Patterns", "Look at the AB pattern and circle A, B, or C for what comes next.", "pattern_abc"),
             ("ABB Picture Patterns", "Look at the ABB pattern and circle A, B, or C for what comes next.", "pattern_abc"),
             ("AAB Picture Patterns", "Look at the AAB pattern and circle A, B, or C for what comes next.", "pattern_abc"),
@@ -69,8 +68,8 @@ def _build_30_topics_for_grade(grade_tag: str) -> dict[str, tuple[str, str, str]
             ("Counting & Cardinality (1–10)", "Count the pictures in each box and write the number.", "count_box"),
             ("Comparing Groups (>, <, =)", "Count both sides and write >, <, or = in the middle box.", "compare_sym"),
             ("Match Pictures to Numbers", "Count the pictures on the left and draw a line to the matching number.", "match_num"),
-            ("Greater Number Box", "Compare the two groups and write the greater number.", "pick_max"),
-            ("Less Number Box", "Compare the two groups and write the smaller number.", "pick_min"),
+            ("Greater Number Box", "Count both groups and write the greater number.", "pick_max"),
+            ("Less Number Box", "Count both groups and write the smaller number.", "pick_min"),
             ("Picture Addition to 10", "Count and add both picture groups together, then write the sum.", "add_row"),
             ("Picture Subtraction from 10", "Start with the first group, take away the second, and write what is left.", "sub_row"),
             ("Picture Patterns (A, B, C)", "Look at the pattern and circle the picture choice (A, B, or C) that comes next.", "pattern_abc"),
@@ -86,8 +85,8 @@ def _build_30_topics_for_grade(grade_tag: str) -> dict[str, tuple[str, str, str]
             ("1 More Than Number", "Add 1 to the number and write the answer in the box.", "step_one_more"),
             ("1 Less Than Number", "Subtract 1 from the number and write the answer in the box.", "step_one_less"),
             ("Matching Sets to Digits", "Draw a line from each group on the left to its matching number.", "match_num"),
-            ("Which Group Has More?", "Compare the two groups and write the greater number.", "pick_max"),
-            ("Which Group Has Fewer?", "Compare the two groups and write the smaller number.", "pick_min"),
+            ("Which Group Has More?", "Count both groups and write the greater number.", "pick_max"),
+            ("Which Group Has Fewer?", "Count both groups and write the smaller number.", "pick_min"),
             ("Repeating Visual Patterns", "Follow the pattern and circle A, B, or C for the next picture.", "pattern_abc"),
             ("Picture Value Sums & Diffs", "Use the picture values at the top to solve each box.", "value_grid"),
             ("Plus 1 / Plus 2 Facts", "Add both picture groups together and write the sum.", "add_row"),
@@ -102,8 +101,8 @@ def _build_30_topics_for_grade(grade_tag: str) -> dict[str, tuple[str, str, str]
             ("Counting to 15 & Beyond", "Count the pictures in each box and write the number.", "count_box"),
             ("Compare Numbers (>, <, =)", "Count both sides and write >, <, or = in the middle box.", "compare_sym"),
             ("Match Sets to Numbers", "Count the pictures on the left and draw a line to the matching number.", "match_num"),
-            ("Greater Value Selection", "Compare the two sides and write the greater number.", "pick_max"),
-            ("Less Value Selection", "Compare the two sides and write the smaller number.", "pick_min"),
+            ("Greater Value Selection", "Count both sides and write the greater number.", "pick_max"),
+            ("Less Value Selection", "Count both sides and write the smaller number.", "pick_min"),
             ("Addition Within 15", "Count and add both picture groups together, then write the sum.", "add_row"),
             ("Subtraction Within 15", "Start with the first group, take away the second, and write what is left.", "sub_row"),
             ("Picture Pattern Choices", "Look at the pattern and circle the picture choice (A, B, or C) that comes next.", "pattern_abc"),
@@ -120,8 +119,8 @@ def _build_30_topics_for_grade(grade_tag: str) -> dict[str, tuple[str, str, str]
             ("Even or Odd Check", "Write EVEN or ODD in the box for each number.", "even_odd"),
             ("Fact Family Addition", "Add both picture groups together and write the sum.", "add_row"),
             ("Fact Family Subtraction", "Start with the first group, take away the second, and write what is left.", "sub_row"),
-            ("Greater Number Challenge", "Compare both groups and write the greater number.", "pick_max"),
-            ("Smaller Number Challenge", "Compare both groups and write the smaller number.", "pick_min"),
+            ("Greater Number Challenge", "Count both groups and write the greater number.", "pick_max"),
+            ("Smaller Number Challenge", "Count both groups and write the smaller number.", "pick_min"),
             ("Pattern Completion (A/B/C)", "Follow the visual pattern and circle A, B, or C.", "pattern_abc"),
             ("Picture Value Equations", "Use the picture values at the top to solve each box.", "value_grid"),
             ("Add Within 15 Grid", "Add both picture groups together and write the sum.", "add_row"),
@@ -135,8 +134,8 @@ def _build_30_topics_for_grade(grade_tag: str) -> dict[str, tuple[str, str, str]
             ("Counting & Grouping (Up to 20)", "Count the pictures in each box and write the number.", "count_box"),
             ("Comparing Values (>, <, =)", "Compare both sides and write >, <, or = in the middle box.", "compare_sym"),
             ("Match Groups to Numbers", "Count the pictures on the left and draw a line to the matching number.", "match_num"),
-            ("Identify Greater Number", "Compare both sides and write the greater number.", "pick_max"),
-            ("Identify Lesser Number", "Compare both sides and write the smaller number.", "pick_min"),
+            ("Identify Greater Number", "Count both sides and write the greater number.", "pick_max"),
+            ("Identify Lesser Number", "Count both sides and write the smaller number.", "pick_min"),
             ("Addition Within 20", "Count and add both picture groups together, then write the sum.", "add_row"),
             ("Subtraction Within 20", "Start with the first group, take away the second, and write what is left.", "sub_row"),
             ("Complex Picture Patterns", "Look at the pattern and circle the picture choice (A, B, or C) that comes next.", "pattern_abc"),
@@ -151,8 +150,8 @@ def _build_30_topics_for_grade(grade_tag: str) -> dict[str, tuple[str, str, str]
             ("Number Before", "Write the number that comes right before in the box.", "missing_before"),
             ("Number After", "Write the number that comes right after in the box.", "missing_after"),
             ("Doubles Facts Within 20", "Add the group to itself and write the sum.", "double_add"),
-            ("Greater of Two Sets", "Compare both groups and write the greater number.", "pick_max"),
-            ("Smaller of Two Sets", "Compare both groups and write the smaller number.", "pick_min"),
+            ("Greater of Two Sets", "Count both groups and write the greater number.", "pick_max"),
+            ("Smaller of Two Sets", "Count both groups and write the smaller number.", "pick_min"),
             ("Compare Expressions (>, <, =)", "Compare both sides and write >, <, or =.", "compare_sym"),
             ("Subtract & Check Remainder", "Start with the first group, take away the second, and write what is left.", "sub_row"),
             ("Pattern Recognition (A/B/C)", "Follow the visual sequence and circle A, B, or C.", "pattern_abc"),
@@ -168,8 +167,8 @@ def _build_30_topics_for_grade(grade_tag: str) -> dict[str, tuple[str, str, str]
             ("Counting & Arrays (Up to 25)", "Count the pictures in each box and write the number.", "count_box"),
             ("Compare Quantities (>, <, =)", "Compare both sides and write >, <, or = in the middle box.", "compare_sym"),
             ("Match Arrays to Numbers", "Count the pictures on the left and draw a line to the matching number.", "match_num"),
-            ("Greater Value Comparison", "Compare both sides and write the greater number.", "pick_max"),
-            ("Lesser Value Comparison", "Compare both sides and write the smaller number.", "pick_min"),
+            ("Greater Value Comparison", "Count both sides and write the greater number.", "pick_max"),
+            ("Lesser Value Comparison", "Count both sides and write the smaller number.", "pick_min"),
             ("Addition Within 25", "Count and add both picture groups together, then write the sum.", "add_row"),
             ("Subtraction Within 25", "Start with the first group, take away the second, and write what is left.", "sub_row"),
             ("Pattern Rules (A, B, C)", "Look at the pattern and circle the picture choice (A, B, or C) that comes next.", "pattern_abc"),
@@ -184,8 +183,8 @@ def _build_30_topics_for_grade(grade_tag: str) -> dict[str, tuple[str, str, str]
             ("Two-Step Operations (+ / -)", "Add the first two numbers, subtract the third, and write the answer.", "add_sub_mix"),
             ("Three-Term Addition", "Add all three numbers and write the total sum in the box.", "triple_add"),
             ("Doubles Check", "Add the group to itself and write the total.", "double_add"),
-            ("Greater Number Challenge", "Compare both sides and write the greater number.", "pick_max"),
-            ("Smaller Number Challenge", "Compare both sides and write the smaller number.", "pick_min"),
+            ("Greater Number Challenge", "Count both groups and write the greater number.", "pick_max"),
+            ("Smaller Number Challenge", "Count both groups and write the smaller number.", "pick_min"),
             ("Compare Values (>, <, =)", "Compare both sides and write >, <, or =.", "compare_sym"),
             ("Array Multiplication", "Multiply the equal groups and write the total in the box.", "mul_groups"),
             ("Number Before", "Write the number that comes right before in the box.", "missing_before"),
@@ -503,7 +502,6 @@ def _build_expr_item(
     grade_tag: str,
     rng: random.Random,
 ) -> dict:
-    """Build age-appropriate expression items with real drawn blank boxes (never '?' and no multiplication for Pre-K/K)."""
     cap_hi = min(10, high) if grade_tag in ("Pre-K", "Kindergarten") else high
     n1 = rng.randint(low, max(low + 2, cap_hi))
     n2 = rng.randint(1, max(2, min(5, cap_hi // 2)))
@@ -1174,8 +1172,8 @@ def draw_answer_box(
     c.setDash([])
 
     if hint and overlay_answer is None:
-        c.setFillColor(colors.HexColor("#64748B"))
-        c.setFont("Helvetica", 7.0)
+        c.setFillColor(colors.HexColor("#475569"))
+        c.setFont("Helvetica-Bold", 7.0)
         c.drawCentredString(bx + bw / 2.0, by + bh + 2.0, hint)
 
     if overlay_answer is not None:
@@ -1328,8 +1326,9 @@ def render_page_items(
             c.drawString(cx + 8, cy + ch - 14, f"{item['idx']}.")
 
             bw = min(64.0, cw * 0.44)
-            bh = min(28.0, ch * 0.18)
+            bh = min(26.0, ch * 0.16)
             bx = cx + (cw - bw) / 2.0
+            ans_reserve = bh + 12.0
             if box_flip and (idx % 2 == 1):
                 by = cy + ch - bh - 16.0
                 draw_answer_box(c, bx, by, bw, bh, accent, "Answer", overlay_answer=item["answer"] if is_answer_overlay else None)
@@ -1338,10 +1337,10 @@ def render_page_items(
             else:
                 by = cy + 5.0
                 draw_answer_box(c, bx, by, bw, bh, accent, "Answer", overlay_answer=item["answer"] if is_answer_overlay else None)
-                img_top = cy + ch - 15.0
-                img_bot = by + bh + 11.0
+                img_top = cy + ch - 16.0
+                img_bot = cy + 5.0 + ans_reserve
 
-            img_h = max(20.0, img_top - img_bot)
+            img_h = max(18.0, img_top - img_bot)
             draw_animal_cluster(
                 c,
                 item["src"],
@@ -1438,7 +1437,7 @@ def render_page_items(
             c.roundRect(x, ry, w, rh, radius=9, stroke=1, fill=1)
 
             ans_bw = 62.0
-            ans_bh = min(30.0, rh * 0.28)
+            ans_bh = min(28.0, rh * 0.26)
             ans_bx = x + w - ans_bw - 8
             ans_by = ry + (rh - ans_bh) / 2.0
             draw_answer_box(c, ans_bx, ans_by, ans_bw, ans_bh, accent, "Answer", overlay_answer=item["answer"] if is_answer_overlay else None)
@@ -1479,7 +1478,7 @@ def render_page_items(
             c.roundRect(x, ry, w, rh, radius=9, stroke=1, fill=1)
 
             bw = 58.0
-            bh = min(32.0, rh * 0.32)
+            bh = min(30.0, rh * 0.30)
             ans_x = x + w - bw - 8
             ans_y = ry + (rh - bh) / 2.0
             draw_answer_box(c, ans_x, ans_y, bw, bh, accent, box_hint, overlay_answer=item["answer"] if is_answer_overlay else None)
@@ -1547,7 +1546,7 @@ def render_page_items(
 
     elif kind == "value_grid":
         legend = page.extra.get("legend", [])
-        legend_h = 80.0
+        legend_h = 74.0
         legend_y = top_y - legend_h
         c.saveState()
         c.setStrokeColor(accent)
@@ -1555,27 +1554,28 @@ def render_page_items(
         c.setLineWidth(1.3)
         c.roundRect(x, legend_y, w, legend_h, radius=8, stroke=1, fill=1)
         c.setFillColor(accent)
-        c.setFont("Helvetica-Bold", 9.5)
-        c.drawString(x + 12, legend_y + legend_h - 14, "Picture Value Key:")
+        c.setFont("Helvetica-Bold", 9.0)
+        c.drawString(x + 12, legend_y + legend_h - 13, "Picture Value Key:")
         col_w = w / max(1, len(legend))
         for idx, l_item in enumerate(legend):
-            lx = x + idx * col_w + 12
-            draw_animal_image(c, l_item["src"], lx, legend_y + 7, 42, 46)
+            lx = x + idx * col_w + 10
+            draw_animal_image(c, l_item["src"], lx, legend_y + 6, 36, 40)
             c.setFillColor(colors.HexColor("#0F172A"))
-            c.setFont("Helvetica-Bold", 14.0)
-            c.drawString(lx + 48, legend_y + 24, f"= {l_item['val']}")
+            c.setFont("Helvetica-Bold", 13.0)
+            c.drawString(lx + 42, legend_y + 20, f"= {l_item['val']}")
         c.restoreState()
 
         grid_top = legend_y - 8.0
-        grid_h = max(80.0, grid_top - (top_y - h))
+        grid_h = max(90.0, grid_top - (top_y - h))
         rows, cols = 3, 2
-        gap = 8.0
-        cw = (w - gap * (cols - 1)) / cols
-        ch = (grid_h - gap * (rows - 1)) / rows
+        gap_x = 10.0
+        gap_y = 8.0
+        cw = (w - gap_x * (cols - 1)) / cols
+        ch = (grid_h - gap_y * (rows - 1)) / rows
         for idx, item in enumerate(page.items):
             r, col = divmod(idx, cols)
-            cx = x + col * (cw + gap)
-            cy = grid_top - (r + 1) * ch - r * gap
+            cx = x + col * (cw + gap_x)
+            cy = grid_top - (r + 1) * ch - r * gap_y
             c.saveState()
             c.setStrokeColor(accent)
             c.setFillColor(colors.white)
@@ -1586,30 +1586,29 @@ def render_page_items(
             c.setFont("Helvetica-Bold", 9.5)
             c.drawString(cx + 6, cy + ch - 13, f"{item['idx']}.")
 
-            bw = min(50.0, cw * 0.18)
-            bh = min(30.0, ch * 0.44)
+            bw = min(46.0, cw * 0.17)
+            bh = min(28.0, ch * 0.42)
             bx = cx + cw - bw - 8
             by = cy + (ch - bh) / 2.0 - 2.0
             draw_answer_box(c, bx, by, bw, bh, accent, "Value", overlay_answer=item["answer"] if is_answer_overlay else None)
 
-            eq_sym_w = 14.0
-            eq_x = bx - eq_sym_w - 2
+            eq_x = bx - 14.0
             c.setFillColor(accent)
-            c.setFont("Helvetica-Bold", 15)
-            c.drawCentredString(eq_x + eq_sym_w / 2.0, cy + ch / 2.0 - 6, "=")
+            c.setFont("Helvetica-Bold", 14)
+            c.drawCentredString(eq_x, cy + ch / 2.0 - 5, "=")
 
-            left_bound = cx + 22
-            right_bound = eq_x - 2
-            avail_eq_w = max(36.0, right_bound - left_bound)
+            left_bound = cx + 20.0
+            right_bound = eq_x - 8.0
+            avail_eq_w = max(40.0, right_bound - left_bound)
             op_w = 16.0
             pic_w = max(18.0, (avail_eq_w - op_w) / 2.0)
-            pic_h = max(20.0, ch - 18)
-            pic_y = cy + (ch - pic_h) / 2.0 - 2.0
+            pic_h = max(20.0, ch - 18.0)
+            pic_y = cy + (ch - pic_h) / 2.0 - 1.0
 
             draw_animal_image(c, item["left_src"], left_bound, pic_y, pic_w, pic_h)
             c.setFillColor(accent)
-            c.setFont("Helvetica-Bold", 15)
-            c.drawCentredString(left_bound + pic_w + op_w / 2.0, cy + ch / 2.0 - 6, item["op"])
+            c.setFont("Helvetica-Bold", 14)
+            c.drawCentredString(left_bound + pic_w + op_w / 2.0, cy + ch / 2.0 - 5, item["op"])
             draw_animal_image(c, item["right_src"], left_bound + pic_w + op_w, pic_y, pic_w, pic_h)
             c.restoreState()
 
@@ -1678,24 +1677,24 @@ def render_page_items(
             c.setFont("Helvetica-Bold", 10.5)
             c.drawString(cx + 8, cy + ch - 15, f"{item['idx']}.")
 
-            icon_sz = min(ch - 16.0, cw * 0.22)
+            icon_sz = min(ch - 20.0, cw * 0.19)
             icon_x = cx + 10
-            icon_y = cy + (ch - icon_sz) / 2.0 - 3.0
+            icon_y = cy + (ch - icon_sz) / 2.0 - 4.0
             draw_animal_image(c, item["src"], icon_x, icon_y, icon_sz, icon_sz)
 
-            cur_x = icon_x + icon_sz + 10
-            mid_y = cy + ch / 2.0 - 2.0
-            txt_font_sz = 14.0 if row_kind != "even_odd" else 11.5
+            cur_x = icon_x + icon_sz + 8.0
+            mid_y = cy + ch / 2.0 - 3.0
+            txt_font_sz = 13.0 if row_kind != "even_odd" else 11.0
             c.setFont("Helvetica-Bold", txt_font_sz)
 
             for t_type, t_val in tokens:
                 if t_type == "txt":
                     c.setFillColor(colors.HexColor("#0F172A"))
                     c.drawString(cur_x, mid_y - txt_font_sz * 0.35, t_val)
-                    cur_x += c.stringWidth(t_val, "Helvetica-Bold", txt_font_sz) + 7.0
+                    cur_x += c.stringWidth(t_val, "Helvetica-Bold", txt_font_sz) + 6.0
                 else:
-                    box_w = 58.0 if row_kind == "even_odd" else 40.0
-                    box_h = min(32.0, max(24.0, ch * 0.40))
+                    box_w = 56.0 if row_kind == "even_odd" else 38.0
+                    box_h = min(30.0, max(22.0, ch * 0.38))
                     by = mid_y - box_h / 2.0
                     draw_answer_box(
                         c,
@@ -1707,7 +1706,7 @@ def render_page_items(
                         "",
                         overlay_answer=ans_str if is_answer_overlay else None,
                     )
-                    cur_x += box_w + 7.0
+                    cur_x += box_w + 6.0
 
             c.restoreState()
 
@@ -1754,7 +1753,7 @@ def _draw_outlined_text(
     font,
     fill: tuple[int, int, int],
     outline: tuple[int, int, int] = (255, 255, 255),
-    width: int = 4,
+    width: int = 3,
 ):
     x, y = xy
     for dx in range(-width, width + 1):
@@ -1815,8 +1814,8 @@ def render_square_cover_png(
     font_line1 = _fit_font_to_width(line1_text, max_width=700, start_size=68, bold=True)
     font_line2 = _fit_font_to_width(line2_text, max_width=700, start_size=50, bold=True)
 
-    _draw_outlined_text(draw, (48, 32), line1_text, font_line1, teal_title, white, width=5)
-    _draw_outlined_text(draw, (48, 114), line2_text, font_line2, ink_dark, white, width=4)
+    _draw_outlined_text(draw, (48, 32), line1_text, font_line1, teal_title, white, width=4)
+    _draw_outlined_text(draw, (48, 114), line2_text, font_line2, ink_dark, white, width=3)
 
     badge_box = [48, 184, 378, 294]
     draw.rounded_rectangle(badge_box, radius=20, fill=amber_badge, outline=white, width=5)
@@ -1828,22 +1827,22 @@ def render_square_cover_png(
     avail_ws_pngs = worksheet_png_pages[:ws_only_count] if ws_only_count > 0 else worksheet_png_pages
 
     card_positions = [
-        (0, -7.0, 390, 565),
-        (1, 6.0, 625, 545),
-        (2, -2.5, 815, 610),
+        (0, -6.0, 355, 575),
+        (1, 5.0, 610, 545),
+        (2, -2.0, 845, 595),
     ]
     for p_idx, angle_deg, px_center, py_center in card_positions:
         if p_idx < len(avail_ws_pngs):
             pg_img = Image.open(io.BytesIO(avail_ws_pngs[p_idx])).convert("RGBA")
-            pg_img.thumbnail((370, 470))
-            framed = Image.new("RGBA", (pg_img.width + 16, pg_img.height + 16), (255, 255, 255, 255))
-            framed.paste(pg_img, (8, 8), pg_img)
+            pg_img.thumbnail((350, 445))
+            framed = Image.new("RGBA", (pg_img.width + 14, pg_img.height + 14), (255, 255, 255, 255))
+            framed.paste(pg_img, (7, 7), pg_img)
             rot = framed.rotate(angle_deg, expand=True, resample=Image.Resampling.BICUBIC)
             rx = int(px_center - rot.width // 2)
             ry = int(py_center - rot.height // 2)
             cover.paste(rot, (rx, ry), rot)
 
-    pg_badge = [890, 880, 1146, 1026]
+    pg_badge = [890, 855, 1146, 1001]
     draw.rounded_rectangle(pg_badge, radius=22, fill=crimson_badge, outline=white, width=5)
     pg_str = str(len(pages))
     font_pages_num = _fit_font_to_width(pg_str, max_width=210, start_size=50, bold=True)
@@ -1851,13 +1850,13 @@ def render_square_cover_png(
     num_bbox = font_pages_num.getbbox(pg_str)
     num_w = num_bbox[2] - num_bbox[0]
     badge_cx = (890 + 1146) // 2
-    draw.text((badge_cx - num_w // 2, 895), pg_str, fill=white, font=font_pages_num)
+    draw.text((badge_cx - num_w // 2, 870), pg_str, fill=white, font=font_pages_num)
     lbl_bbox = font_pages_lbl.getbbox("PAGES")
     lbl_w = lbl_bbox[2] - lbl_bbox[0]
-    draw.text((badge_cx - lbl_w // 2, 962), "PAGES", fill=(254, 240, 138), font=font_pages_lbl)
+    draw.text((badge_cx - lbl_w // 2, 937), "PAGES", fill=(254, 240, 138), font=font_pages_lbl)
 
     font_brand = _fit_font_to_width("Happy Paws Learning", max_width=640, start_size=44, bold=True)
-    _draw_outlined_text(draw, (48, 1112), "Happy Paws Learning", font_brand, teal_title, white, width=4)
+    _draw_outlined_text(draw, (48, 1112), "Happy Paws Learning", font_brand, teal_title, white, width=3)
 
     pool = get_pool_for_categories(categories_map, cfg.selected_categories)
     if pool:
