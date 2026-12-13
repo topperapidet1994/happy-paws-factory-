@@ -1,4 +1,6 @@
+import inspect
 import io
+import json
 import os
 import re
 import tempfile
@@ -6,11 +8,9 @@ import urllib.request
 from pathlib import Path
 
 import streamlit as st
-from PIL import Image
 
-from reference_layout import analyze_reference_image
+from reference_layout import ReferenceLayoutSpec, analyze_reference_image
 from worksheet_generator import (
-    APP_DIR,
     DIFFICULTY_PROFILES,
     FRAME_OPTIONS,
     GRADE_LEVELS,
@@ -58,7 +58,6 @@ def _sync_github_assets_to_temp(repo: str, branch: str, token: str | None) -> tu
 
     req = urllib.request.Request(api_url, headers=headers)
     with urllib.request.urlopen(req, timeout=20) as resp:
-        import json
         data = json.loads(resp.read().decode("utf-8"))
 
     img_count = 0
@@ -127,11 +126,24 @@ def _get_secret(key: str, default: str = "") -> str:
     return os.environ.get(key, default)
 
 
+def _build_safe_config(**kwargs) -> WorksheetConfig:
+    valid_keys = set(inspect.signature(WorksheetConfig).parameters.keys())
+    filtered = {k: v for k, v in kwargs.items() if k in valid_keys}
+    cfg_obj = WorksheetConfig(**filtered)
+    for k, v in kwargs.items():
+        if hasattr(cfg_obj, k):
+            setattr(cfg_obj, k, v)
+    return cfg_obj
+
+
 st.title("🐾 Happy Paws Learning — No Prep Math Worksheet Factory")
-st.caption("8.5\" x 11\" US Letter • อัปโหลดภาพตัวอย่างเพื่อยึดตำแหน่งเดิม เปลี่ยนเฉพาะภาพโจทย์และกรอบ • ปก 1:1 + พรีวิว TpT 4 หน้า + เฉลยครบชุด")
+st.caption(
+    '8.5" x 11" US Letter • อัปโหลดภาพตัวอย่างเพื่อยึดตำแหน่งเดิม เปลี่ยนเฉพาะภาพโจทย์และกรอบ • '
+    "ปก 1:1 + พรีวิว TpT 4 หน้า + เฉลยครบชุด"
+)
 
 # ---------------------------------------------------------------------------
-# Sidebar: GitHub Sync, Grade, Topics, Reference Layout, Frame & Font
+# Sidebar: Grade, Topics, Frame, Reference Layout, Assets & Fonts
 # ---------------------------------------------------------------------------
 with st.sidebar:
     st.header("1. ระดับชั้น & หัวข้อ (Cascading)")
@@ -161,7 +173,7 @@ with st.sidebar:
         selected_topics = all_t_keys
 
     st.divider()
-    st.header("2. รูปแบบกรอบ & ฟอนต์")
+    st.header("2. รูปแบบกรอบ & การตั้งค่าชุด")
     frame_style = st.selectbox("สไตล์กรอบ (Frame Style)", list(FRAME_OPTIONS.keys()), index=0)
     difficulty = st.selectbox("ระดับความยาก (Difficulty)", list(DIFFICULTY_PROFILES.keys()), index=1)
     total_pages = st.slider("จำนวนหน้าใบงาน (Worksheet Pages)", min_value=1, max_value=30, value=25)
@@ -175,7 +187,11 @@ with st.sidebar:
         "ยึดตำแหน่งและสัดส่วนจากภาพตัวอย่าง (เปลี่ยนเฉพาะภาพโจทย์ & กรอบ)",
         value=False,
     )
-    follow_ref_palette = st.checkbox("ดึงโทนสีกรอบจากภาพตัวอย่างด้วย", value=False, disabled=not use_ref_layout)
+    follow_ref_palette = st.checkbox(
+        "ดึงโทนสีกรอบจากภาพตัวอย่างด้วย",
+        value=False,
+        disabled=not use_ref_layout,
+    )
     ref_upload = st.file_uploader(
         "อัปโหลดภาพตัวอย่างใบงาน (PNG / JPG)",
         type=["png", "jpg", "jpeg", "webp"],
@@ -186,7 +202,14 @@ with st.sidebar:
     if ref_upload is not None:
         ref_bytes = ref_upload.getvalue()
         ref_spec = analyze_reference_image(ref_bytes)
-        st.image(ref_bytes, caption=f"ภาพตัวอย่าง ({ref_spec.width_px}x{ref_spec.height_px}, กริด {ref_spec.suggested_rows}x{ref_spec.suggested_cols})", use_container_width=True)
+        st.image(
+            ref_bytes,
+            caption=(
+                f"ภาพตัวอย่าง ({ref_spec.width_px}x{ref_spec.height_px}, "
+                f"กริด {ref_spec.suggested_rows}x{ref_spec.suggested_cols}, คำตอบ {ref_spec.answer_zone})"
+            ),
+            use_container_width=True,
+        )
 
     st.divider()
     st.header("4. รูปภาพโจทย์ & ฟอนต์ (.ttf)")
@@ -240,7 +263,7 @@ with st.sidebar:
     font_choice = st.selectbox("ฟอนต์หัวข้อ (.ttf)", font_names, index=0)
 
 
-cfg = WorksheetConfig(
+cfg = _build_safe_config(
     grade_level=grade_level,
     subject=subject,
     difficulty=difficulty,
@@ -256,7 +279,7 @@ cfg = WorksheetConfig(
     follow_reference_palette=bool(follow_ref_palette),
 )
 
-if "pages_data" not in st.session_state or st.session_state.get("last_cfg_key") != (
+cfg_key = (
     cfg.grade_level,
     cfg.difficulty,
     tuple(cfg.selected_topics),
@@ -264,23 +287,14 @@ if "pages_data" not in st.session_state or st.session_state.get("last_cfg_key") 
     cfg.total_pages,
     cfg.seed,
     cfg.topic_order_mode,
-    cfg.use_reference_layout,
-    cfg.follow_reference_palette,
+    getattr(cfg, "use_reference_layout", False),
+    getattr(cfg, "follow_reference_palette", False),
     ref_spec.aspect_ratio if ref_spec else None,
-):
+)
+
+if "pages_data" not in st.session_state or st.session_state.get("last_cfg_key") != cfg_key:
     st.session_state["pages_data"] = generate_packet_data(cfg, categories_map, ref_spec=ref_spec)
-    st.session_state["last_cfg_key"] = (
-        cfg.grade_level,
-        cfg.difficulty,
-        tuple(cfg.selected_topics),
-        tuple(cfg.selected_categories),
-        cfg.total_pages,
-        cfg.seed,
-        cfg.topic_order_mode,
-        cfg.use_reference_layout,
-        cfg.follow_reference_palette,
-        ref_spec.aspect_ratio if ref_spec else None,
-    )
+    st.session_state["last_cfg_key"] = cfg_key
 
 pages_data = st.session_state["pages_data"]
 
@@ -416,7 +430,9 @@ with d4:
 # ---------------------------------------------------------------------------
 # Visual Tabs: Cover 1:1, 4-Page Preview, All Pages & Answer Key, TpT SEO
 # ---------------------------------------------------------------------------
-tab1, tab2, tab3, tab4 = st.tabs(["🎨 ปก 1:1 & พรีวิว 4 หน้า", "📄 ตัวอย่างทุกหน้า & เฉลย", "📋 สรุปรายละเอียดรายหน้า", "🛍️ ข้อมูลลงขาย TpT"])
+tab1, tab2, tab3, tab4 = st.tabs(
+    ["🎨 ปก 1:1 & พรีวิว 4 หน้า", "📄 ตัวอย่างทุกหน้า & เฉลย", "📋 สรุปรายละเอียดรายหน้า", "🛍️ ข้อมูลลงขาย TpT"]
+)
 
 with tab1:
     c_left, c_right = st.columns([1, 1.4])
