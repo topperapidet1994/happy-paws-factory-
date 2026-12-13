@@ -9,11 +9,11 @@ from pathlib import Path
 
 import streamlit as st
 
-from template_imitation import (
-    ImitatedTemplateSpec,
-    analyze_template_for_imitation,
-    generate_imitated_packet_data,
-    render_imitated_pdf,
+from clone_engine import (
+    ClonedPageTemplate,
+    clone_worksheet_exact,
+    mutate_cloned_pages,
+    render_cloned_pdf,
 )
 from worksheet_generator import (
     DIFFICULTY_PROFILES,
@@ -51,11 +51,11 @@ UPLOAD_TEMP_DIR.mkdir(parents=True, exist_ok=True)
 
 def _github_raw_url(repo: str, branch: str, rel_path: str) -> str:
     clean_rel = rel_path.lstrip("/").replace("\\", "/")
-    return f"[https://raw.githubusercontent.com/](https://raw.githubusercontent.com/){repo}/{branch}/{clean_rel}"
+    return f"https://raw.githubusercontent.com/{repo}/{branch}/{clean_rel}"
 
 
 def _sync_github_assets_to_temp(repo: str, branch: str, token: str | None) -> tuple[int, int]:
-    api_url = f"[https://api.github.com/repos/](https://api.github.com/repos/){repo}/git/trees/{branch}?recursive=1"
+    api_url = f"https://api.github.com/repos/{repo}/git/trees/{branch}?recursive=1"
     headers = {"User-Agent": "HappyPawsStreamlitApp"}
     if token:
         headers["Authorization"] = f"Bearer {token}"
@@ -110,7 +110,7 @@ def _save_uploaded_files(uploaded_files, subdir: str) -> list[Path]:
 
 def _render_pdf_to_png_bytes_list(
     pdf_bytes: bytes,
-    zoom: float = 1.2,
+    zoom: float = 1.25,
     page_indices: list[int] | None = None,
 ) -> list[tuple[int, bytes]]:
     if not fitz or not pdf_bytes:
@@ -147,38 +147,32 @@ def _build_safe_config(**kwargs) -> WorksheetConfig:
     return cfg_obj
 
 
-st.title("🐾 Happy Paws Learning — No Prep Math Worksheet Factory")
-st.caption(
-    '8.5" x 11" US Letter • แยกโหมดสร้างตามระบบ กับโหมดเลียนแบบใบงานต้นฉบับ (สูงสุด 100 หน้า) • '
-    "เปลี่ยนรูป/ตัวเลข/กรอบไม่ซ้ำต้นฉบับ • พรีวิวครบ + เฉลย + ปก 1:1"
-)
+st.title("🐾 Happy Paws Learning — Worksheet Factory")
+st.caption('8.5" x 11" US Letter • โคลนต้นฉบับ 100% ก่อน แล้วค่อยกดสลับภาพ/โจทย์/ขยายสูงสุด 100 หน้า')
 
-# ---------------------------------------------------------------------------
-# Sidebar: Assets, Fonts, Gemini API Key & Mode Selection
-# ---------------------------------------------------------------------------
 with st.sidebar:
-    st.header("โหมดการทำงาน")
+    st.header("เลือกโหมดการทำงาน")
     work_mode = st.radio(
-        "เลือกเส้นทางการสร้างใบงาน",
+        "เส้นทางสร้างใบงาน",
         [
-            "1. สร้างตามระบบ (Standard System)",
-            "2. เลียนแบบใบงานต้นฉบับ (Imitate Template — แยกต่างหาก)",
+            "1. โคลนใบงานต้นฉบับ 100% (Clone & Mutate)",
+            "2. สร้างตามระบบมาตรฐาน (Standard Factory)",
         ],
         index=0,
     )
 
     st.divider()
-    st.header("Gemini API (ช่วยวิเคราะห์ภาพตัวอย่าง)")
+    st.header("Gemini API Key (สำหรับโคลนพิกัด 100%)")
     secret_gemini_key = _get_secret("GEMINI_API_KEY", "")
-    user_gemini_key = st.text_input(
-        "GEMINI_API_KEY (ถ้าไม่กรอกจะดึงจาก Secrets หรือใช้ Local Vision)",
-        value="",
-        type="password",
-    )
+    user_gemini_key = st.text_input("GEMINI_API_KEY", value="", type="password")
     active_gemini_key = (user_gemini_key or secret_gemini_key).strip()
+    if active_gemini_key:
+        st.caption("✅ เชื่อมต่อ GEMINI_API_KEY แล้ว")
+    else:
+        st.caption("⚠️ ยังไม่ได้ใส่ GEMINI_API_KEY (กรอกด้านบนหรือตั้งใน Secrets)")
 
     st.divider()
-    st.header("รูปภาพโจทย์ & ฟอนต์ (.ttf)")
+    st.header("คลังรูปภาพโจทย์ & ฟอนต์ (.ttf)")
     uploaded_imgs = st.file_uploader(
         "อัปโหลดรูปภาพโจทย์เพิ่มเติม",
         type=["png", "jpg", "jpeg", "webp"],
@@ -219,210 +213,147 @@ with st.sidebar:
     categories_map = scan_categorized_images(extra_category_dirs=extra_cat_dirs or None)
     all_cats = list(categories_map.keys())
     selected_categories = st.multiselect(
-        "หมวดรูปภาพโจทย์ (ปล่อยว่าง = ใช้ทุกหมวด)",
+        "หมวดรูปภาพโจทย์สำหรับสลับภาพทีหลัง",
         all_cats,
         default=all_cats,
     )
 
     avail_fonts = discover_available_fonts(extra_font_path=custom_font_path)
     font_names = ["Auto (Default)"] + list(avail_fonts.keys())
-    font_choice = st.selectbox("ฟอนต์หัวข้อ (.ttf)", font_names, index=0)
+    font_choice = st.selectbox("ฟอนต์ (.ttf)", font_names, index=0)
 
 
 # ===========================================================================
-# MODE 2: IMITATE UPLOADED TEMPLATE (แยกขาดจากระบบสร้างใบงานธรรมดา)
+# MODE 1: CLONE 100% FIRST -> THEN MUTATE IMAGES / NUMBERS / 1-100 PAGES
 # ===========================================================================
-if work_mode.startswith("2."):
-    st.subheader("🧩 โหมดเลียนแบบใบงานต้นฉบับ (สร้างแยกต่างหากตามเรื่องของภาพ)")
-    st.write(
-        "อัปโหลดภาพใบงานตัวอย่าง ระบบจะวิเคราะห์เรื่องและโครงสร้างของใบงานนั้น "
-        "แล้วสร้างชุดใหม่ (1–100 หน้า) โดยเปลี่ยนรูปภาพ ตัวเลข และกรอบใหม่ไม่ให้ซ้ำต้นฉบับ"
-    )
-
-    c_up, c_opt = st.columns([1.1, 1.2])
-    with c_up:
+if work_mode.startswith("1."):
+    st.subheader("🎯 ขั้นที่ 1: โคลนใบงานต้นฉบับให้เหมือน 100% ก่อน")
+    col_u1, col_u2 = st.columns([1, 1.2])
+    with col_u1:
         sample_file = st.file_uploader(
-            "อัปโหลดภาพใบงานตัวอย่าง (PNG / JPG)",
+            "อัปโหลดภาพใบงานต้นฉบับ (PNG / JPG)",
             type=["png", "jpg", "jpeg", "webp"],
             accept_multiple_files=False,
-            key="imitate_uploader",
+            key="clone_uploader",
         )
         if sample_file is not None:
-            st.image(sample_file.getvalue(), caption="ใบงานต้นฉบับที่อัปโหลด", use_container_width=True)
+            st.image(sample_file.getvalue(), caption="ภาพต้นฉบับที่อัปโหลด", use_container_width=True)
 
-    with c_opt:
-        im_pages = st.slider("จำนวนหน้าใบงานที่ต้องการสร้าง (สูงสุด 100 หน้า)", min_value=1, max_value=100, value=25, key="im_pages")
-        im_seed = st.number_input("Seed สำหรับสุ่มโจทย์/ภาพใหม่", min_value=1, max_value=999999, value=2026, key="im_seed")
-        im_ans_key = st.checkbox("รวมหน้าเฉลยท้ายชุด", value=True, key="im_ans_key")
-        im_follow_pal = st.checkbox("อิงโทนสีหลักของใบงานต้นฉบับ (สลับสีเสริมไม่ให้ซ้ำทุกหน้า)", value=True, key="im_follow_pal")
-        run_imitate_btn = st.button(
-            "🚀 วิเคราะห์เรื่อง & สร้างใบงานเลียนแบบ (แยกจากระบบ)",
+    with col_u2:
+        st.markdown(
+            """
+            **ขั้นตอนการทำงาน:**
+            1. กดปุ่ม **"📋 โคลนใบงานนี้ 100% (เทียบซ้าย-ขวา)"** เพื่อดูผลลัพธ์ที่ถอดตำแหน่ง กรอบ ข้อความ ตัวเลข และภาพออกมาเหมือนต้นฉบับทุกจุด
+            2. เมื่อดูพรีวิวแล้วว่าเหมือนต้นฉบับจริง ค่อยกดปุ่มด้านล่างเพื่อ **เปลี่ยนรูปภาพ / เปลี่ยนตัวเลข / เปลี่ยนสี** และขยายสร้างเป็น **1–100 หน้า**
+            """
+        )
+        clone_btn = st.button(
+            "📋 โคลนใบงานนี้ 100% (เทียบซ้าย-ขวา)",
             type="primary",
             use_container_width=True,
             disabled=(sample_file is None),
         )
 
-    if run_imitate_btn and sample_file is not None:
-        with st.spinner("กำลังวิเคราะห์เรื่องและโครงสร้างของใบงานตัวอย่าง..."):
-            spec = analyze_template_for_imitation(
+    if clone_btn and sample_file is not None:
+        with st.spinner("กำลังถอดพิกัดตำแหน่งและองค์ประกอบ 100% จากต้นฉบับ..."):
+            base_tpl = clone_worksheet_exact(
                 image_bytes=sample_file.getvalue(),
                 mime_type=sample_file.type or "image/png",
                 gemini_api_key=active_gemini_key,
             )
-            im_pages_list = generate_imitated_packet_data(
-                spec=spec,
-                categories_map=categories_map,
-                selected_categories=selected_categories,
-                total_pages=int(im_pages),
-                seed=int(im_seed),
-                follow_palette=bool(im_follow_pal),
-            )
-            st.session_state["imitated_spec"] = spec
-            st.session_state["imitated_pages"] = im_pages_list
-            st.session_state["imitated_include_ans"] = bool(im_ans_key)
-            st.session_state["imitated_seed"] = int(im_seed)
+            st.session_state["cloned_base_tpl"] = base_tpl
+            st.session_state["cloned_pages"] = [base_tpl]
+            st.session_state["cloned_orig_bytes"] = sample_file.getvalue()
 
-    im_spec: ImitatedTemplateSpec | None = st.session_state.get("imitated_spec")
-    im_pages_data: list | None = st.session_state.get("imitated_pages")
+    base_tpl: ClonedPageTemplate | None = st.session_state.get("cloned_base_tpl")
+    cloned_pages: list[ClonedPageTemplate] | None = st.session_state.get("cloned_pages")
 
-    if im_spec is not None and im_pages_data:
+    if base_tpl is not None and cloned_pages:
+        st.success(f"สถานะ: **{base_tpl.analysis_source}** • ถอดองค์ประกอบได้ **{len(base_tpl.elements)} ชิ้น**")
+
+        # แสดงเทียบซ้าย (ต้นฉบับ) - ขวา (หน้าที่โคลนออกมา) ทันที
+        first_pdf = render_cloned_pdf([cloned_pages[0]], font_choice=font_choice, custom_font_path=custom_font_path)
+        first_pngs = _render_pdf_to_png_bytes_list(first_pdf, zoom=1.35, page_indices=[0])
+
+        cmp_l, cmp_r = st.columns(2)
+        with cmp_l:
+            st.markdown("#### ต้นฉบับ (Original)")
+            if st.session_state.get("cloned_orig_bytes"):
+                st.image(st.session_state["cloned_orig_bytes"], use_container_width=True)
+        with cmp_r:
+            st.markdown("#### ผลลัพธ์ที่ระบบโคลนออกมา (หน้า 1)")
+            if first_pngs:
+                st.image(first_pngs[0][1], use_container_width=True)
+            else:
+                st.info("กดดาวน์โหลด PDF ด้านล่างเพื่อเปิดดูผลลัพธ์ครับ")
+
         st.divider()
-        st.success(
-            f"**วิเคราะห์เรียบร้อย ({im_spec.analysis_source}):** เรื่อง **{im_spec.topic_name}** | "
-            f"รูปแบบ `{im_spec.format_kind}` | กริด {im_spec.rows}x{im_spec.cols} | "
-            f"จุดคำตอบ: `{im_spec.answer_zone}` | สร้างแล้ว **{len(im_pages_data)} หน้า**"
-        )
-        if im_spec.raw_summary:
-            st.caption(im_spec.raw_summary)
+        st.subheader("🔄 ขั้นที่ 2: พอเหมือน 100% แล้ว ค่อยกดเปลี่ยนภาพ / โจทย์ / ขยายสูงสุด 100 หน้า")
 
-        # ปรับเรื่อง/คำสั่งที่ตรวจพบได้หากต้องการ
-        with st.expander("ปรับแต่งรายละเอียดเรื่องที่วิเคราะห์ได้ก่อนดาวน์โหลด"):
-            new_topic = st.text_input("ชื่อเรื่อง (Topic)", value=im_spec.topic_name, key="edit_im_topic")
-            new_inst = st.text_input("คำสั่งบนใบงาน (Instruction)", value=im_spec.instruction, key="edit_im_inst")
-            if st.button("อัปเดตหัวข้อ & คำสั่งทั้งชุด", key="apply_im_meta"):
-                im_spec.topic_name = new_topic.strip() or im_spec.topic_name
-                im_spec.instruction = new_inst.strip() or im_spec.instruction
-                for idx_p, p_obj in enumerate(im_pages_data):
-                    p_obj.title = im_spec.topic_name if idx_p == 0 else f"{im_spec.topic_name} — Practice {idx_p + 1}"
-                    p_obj.instruction = im_spec.instruction
-                st.session_state["imitated_spec"] = im_spec
-                st.session_state["imitated_pages"] = im_pages_data
+        m1, m2, m3, m4 = st.columns(4)
+        with m1:
+            mut_pages = st.slider("จำนวนหน้าที่ต้องการ (1–100 หน้า)", min_value=1, max_value=100, value=len(cloned_pages), key="mut_pages")
+        with m2:
+            mut_seed = st.number_input("Seed สุ่มใหม่", min_value=1, max_value=999999, value=2026, key="mut_seed")
+        with m3:
+            do_swap_imgs = st.checkbox("เปลี่ยนรูปภาพใหม่จากคลัง", value=True, key="do_swap_imgs")
+        with m4:
+            do_swap_nums = st.checkbox("สุ่มตัวเลขโจทย์ใหม่", value=True, key="do_swap_nums")
+            do_swap_cols = st.checkbox("เปลี่ยนโทนสีกรอบใหม่", value=False, key="do_swap_cols")
+
+        b_apply, b_reset = st.columns([2, 1])
+        with b_apply:
+            if st.button("✨ นำการเปลี่ยนแปลงไปใช้ & สร้างชุดใหม่ตามพิกัดเดิม", type="primary", use_container_width=True):
+                new_pages = mutate_cloned_pages(
+                    base_tpl=base_tpl,
+                    categories_map=categories_map,
+                    selected_categories=selected_categories,
+                    total_pages=int(mut_pages),
+                    seed=int(mut_seed),
+                    swap_images=bool(do_swap_imgs),
+                    swap_numbers=bool(do_swap_nums),
+                    swap_colors=bool(do_swap_cols),
+                )
+                st.session_state["cloned_pages"] = new_pages
+                st.rerun()
+        with b_reset:
+            if st.button("↩️ รีเซ็ตกลับเป็นต้นฉบับ 100%", use_container_width=True):
+                st.session_state["cloned_pages"] = [base_tpl]
                 st.rerun()
 
-        inc_ans = bool(st.session_state.get("imitated_include_ans", im_ans_key))
-        cur_seed = int(st.session_state.get("imitated_seed", im_seed))
-
-        im_full_pdf = render_imitated_pdf(
-            pages=im_pages_data,
-            spec=im_spec,
-            font_choice=font_choice,
-            custom_font_path=custom_font_path,
-            include_answer_key=inc_ans,
-        )
-        im_ws_pdf = render_imitated_pdf(
-            pages=im_pages_data,
-            spec=im_spec,
-            font_choice=font_choice,
-            custom_font_path=custom_font_path,
-            include_answer_key=False,
-        )
-        im_prev_nums = select_4_preview_pages(im_pages_data)
-        im_prev_pdf = render_imitated_pdf(
-            pages=im_pages_data,
-            spec=im_spec,
-            font_choice=font_choice,
-            custom_font_path=custom_font_path,
-            page_subset=im_prev_nums,
-            include_answer_key=False,
+        full_cloned_pdf = render_cloned_pdf(cloned_pages, font_choice=font_choice, custom_font_path=custom_font_path)
+        st.download_button(
+            f"📥 ดาวน์โหลด PDF ทั้งชุด ({len(cloned_pages)} หน้า)",
+            data=full_cloned_pdf,
+            file_name=f"cloned_worksheet_{len(cloned_pages)}pages_seed_{mut_seed}.pdf",
+            mime="application/pdf",
+            use_container_width=True,
         )
 
-        cover_3 = _render_pdf_to_png_bytes_list(im_ws_pdf, zoom=1.0, page_indices=[0, 1, 2])
-        helper_cfg = _build_safe_config(
-            grade_level=im_spec.grade_level,
-            difficulty=im_spec.difficulty,
-            selected_categories=selected_categories,
-            total_pages=len(im_pages_data),
-        )
-        im_cover_png = render_square_cover_png(
-            helper_cfg,
-            im_pages_data,
-            [b for _, b in cover_3],
-            categories_map,
-            size_px=1200,
-        )
-
-        im_prev_pngs: list[tuple[int, bytes]] = []
-        if fitz:
-            doc_w = fitz.open(stream=im_ws_pdf, filetype="pdf")
-            for p_num in im_prev_nums:
-                if 1 <= p_num <= len(doc_w):
-                    pix = doc_w[p_num - 1].get_pixmap(matrix=fitz.Matrix(1.3, 1.3), alpha=False)
-                    im_prev_pngs.append((p_num, pix.tobytes("png")))
-            doc_w.close()
-
-        im_kit = build_tpt_listing_kit(helper_cfg, im_pages_data)
-        im_zip = build_zip_bundle(im_full_pdf, im_prev_pdf, im_cover_png, im_prev_pngs, im_kit, cur_seed)
-
-        d1, d2, d3, d4 = st.columns(4)
-        with d1:
-            st.download_button(
-                "📄 ดาวน์โหลด PDF ทั้งชุด",
-                data=im_full_pdf,
-                file_name=f"imitated_{im_spec.format_kind}_{len(im_pages_data)}p_seed_{cur_seed}.pdf",
-                mime="application/pdf",
-                use_container_width=True,
-            )
-        with d2:
-            st.download_button(
-                "👀 พรีวิว 4 หน้า (PDF)",
-                data=im_prev_pdf,
-                file_name=f"imitated_preview_4p_seed_{cur_seed}.pdf",
-                mime="application/pdf",
-                use_container_width=True,
-            )
-        with d3:
-            st.download_button(
-                "🖼️ ปก 1:1 (PNG)",
-                data=im_cover_png,
-                file_name="imitated_cover_1x1.png",
-                mime="image/png",
-                use_container_width=True,
-            )
-        with d4:
-            st.download_button(
-                "📦 ดาวน์โหลด ZIP",
-                data=im_zip,
-                file_name=f"imitated_bundle_{len(im_pages_data)}p_seed_{cur_seed}.zip",
-                mime="application/zip",
-                use_container_width=True,
-            )
-
-        total_pdf_pgs = len(im_pages_data) * (2 if inc_ans else 1)
+        # พรีวิวแบบแบ่งหน้า (สูงสุด 100 หน้า)
+        total_p = len(cloned_pages)
         per_batch = 12
-        num_batches = max(1, math.ceil(total_pdf_pgs / per_batch))
-        b_idx = st.selectbox(
-            f"เลือกช่วงหน้าพรีวิว (รวม {total_pdf_pgs} หน้า)",
-            list(range(num_batches)),
-            format_func=lambda b: f"หน้า {b * per_batch + 1} – {min((b + 1) * per_batch, total_pdf_pgs)}",
-            key="im_prev_batch",
+        n_batches = max(1, math.ceil(total_p / per_batch))
+        batch_i = st.selectbox(
+            f"เลือกช่วงหน้าพรีวิว (ทั้งหมด {total_p} หน้า)",
+            list(range(n_batches)),
+            format_func=lambda b: f"หน้า {b * per_batch + 1} – {min((b + 1) * per_batch, total_p)}",
+            key="clone_batch_sel",
         )
         batch_imgs = _render_pdf_to_png_bytes_list(
-            im_full_pdf,
+            full_cloned_pdf,
             zoom=1.15,
-            page_indices=list(range(b_idx * per_batch, min(total_pdf_pgs, (b_idx + 1) * per_batch))),
+            page_indices=list(range(batch_i * per_batch, min(total_p, (batch_i + 1) * per_batch))),
         )
         if batch_imgs:
-            cols_ui = st.columns(3)
-            for idx_b, (pg_n, png_b) in enumerate(batch_imgs):
-                lbl = f"ใบงาน หน้า {pg_n}" if pg_n <= len(im_pages_data) else f"เฉลย หน้า {pg_n - len(im_pages_data)}"
-                with cols_ui[idx_b % 3]:
-                    st.image(png_b, caption=lbl, use_container_width=True)
-        else:
-            st.info("ดาวน์โหลดไฟล์ PDF เพื่อเปิดดูครบทุกหน้าครับ")
+            grid_cols = st.columns(3)
+            for idx_b, (pg_num, png_b) in enumerate(batch_imgs):
+                with grid_cols[idx_b % 3]:
+                    st.image(png_b, caption=f"หน้า {pg_num}", use_container_width=True)
 
 
 # ===========================================================================
-# MODE 1: STANDARD SYSTEM WORKSHEET GENERATOR
+# MODE 2: STANDARD FACTORY
 # ===========================================================================
 else:
     with st.sidebar:
