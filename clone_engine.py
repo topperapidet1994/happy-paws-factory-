@@ -4,12 +4,13 @@ import io
 import json
 import random
 import re
+import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from PIL import Image
+from PIL import Image, ImageStat
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import letter
 from reportlab.lib.utils import ImageReader
@@ -60,6 +61,7 @@ class ClonedPageTemplate:
     border_stroke_hex: str
     elements: list[CloneElement] = field(default_factory=list)
     analysis_source: str = "Local Fallback"
+    diagnostic_msg: str = ""
 
 
 def _clamp_norm(v: Any, default: float = 0.0) -> float:
@@ -70,37 +72,55 @@ def _clamp_norm(v: Any, default: float = 0.0) -> float:
         return default
 
 
-def _extract_gemini_layout(image_bytes: bytes, mime_type: str, api_key: str) -> dict[str, Any] | None:
-    prompt = """You are a precision document layout extractor. Deconstruct this worksheet image into exact normalized coordinates (0 to 1000, where (0,0) is top-left and (1000,1000) is bottom-right) so every element can be reconstructed and edited individually.
+def _parse_json_loose(raw_txt: str) -> dict[str, Any] | None:
+    if not raw_txt:
+        return None
+    s = raw_txt.strip()
+    if s.startswith("```"):
+        s = re.sub(r"^```(?:json)?\s*", "", s, flags=re.IGNORECASE)
+        s = re.sub(r"\s*```$", "", s)
+    try:
+        obj = json.loads(s)
+        return obj if isinstance(obj, dict) else None
+    except Exception:
+        m = re.search(r"\{.*\}", s, flags=re.DOTALL)
+        if m:
+            try:
+                obj = json.loads(m.group(0))
+                return obj if isinstance(obj, dict) else None
+            except Exception:
+                return None
+    return None
 
-Return ONLY valid JSON (no markdown) with this schema:
+
+def _extract_gemini_layout(image_bytes: bytes, mime_type: str, api_key: str) -> tuple[dict[str, Any] | None, str]:
+    prompt = """Extract the worksheet layout into JSON with normalized coordinates (0..1000, top-left=(0,0), bottom-right=(1000,1000)).
+Return ONLY valid JSON:
 {
-  "title": "main worksheet title text",
-  "border_stroke_hex": "#1E293B",
+  "title": "string",
+  "border_stroke_hex": "#0F172A",
   "elements": [
     {
-      "el_type": one of ["box", "answer_box", "line", "text", "number", "image", "image_group"],
-      "x": number 0..1000,
-      "y": number 0..1000,
-      "w": number 0..1000,
-      "h": number 0..1000,
-      "text": "exact text string if el_type is text or number",
-      "num_val": integer if numeric value, else null,
-      "count": integer count of objects if image or image_group (default 1),
-      "font_size": estimated point size 8..28,
-      "bold": true or false,
-      "align": "left" or "center" or "right",
+      "el_type": "box|answer_box|line|text|number|image|image_group",
+      "x": 0..1000,
+      "y": 0..1000,
+      "w": 0..1000,
+      "h": 0..1000,
+      "text": "string",
+      "num_val": null,
+      "count": 1,
+      "font_size": 12.0,
+      "bold": false,
+      "align": "left|center|right",
       "stroke_hex": "#0F172A",
-      "fill_hex": "#FFFFFF" or "" if transparent,
-      "dashed": true or false
+      "fill_hex": "",
+      "dashed": false
     }
   ]
 }
+Include header labels, outer grid/boxes, math equations/numbers, answer boxes, and any illustrations in back-to-front order."""
 
-Rules:
-1. Extract EVERY visible container box, dashed answer box, divider line, header banner, title, instruction text, problem number, math equation/symbol, and EVERY illustration/picture area with its exact bounding box (x, y, w, h).
-2. Order elements from back-to-front (outer containers/boxes first, then lines, then text/numbers/images inside them).
-3. Keep exact text wording and numbers from the original image."""
+    errors: list[str] = []
 
     if genai is not None and genai_types is not None:
         try:
@@ -116,11 +136,12 @@ Rules:
                     temperature=0.1,
                 ),
             )
-            txt = (resp.text or "").strip()
-            if txt:
-                return json.loads(txt)
-        except Exception:
-            pass
+            parsed = _parse_json_loose(getattr(resp, "text", "") or "")
+            if isinstance(parsed, dict) and parsed.get("elements"):
+                return parsed, "OK (google-genai gemini-2.5-flash)"
+            errors.append("google-genai คืนค่าว่างหรือไม่ใช่ JSON ที่มี elements")
+        except Exception as e:
+            errors.append(f"google-genai: {str(e)[:140]}")
 
     url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}"
     payload = {
@@ -145,18 +166,63 @@ Rules:
         headers={"Content-Type": "application/json"},
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=35) as resp:
-        res_json = json.loads(resp.read().decode("utf-8"))
-    cands = res_json.get("candidates") or []
-    if not cands:
-        return None
-    parts = (cands[0].get("content") or {}).get("parts") or []
-    txt = "".join(p.get("text", "") for p in parts if isinstance(p, dict)).strip()
-    if txt.startswith("```"):
-        txt = txt.strip("`")
-        if txt.startswith("json"):
-            txt = txt[4:].strip()
-    return json.loads(txt) if txt else None
+    try:
+        with urllib.request.urlopen(req, timeout=40) as resp:
+            res_json = json.loads(resp.read().decode("utf-8"))
+        cands = res_json.get("candidates") or []
+        if not cands:
+            errors.append("REST API คืน candidates ว่าง")
+        else:
+            parts = (cands[0].get("content") or {}).get("parts") or []
+            txt = "".join(p.get("text", "") for p in parts if isinstance(p, dict))
+            parsed = _parse_json_loose(txt)
+            if isinstance(parsed, dict) and parsed.get("elements"):
+                return parsed, "OK (REST gemini-2.5-flash)"
+            errors.append(f"REST JSON parse ไม่สำเร็จ: {txt[:100]}")
+    except urllib.error.HTTPError as e:
+        body_err = ""
+        try:
+            body_err = e.read().decode("utf-8", errors="ignore")[:160]
+        except Exception:
+            pass
+        errors.append(f"HTTP {e.code}: {body_err or e.reason}")
+    except Exception as e:
+        errors.append(f"REST: {str(e)[:140]}")
+
+    return None, " | ".join(errors) if errors else "ไม่ทราบสาเหตุ"
+
+
+def _build_two_col_table_fallback() -> tuple[str, list[CloneElement]]:
+    """โครงสร้างสำรอง 2 คอลัมน์ x 8 แถว (แบบใบงานบวกเลข/ตารางโจทย์) เมื่อไม่มี Gemini"""
+    els: list[CloneElement] = [
+        CloneElement(el_type="text", x=80, y=55, w=360, h=30, text="NAME : ___________________", font_size=10.5, bold=True, align="left"),
+        CloneElement(el_type="text", x=540, y=55, w=380, h=30, text="DATE : ___________________", font_size=10.5, bold=True, align="left"),
+        CloneElement(el_type="box", x=70, y=105, w=860, h=830, stroke_hex="#1E293B", fill_hex="#FFFFFF"),
+        CloneElement(el_type="line", x=500, y=105, w=2, h=830, stroke_hex="#1E293B"),
+    ]
+    sample_pairs = [
+        ("4 + 5 =", "1 + 5 ="),
+        ("3 + 2 =", "4 + 3 ="),
+        ("6 + 1 =", "1 + 8 ="),
+        ("3 + 0 =", "8 + 2 ="),
+        ("1 + 2 =", "9 + 1 ="),
+        ("6 + 2 =", "0 + 0 ="),
+        ("8 + 2 =", "3 + 6 ="),
+        ("2 + 5 =", "4 + 5 ="),
+    ]
+    row_h = 830.0 / 8.0
+    for r_i, (left_eq, right_eq) in enumerate(sample_pairs):
+        ry = 105.0 + r_i * row_h
+        if r_i > 0:
+            els.append(CloneElement(el_type="line", x=70, y=ry, w=860, h=1.5, stroke_hex="#1E293B"))
+        # ซ้าย
+        els.append(CloneElement(el_type="text", x=90, y=ry + 18, w=240, h=row_h - 36, text=left_eq, font_size=17.0, bold=True, align="left"))
+        els.append(CloneElement(el_type="answer_box", x=350, y=ry + 20, w=115, h=row_h - 40, stroke_hex="#1E293B", fill_hex="#FFFFFF", dashed=False))
+        # ขวา
+        els.append(CloneElement(el_type="text", x=520, y=ry + 18, w=240, h=row_h - 36, text=right_eq, font_size=17.0, bold=True, align="left"))
+        els.append(CloneElement(el_type="answer_box", x=780, y=ry + 20, w=115, h=row_h - 40, stroke_hex="#1E293B", fill_hex="#FFFFFF", dashed=False))
+
+    return "Addition Worksheet", els
 
 
 def clone_worksheet_exact(
@@ -164,19 +230,20 @@ def clone_worksheet_exact(
     mime_type: str = "image/png",
     gemini_api_key: str = "",
 ) -> ClonedPageTemplate:
-    """ถอดพิกัดและแยกองค์ประกอบ (ข้อความ ตัวเลข กล่อง ภาพ) เป็นชิ้นส่วนที่แก้ไขได้จริง"""
+    """ถอดพิกัดและแยกองค์ประกอบเป็นชิ้นส่วนที่แก้ไขได้จริง"""
     img = Image.open(io.BytesIO(image_bytes)).convert("RGBA")
     w, h = img.size
 
     parsed = None
-    source_lbl = "Local Editable Grid (ใส่ GEMINI_API_KEY เพื่อถอดโครงสร้างจากภาพต้นฉบับ)"
+    diag_msg = "ไม่ได้ใส่ GEMINI_API_KEY"
+    source_lbl = "Local Grid Fallback"
+
     if gemini_api_key and gemini_api_key.strip():
-        try:
-            parsed = _extract_gemini_layout(image_bytes, mime_type, gemini_api_key.strip())
-            if isinstance(parsed, dict) and parsed.get("elements"):
-                source_lbl = "Gemini Vision Editable Elements"
-        except Exception:
-            parsed = None
+        parsed, diag_msg = _extract_gemini_layout(image_bytes, mime_type, gemini_api_key.strip())
+        if isinstance(parsed, dict) and parsed.get("elements"):
+            source_lbl = "Gemini Vision Editable Elements"
+        else:
+            source_lbl = "Local Grid Fallback (Gemini ไม่สำเร็จ)"
 
     elements: list[CloneElement] = []
     title = "Cloned Worksheet"
@@ -193,8 +260,8 @@ def clone_worksheet_exact(
                 el_type = "text"
             ex = _clamp_norm(raw_el.get("x"), 50)
             ey = _clamp_norm(raw_el.get("y"), 50)
-            ew = max(12.0, _clamp_norm(raw_el.get("w"), 120))
-            eh = max(12.0, _clamp_norm(raw_el.get("h"), 40))
+            ew = max(10.0, _clamp_norm(raw_el.get("w"), 120))
+            eh = max(10.0, _clamp_norm(raw_el.get("h"), 35))
             txt = str(raw_el.get("text") or "")
             n_val = raw_el.get("num_val")
             try:
@@ -232,101 +299,7 @@ def clone_worksheet_exact(
                 )
             )
     else:
-        title = "Editable Worksheet Template"
-        elements.append(
-            CloneElement(
-                el_type="box",
-                x=50,
-                y=40,
-                w=900,
-                h=80,
-                stroke_hex="#0F172A",
-                fill_hex="#EFF6FF",
-            )
-        )
-        elements.append(
-            CloneElement(
-                el_type="text",
-                x=80,
-                y=55,
-                w=840,
-                h=50,
-                text="Math Practice Worksheet",
-                font_size=18.0,
-                bold=True,
-                align="center",
-                stroke_hex="#0F172A",
-            )
-        )
-        for r_i in range(2):
-            for c_i in range(3):
-                q_idx = r_i * 3 + c_i + 1
-                bx = 50 + c_i * 310
-                by = 160 + r_i * 380
-                elements.append(
-                    CloneElement(
-                        el_type="box",
-                        x=bx,
-                        y=by,
-                        w=280,
-                        h=340,
-                        stroke_hex="#1E3A8A",
-                        fill_hex="#FFFFFF",
-                    )
-                )
-                elements.append(
-                    CloneElement(
-                        el_type="number",
-                        x=bx + 15,
-                        y=by + 12,
-                        w=40,
-                        h=30,
-                        text=str(q_idx),
-                        num_val=q_idx,
-                        font_size=12.0,
-                        bold=True,
-                        align="left",
-                        stroke_hex="#1E3A8A",
-                    )
-                )
-                elements.append(
-                    CloneElement(
-                        el_type="image_group",
-                        x=bx + 30,
-                        y=by + 50,
-                        w=220,
-                        h=180,
-                        count=q_idx + 1,
-                        src=("bear" if q_idx % 2 else "cat", None),
-                    )
-                )
-                elements.append(
-                    CloneElement(
-                        el_type="answer_box",
-                        x=bx + 90,
-                        y=by + 255,
-                        w=100,
-                        h=55,
-                        stroke_hex="#1E3A8A",
-                        fill_hex="#FFFFFF",
-                        dashed=True,
-                    )
-                )
-                elements.append(
-                    CloneElement(
-                        el_type="number",
-                        x=bx + 95,
-                        y=by + 262,
-                        w=90,
-                        h=40,
-                        text="",
-                        num_val=None,
-                        font_size=16.0,
-                        bold=True,
-                        align="center",
-                        stroke_hex="#0F172A",
-                    )
-                )
+        title, elements = _build_two_col_table_fallback()
 
     return ClonedPageTemplate(
         width_px=w,
@@ -335,6 +308,7 @@ def clone_worksheet_exact(
         border_stroke_hex=border_hex,
         elements=elements,
         analysis_source=source_lbl,
+        diagnostic_msg=diag_msg,
     )
 
 
@@ -457,12 +431,6 @@ def render_cloned_pdf(
     c.setTitle("Cloned Worksheet")
 
     for page in pages:
-        c.saveState()
-        c.setStrokeColor(_safe_hex(page.border_stroke_hex, "#0F172A"))
-        c.setLineWidth(1.5)
-        c.rect(14, 14, page_w - 28, page_h - 28, stroke=1, fill=0)
-        c.restoreState()
-
         for el in page.elements:
             px = (el.x / 1000.0) * page_w
             pw = (el.w / 1000.0) * page_w
@@ -475,15 +443,15 @@ def render_cloned_pdf(
                 c.setStrokeColor(_safe_hex(el.stroke_hex, "#0F172A"))
                 if has_fill:
                     c.setFillColor(_safe_hex(el.fill_hex, "#FFFFFF"))
-                c.setLineWidth(1.6 if el.el_type == "answer_box" else 1.2)
-                if el.dashed or el.el_type == "answer_box":
+                c.setLineWidth(1.4 if el.el_type == "answer_box" else 1.1)
+                if el.dashed:
                     c.setDash([4, 2.5])
-                c.roundRect(px, py, pw, ph, radius=5, stroke=1, fill=1 if has_fill else 0)
+                c.roundRect(px, py, pw, ph, radius=4, stroke=1, fill=1 if has_fill else 0)
                 c.setDash([])
 
             elif el.el_type == "line":
                 c.setStrokeColor(_safe_hex(el.stroke_hex, "#0F172A"))
-                c.setLineWidth(1.2)
+                c.setLineWidth(1.1)
                 if pw >= ph:
                     mid_y = py + ph / 2.0
                     c.line(px, mid_y, px + pw, mid_y)
