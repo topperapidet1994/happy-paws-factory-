@@ -16,6 +16,7 @@ from clone_engine import (
     edit_cloned_element,
     mutate_cloned_pages,
     render_cloned_pdf,
+    render_overlay_guide_png,
     template_to_editable_code,
 )
 from worksheet_generator import (
@@ -285,6 +286,7 @@ if work_mode.startswith("1."):
             st.session_state["cloned_pages"] = [base_tpl]
             st.session_state["cloned_orig_bytes"] = sample_file.getvalue()
             st.session_state["cloned_code_text"] = template_to_editable_code(base_tpl)
+            st.session_state["live_edit_sync_ver"] = st.session_state.get("live_edit_sync_ver", 0) + 1
 
     base_tpl: ClonedPageTemplate | None = st.session_state.get("cloned_base_tpl")
     cloned_pages: list[ClonedPageTemplate] | None = st.session_state.get("cloned_pages")
@@ -343,84 +345,129 @@ if work_mode.startswith("1."):
             value=1,
             key="edit_target_page_num",
         )
-        target_page_obj = cloned_pages[int(sel_pg_num) - 1]
+        pg_idx = int(sel_pg_num) - 1
+        target_page_obj = cloned_pages[pg_idx]
         el_options = list(range(len(target_page_obj.elements)))
 
         def _fmt_el(i: int) -> str:
             """Format element dropdown labels for quick identification."""
             e = target_page_obj.elements[i]
             preview_txt = e.text or (str(e.num_val) if e.num_val is not None else (e.src[0] if e.src else ""))
-            return f"#{i + 1} [{e.el_type}] — {preview_txt[:28]}"
+            return f"#{i + 1} [{e.el_type}] ({e.x:.0f},{e.y:.0f}) — {preview_txt[:24]}"
 
-        with st.expander("✏️ แก้ไขข้อความ / ตัวเลข / โจทย์ / รูปภาพ ของชิ้นส่วนที่เลือกโดยตรง", expanded=False):
-            chosen_el_idx = st.selectbox("เลือกชิ้นส่วนบนหน้า", el_options, format_func=_fmt_el, key="chosen_el_idx")
+        sync_ver = int(st.session_state.get("live_edit_sync_ver", 0))
+
+        with st.expander("⚡ แก้ไขแบบเรียลไทม์ (ตำแหน่งพิกัด x,y,w,h + ข้อความ/ตัวเลข + รูปภาพ)", expanded=True):
+            chosen_el_idx = st.selectbox(
+                "เลือกชิ้นส่วนบนหน้า",
+                el_options,
+                format_func=_fmt_el,
+                key=f"chosen_el_idx_{pg_idx}",
+            )
             cur_el = target_page_obj.elements[chosen_el_idx]
+            el_ver_key = f"el_loaded_token_{pg_idx}_{chosen_el_idx}_{sync_ver}"
+            if st.session_state.get("active_el_token") != el_ver_key:
+                st.session_state["active_el_token"] = el_ver_key
+                st.session_state["rt_el_type"] = cur_el.el_type
+                st.session_state["rt_el_text"] = cur_el.text
+                st.session_state["rt_el_num"] = int(cur_el.num_val) if cur_el.num_val is not None else 0
+                st.session_state["rt_el_cnt"] = int(cur_el.count)
+                st.session_state["rt_el_fsize"] = float(cur_el.font_size)
+                st.session_state["rt_el_x"] = float(cur_el.x)
+                st.session_state["rt_el_y"] = float(cur_el.y)
+                st.session_state["rt_el_w"] = float(cur_el.w)
+                st.session_state["rt_el_h"] = float(cur_el.h)
+                cur_k = cur_el.src[0] if (cur_el.src and cur_el.src[0] in img_choices) else next(iter(img_choices.keys()))
+                st.session_state["rt_el_img"] = cur_k
+
+            def _push_live_change():
+                """Apply widget changes immediately to the active cloned page in session state."""
+                p_cur = st.session_state["cloned_pages"][pg_idx]
+                img_key_val = st.session_state.get("rt_el_img")
+                chosen_src_tuple = img_choices.get(img_key_val) if img_key_val else None
+                updated_p = edit_cloned_element(
+                    p_cur,
+                    int(chosen_el_idx),
+                    new_el_type=st.session_state.get("rt_el_type"),
+                    new_text=st.session_state.get("rt_el_text"),
+                    new_num_val=int(st.session_state.get("rt_el_num", 0)),
+                    new_count=int(st.session_state.get("rt_el_cnt", 1)),
+                    new_font_size=float(st.session_state.get("rt_el_fsize", 12.0)),
+                    new_x=float(st.session_state.get("rt_el_x", p_cur.elements[chosen_el_idx].x)),
+                    new_y=float(st.session_state.get("rt_el_y", p_cur.elements[chosen_el_idx].y)),
+                    new_w=float(st.session_state.get("rt_el_w", p_cur.elements[chosen_el_idx].w)),
+                    new_h=float(st.session_state.get("rt_el_h", p_cur.elements[chosen_el_idx].h)),
+                    new_src=chosen_src_tuple if st.session_state.get("rt_el_type") in ("image", "image_group") else None,
+                )
+                st.session_state["cloned_pages"][pg_idx] = updated_p
+                if pg_idx == 0:
+                    st.session_state["cloned_base_tpl"] = updated_p
+                    st.session_state["cloned_code_text"] = template_to_editable_code(updated_p)
+
+            g1, g2, g3, g4 = st.columns(4)
+            with g1:
+                st.number_input("พิกัด X (0-1000)", min_value=0.0, max_value=1000.0, step=2.0, key="rt_el_x", on_change=_push_live_change)
+            with g2:
+                st.number_input("พิกัด Y (0-1000)", min_value=0.0, max_value=1000.0, step=2.0, key="rt_el_y", on_change=_push_live_change)
+            with g3:
+                st.number_input("ความกว้าง W", min_value=4.0, max_value=1000.0, step=2.0, key="rt_el_w", on_change=_push_live_change)
+            with g4:
+                st.number_input("ความสูง H", min_value=4.0, max_value=1000.0, step=2.0, key="rt_el_h", on_change=_push_live_change)
 
             c_ed1, c_ed2, c_ed3 = st.columns(3)
             with c_ed1:
-                ed_text = st.text_input("แก้ข้อความ / โจทย์ / ตัวเลข", value=cur_el.text, key="ed_el_text")
-                ed_fsize = st.number_input(
-                    "ขนาดตัวอักษร",
-                    min_value=7.0,
-                    max_value=42.0,
-                    value=float(cur_el.font_size),
-                    key="ed_el_fsize",
+                st.selectbox(
+                    "ชนิดชิ้นส่วน",
+                    ["text", "number", "box", "answer_box", "line", "image", "image_group"],
+                    key="rt_el_type",
+                    on_change=_push_live_change,
                 )
+                st.text_input("ข้อความ / โจทย์ / ตัวเลข", key="rt_el_text", on_change=_push_live_change)
             with c_ed2:
-                init_num = int(cur_el.num_val) if cur_el.num_val is not None else 1
-                ed_num = st.number_input("ค่าตัวเลข (Number)", min_value=-50, max_value=100, value=init_num, key="ed_el_num")
-                ed_cnt = st.number_input("จำนวนรูปในกลุ่ม (Count)", min_value=1, max_value=25, value=int(cur_el.count), key="ed_el_cnt")
+                st.number_input("ค่าตัวเลข (Number)", min_value=-50, max_value=100, key="rt_el_num", on_change=_push_live_change)
+                st.number_input("ขนาดฟอนต์", min_value=7.0, max_value=42.0, step=0.5, key="rt_el_fsize", on_change=_push_live_change)
             with c_ed3:
-                cur_img_key = cur_el.src[0] if (cur_el.src and cur_el.src[0] in img_choices) else next(iter(img_choices.keys()))
-                chosen_img_name = st.selectbox(
-                    "เปลี่ยนรูปภาพของชิ้นนี้ (จากหมวดที่เลือก)",
+                st.selectbox(
+                    "รูปภาพ (จากหมวดที่เลือก)",
                     list(img_choices.keys()),
-                    index=list(img_choices.keys()).index(cur_img_key),
-                    key="ed_el_img",
+                    key="rt_el_img",
+                    on_change=_push_live_change,
                 )
+                st.number_input("จำนวนรูปในกลุ่ม (Count)", min_value=1, max_value=25, key="rt_el_cnt", on_change=_push_live_change)
 
-            b_save_txt, b_save_num, b_save_img = st.columns(3)
-            with b_save_txt:
-                if st.button("💾 บันทึกข้อความ/ขนาดตัวอักษร", use_container_width=True):
-                    updated_p = edit_cloned_element(
-                        target_page_obj,
-                        int(chosen_el_idx),
-                        new_text=ed_text,
-                        new_count=int(ed_cnt),
-                        new_font_size=float(ed_fsize),
+            b_add, b_del = st.columns(2)
+            with b_add:
+                if st.button("➕ เพิ่มชิ้นส่วนใหม่บนหน้านี้", use_container_width=True):
+                    from clone_engine import CloneElement
+
+                    p_cur = st.session_state["cloned_pages"][pg_idx]
+                    p_cur.elements.append(
+                        CloneElement(
+                            el_type="text",
+                            x=100.0,
+                            y=100.0,
+                            w=180.0,
+                            h=36.0,
+                            text="New Item",
+                            font_size=13.0,
+                            bold=True,
+                            align="left",
+                            src=next(iter(img_choices.values())),
+                        )
                     )
-                    cloned_pages[int(sel_pg_num) - 1] = updated_p
-                    st.session_state["cloned_pages"] = cloned_pages
-                    st.session_state["cloned_code_text"] = template_to_editable_code(updated_p)
+                    st.session_state["cloned_pages"][pg_idx] = p_cur
+                    st.session_state["live_edit_sync_ver"] = sync_ver + 1
                     st.rerun()
-            with b_save_num:
-                if st.button("🔢 บันทึกค่าตัวเลขใหม่", use_container_width=True):
-                    updated_p = edit_cloned_element(
-                        target_page_obj,
-                        int(chosen_el_idx),
-                        new_num_val=int(ed_num),
-                        new_count=int(ed_cnt),
-                        new_font_size=float(ed_fsize),
-                    )
-                    cloned_pages[int(sel_pg_num) - 1] = updated_p
-                    st.session_state["cloned_pages"] = cloned_pages
-                    st.session_state["cloned_code_text"] = template_to_editable_code(updated_p)
-                    st.rerun()
-            with b_save_img:
-                if st.button("🖼️ เปลี่ยนรูปภาพของชิ้นนี้", use_container_width=True):
-                    updated_p = edit_cloned_element(
-                        target_page_obj,
-                        int(chosen_el_idx),
-                        new_src=img_choices[chosen_img_name],
-                        new_count=int(ed_cnt),
-                    )
-                    cloned_pages[int(sel_pg_num) - 1] = updated_p
-                    st.session_state["cloned_pages"] = cloned_pages
-                    st.session_state["cloned_code_text"] = template_to_editable_code(updated_p)
+            with b_del:
+                if st.button("🗑️ ลบชิ้นส่วนที่เลือก", use_container_width=True) and len(target_page_obj.elements) > 1:
+                    p_cur = st.session_state["cloned_pages"][pg_idx]
+                    p_cur.elements.pop(int(chosen_el_idx))
+                    st.session_state["cloned_pages"][pg_idx] = p_cur
+                    st.session_state["live_edit_sync_ver"] = sync_ver + 1
                     st.rerun()
 
         first_pdf = render_cloned_pdf(
-            [cloned_pages[int(sel_pg_num) - 1]],
+            [cloned_pages[pg_idx]],
             font_choice=font_choice,
             custom_font_path=custom_font_path,
         )
@@ -428,11 +475,16 @@ if work_mode.startswith("1."):
 
         cmp_l, cmp_r = st.columns(2)
         with cmp_l:
-            st.markdown("#### ต้นฉบับ (Original)")
+            st.markdown("#### ต้นฉบับ & กรอบพิกัดชิ้นส่วน (0–1000)")
             if st.session_state.get("cloned_orig_bytes"):
-                st.image(st.session_state["cloned_orig_bytes"], use_container_width=True)
+                guide_png = render_overlay_guide_png(
+                    st.session_state["cloned_orig_bytes"],
+                    target_page_obj,
+                    selected_idx=int(chosen_el_idx) if el_options else 0,
+                )
+                st.image(guide_png, use_container_width=True)
         with cmp_r:
-            st.markdown(f"#### ผลลัพธ์จริงที่แก้ไขได้ (หน้า {int(sel_pg_num)})")
+            st.markdown(f"#### ผลลัพธ์จริงแบบเรียลไทม์ (หน้า {int(sel_pg_num)})")
             if first_pngs:
                 st.image(first_pngs[0][1], use_container_width=True)
             else:
