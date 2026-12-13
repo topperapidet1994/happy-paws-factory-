@@ -1,4 +1,5 @@
 import base64
+import copy
 from pathlib import Path
 
 import requests
@@ -178,7 +179,7 @@ def rebuild_exports_from_pages(pages, cfg: WorksheetConfig, merged_cats: dict[st
 
 def main():
     ensure_session_state()
-    st.title("🐾 Happy Paws Worksheet & TpT Studio")
+    st.title("🐾 Happy Paws Math Worksheet & TpT Studio")
     st.caption(
         "8.5\" × 11\" US Letter Worksheets • Real-Time Frame, Font & Image Category Controls • "
         "Pre-K to Grade 3 Multi-Subject • Overlaid Answer Key"
@@ -395,7 +396,6 @@ def main():
     ])
 
     with tab1:
-        # Real-time top toolbar on the worksheet panel (Font, Frame, Image Categories)
         rt1, rt2, rt3 = st.columns([1.3, 1.3, 1.8])
         with rt1:
             chosen_font_live = st.selectbox(
