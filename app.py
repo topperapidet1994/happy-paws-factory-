@@ -648,7 +648,7 @@ if work_mode.startswith("1."):
         st.divider()
         st.subheader("🔄 ขั้นที่ 2: สุ่มเปลี่ยนรูปภาพ / ตัวเลข / สี และขยายสร้างสูงสุด 100 หน้า")
 
-    m1, m2, m3, m4 = st.columns(4)
+        m1, m2, m3, m4 = st.columns(4)
         with m1:
             mut_pages = st.slider(
                 "จำนวนหน้าที่ต้องการ (1–100 หน้า)",
