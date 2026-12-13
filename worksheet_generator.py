@@ -40,8 +40,8 @@ def _build_30_topics_for_grade(grade_tag: str) -> dict[str, tuple[str, str, str]
             ("AB Picture Patterns", "Look at the AB pattern and circle A, B, or C for what comes next.", "pattern_abc"),
             ("ABB Picture Patterns", "Look at the ABB pattern and circle A, B, or C for what comes next.", "pattern_abc"),
             ("AAB Picture Patterns", "Look at the AAB pattern and circle A, B, or C for what comes next.", "pattern_abc"),
-            ("Add Within 5", "Count both picture groups together and write the sum.", "add_row"),
-            ("Take Away Within 5", "Start with the first group, take away the second, and write what is left.", "sub_row"),
+            ("Add Within 5", "Solve each addition problem and write the sum in the box.", "add_row"),
+            ("Take Away Within 5", "Solve each subtraction problem and write the answer in the box.", "sub_row"),
             ("One More Object", "Add 1 to the starting number and write the answer in the box.", "step_one_more"),
             ("One Less Object", "Subtract 1 from the starting number and write the answer in the box.", "step_one_less"),
             ("Same Number Pairs", "Compare both sides and write = when equal or > / <.", "compare_sym"),
@@ -53,14 +53,14 @@ def _build_30_topics_for_grade(grade_tag: str) -> dict[str, tuple[str, str, str]
             ("Shape & Picture Pairs", "Match each picture group on the left to its matching set on the right.", "match_pair"),
             ("Sort More vs. Less", "Compare Left and Right sets and write > or <.", "compare_sym"),
             ("Count & Circle Next", "Follow the repeating picture order and circle A, B, or C.", "pattern_abc"),
-            ("Put Together Sets", "Add the two small picture groups and write the total.", "add_row"),
-            ("Left Over Objects", "Subtract the second group from the first and write what remains.", "sub_row"),
-            ("Double the Small Group", "Add the picture group to itself and write the total.", "double_add"),
+            ("Put Together Sets", "Add the numbers and write the total in the box.", "add_row"),
+            ("Left Over Objects", "Subtract the second number from the first and write what remains.", "sub_row"),
+            ("Double the Small Group", "Add the number to itself and write the total.", "double_add"),
             ("Compare Small Groups", "Compare Left and Right groups and write >, <, or =.", "compare_sym"),
             ("Complete the Sequence", "Look at the pattern and circle the picture choice (A, B, or C).", "pattern_abc"),
             ("Count by 1s Grid", "Count the pictures in each grid box and write the count.", "count_box"),
             ("Match Quantities", "Draw a line from each left picture set to its matching number.", "match_num"),
-            ("Easy Sum Boxes", "Add both groups of pictures and write the sum in the box.", "add_row"),
+            ("Easy Sum Boxes", "Add the numbers and write the sum in the box.", "add_row"),
             ("Mixed Pre-K Number Check", "Count the pictures in each box and write the number.", "count_box"),
         ]
     elif grade_tag == "Kindergarten":
@@ -70,18 +70,18 @@ def _build_30_topics_for_grade(grade_tag: str) -> dict[str, tuple[str, str, str]
             ("Match Pictures to Numbers", "Count the pictures on the left and draw a line to the matching number.", "match_num"),
             ("Greater Number Box", "Count both groups and write the greater number.", "pick_max"),
             ("Less Number Box", "Count both groups and write the smaller number.", "pick_min"),
-            ("Picture Addition to 10", "Count and add both picture groups together, then write the sum.", "add_row"),
-            ("Picture Subtraction from 10", "Start with the first group, take away the second, and write what is left.", "sub_row"),
+            ("Addition to 10", "Solve each addition problem and write the sum in the box.", "add_row"),
+            ("Subtraction from 10", "Solve each subtraction problem and write the answer in the box.", "sub_row"),
             ("Picture Patterns (A, B, C)", "Look at the pattern and circle the picture choice (A, B, or C) that comes next.", "pattern_abc"),
             ("Picture Value Grid", "Use the picture values at the top to solve each box.", "value_grid"),
-            ("Make 5 / Make 10 Sums", "Add both picture groups together and write the sum.", "add_row"),
-            ("Take Apart Within 10", "Start with the first group, take away the second, and write what is left.", "sub_row"),
+            ("Make 5 / Make 10 Sums", "Add the numbers and write the sum in the box.", "add_row"),
+            ("Take Apart Within 10", "Subtract the second number from the first and write what is left.", "sub_row"),
             ("Number After Check", "Write the number that comes right after in the box.", "missing_after"),
             ("Number Before Check", "Write the number that comes right before in the box.", "missing_before"),
             ("Count & Compare Sets", "Compare Left and Right groups and write >, <, or =.", "compare_sym"),
             ("Simple Addition Within 10", "Add the two numbers and write the sum in the box.", "num_step_add"),
             ("Simple Subtraction Within 10", "Subtract the second number from the first and write the answer in the box.", "num_step_sub"),
-            ("Doubles Within 10", "Add the picture group to itself and write the sum.", "double_add"),
+            ("Doubles Within 10", "Add the number to itself and write the sum in the box.", "double_add"),
             ("1 More Than Number", "Add 1 to the number and write the answer in the box.", "step_one_more"),
             ("1 Less Than Number", "Subtract 1 from the number and write the answer in the box.", "step_one_less"),
             ("Matching Sets to Digits", "Draw a line from each group on the left to its matching number.", "match_num"),
@@ -89,8 +89,8 @@ def _build_30_topics_for_grade(grade_tag: str) -> dict[str, tuple[str, str, str]
             ("Which Group Has Fewer?", "Count both groups and write the smaller number.", "pick_min"),
             ("Repeating Visual Patterns", "Follow the pattern and circle A, B, or C for the next picture.", "pattern_abc"),
             ("Picture Value Sums & Diffs", "Use the picture values at the top to solve each box.", "value_grid"),
-            ("Plus 1 / Plus 2 Facts", "Add both picture groups together and write the sum.", "add_row"),
-            ("Minus 1 / Minus 2 Facts", "Start with the first group, take away the second, and write what is left.", "sub_row"),
+            ("Plus 1 / Plus 2 Facts", "Add the numbers and write the sum in the box.", "add_row"),
+            ("Minus 1 / Minus 2 Facts", "Subtract the second number from the first and write what is left.", "sub_row"),
             ("Equal or Not Equal", "Compare both sides and write >, <, or =.", "compare_sym"),
             ("Find Missing Number (+)", "Write the missing number in the box to complete the addition.", "missing_add_part"),
             ("Find Missing Number (-)", "Write the missing number in the box to complete the subtraction.", "missing_sub_part"),
@@ -103,28 +103,28 @@ def _build_30_topics_for_grade(grade_tag: str) -> dict[str, tuple[str, str, str]
             ("Match Sets to Numbers", "Count the pictures on the left and draw a line to the matching number.", "match_num"),
             ("Greater Value Selection", "Count both sides and write the greater number.", "pick_max"),
             ("Less Value Selection", "Count both sides and write the smaller number.", "pick_min"),
-            ("Addition Within 15", "Count and add both picture groups together, then write the sum.", "add_row"),
-            ("Subtraction Within 15", "Start with the first group, take away the second, and write what is left.", "sub_row"),
+            ("Addition Within 15", "Solve each addition problem and write the sum in the box.", "add_row"),
+            ("Subtraction Within 15", "Solve each subtraction problem and write the answer in the box.", "sub_row"),
             ("Picture Pattern Choices", "Look at the pattern and circle the picture choice (A, B, or C) that comes next.", "pattern_abc"),
             ("Picture Value Grid", "Use the picture values at the top to solve each box.", "value_grid"),
             ("Missing Addend", "Write the missing number in the box needed to complete the sum.", "missing_add_part"),
             ("Missing Subtrahend", "Write the missing number in the box subtracted to get the result.", "missing_sub_part"),
-            ("Doubles & Near Doubles", "Add the two groups together and write the sum.", "double_add"),
+            ("Doubles & Near Doubles", "Add the number to itself and write the sum.", "double_add"),
             ("Add 3 Numbers", "Add the three numbers together and write the total in the box.", "triple_add"),
             ("Number Before", "Write the number that comes right before in the box.", "missing_before"),
             ("Number After", "Write the number that comes right after in the box.", "missing_after"),
             ("Compare Sums vs. Counts", "Compare both sides and write >, <, or =.", "compare_sym"),
-            ("Take Away & Compare", "Start with the first group, take away the second, and write what is left.", "sub_row"),
+            ("Take Away & Compare", "Subtract the second number from the first and write what is left.", "sub_row"),
             ("Skip Count by 2s", "Count by 2s and write the missing number in the box.", "skip_count_2"),
             ("Even or Odd Check", "Write EVEN or ODD in the box for each number.", "even_odd"),
-            ("Fact Family Addition", "Add both picture groups together and write the sum.", "add_row"),
-            ("Fact Family Subtraction", "Start with the first group, take away the second, and write what is left.", "sub_row"),
+            ("Fact Family Addition", "Add the numbers and write the sum in the box.", "add_row"),
+            ("Fact Family Subtraction", "Subtract the second number from the first and write what is left.", "sub_row"),
             ("Greater Number Challenge", "Count both groups and write the greater number.", "pick_max"),
             ("Smaller Number Challenge", "Count both groups and write the smaller number.", "pick_min"),
             ("Pattern Completion (A/B/C)", "Follow the visual pattern and circle A, B, or C.", "pattern_abc"),
             ("Picture Value Equations", "Use the picture values at the top to solve each box.", "value_grid"),
-            ("Add Within 15 Grid", "Add both picture groups together and write the sum.", "add_row"),
-            ("Subtract Within 15 Grid", "Start with the first group, take away the second, and write what is left.", "sub_row"),
+            ("Add Within 15 Grid", "Add the numbers and write the sum in the box.", "add_row"),
+            ("Subtract Within 15 Grid", "Subtract the second number from the first and write what is left.", "sub_row"),
             ("Match Quantities to Values", "Draw a line from each group on the left to its matching number.", "match_num"),
             ("Addition Facts Within 15", "Add the two numbers and write the sum in the box.", "num_step_add"),
             ("Grade 1 Math Mixed Practice", "Count the pictures in each box and write the number.", "count_box"),
@@ -136,30 +136,30 @@ def _build_30_topics_for_grade(grade_tag: str) -> dict[str, tuple[str, str, str]
             ("Match Groups to Numbers", "Count the pictures on the left and draw a line to the matching number.", "match_num"),
             ("Identify Greater Number", "Count both sides and write the greater number.", "pick_max"),
             ("Identify Lesser Number", "Count both sides and write the smaller number.", "pick_min"),
-            ("Addition Within 20", "Count and add both picture groups together, then write the sum.", "add_row"),
-            ("Subtraction Within 20", "Start with the first group, take away the second, and write what is left.", "sub_row"),
+            ("Addition Within 20", "Solve each addition problem and write the sum in the box.", "add_row"),
+            ("Subtraction Within 20", "Solve each subtraction problem and write the answer in the box.", "sub_row"),
             ("Complex Picture Patterns", "Look at the pattern and circle the picture choice (A, B, or C) that comes next.", "pattern_abc"),
             ("Picture Value Grid", "Use the picture values at the top to solve each box.", "value_grid"),
             ("Missing Addend to 20", "Write the missing addend in the box that completes the addition.", "missing_add_part"),
             ("Missing Number in Subtraction", "Write the missing number in the box for the subtraction sentence.", "missing_sub_part"),
-            ("Repeated Addition (Groups)", "Add the two groups together and write the sum.", "add_row"),
+            ("Repeated Addition (Groups)", "Add the numbers and write the sum in the box.", "add_row"),
             ("Skip Counting by 2s", "Complete the skip-counting by 2s in the box.", "skip_count_2"),
             ("Skip Counting by 5s", "Complete the skip-counting by 5s in the box.", "skip_count_5"),
             ("Even & Odd Numbers", "Write EVEN or ODD in the box for each number.", "even_odd"),
             ("Two-Step Add & Subtract", "Add the first two numbers, subtract the third, and write the answer.", "add_sub_mix"),
             ("Number Before", "Write the number that comes right before in the box.", "missing_before"),
             ("Number After", "Write the number that comes right after in the box.", "missing_after"),
-            ("Doubles Facts Within 20", "Add the group to itself and write the sum.", "double_add"),
+            ("Doubles Facts Within 20", "Add the number to itself and write the sum.", "double_add"),
             ("Greater of Two Sets", "Count both groups and write the greater number.", "pick_max"),
             ("Smaller of Two Sets", "Count both groups and write the smaller number.", "pick_min"),
             ("Compare Expressions (>, <, =)", "Compare both sides and write >, <, or =.", "compare_sym"),
-            ("Subtract & Check Remainder", "Start with the first group, take away the second, and write what is left.", "sub_row"),
+            ("Subtract & Check Remainder", "Subtract the second number from the first and write what is left.", "sub_row"),
             ("Pattern Recognition (A/B/C)", "Follow the visual sequence and circle A, B, or C.", "pattern_abc"),
             ("Picture Value Algebra", "Use the picture values at the top to solve each box.", "value_grid"),
             ("Three-Number Addition", "Add the three numbers together and write the sum in the box.", "triple_add"),
             ("Match Sets to Totals", "Draw a line from each left group to its matching number.", "match_num"),
             ("Addition & Subtraction Within 20", "Solve the problem and write the answer in the box.", "num_step_add"),
-            ("Subtraction Practice to 20", "Start with the first group, take away the second, and write what is left.", "sub_row"),
+            ("Subtraction Practice to 20", "Subtract the second number from the first and write what is left.", "sub_row"),
             ("Grade 2 Math Mixed Review", "Count the pictures in each box and write the number.", "count_box"),
         ]
     else:
@@ -169,8 +169,8 @@ def _build_30_topics_for_grade(grade_tag: str) -> dict[str, tuple[str, str, str]
             ("Match Arrays to Numbers", "Count the pictures on the left and draw a line to the matching number.", "match_num"),
             ("Greater Value Comparison", "Count both sides and write the greater number.", "pick_max"),
             ("Lesser Value Comparison", "Count both sides and write the smaller number.", "pick_min"),
-            ("Addition Within 25", "Count and add both picture groups together, then write the sum.", "add_row"),
-            ("Subtraction Within 25", "Start with the first group, take away the second, and write what is left.", "sub_row"),
+            ("Addition Within 25", "Solve each addition problem and write the sum in the box.", "add_row"),
+            ("Subtraction Within 25", "Solve each subtraction problem and write the answer in the box.", "sub_row"),
             ("Pattern Rules (A, B, C)", "Look at the pattern and circle the picture choice (A, B, or C) that comes next.", "pattern_abc"),
             ("Picture Value Grid", "Use the picture values at the top to solve each box.", "value_grid"),
             ("Equal Groups Multiplication", "Multiply the equal groups and write the total in the box.", "mul_groups"),
@@ -182,7 +182,7 @@ def _build_30_topics_for_grade(grade_tag: str) -> dict[str, tuple[str, str, str]
             ("Even or Odd Numbers", "Write EVEN or ODD in the box for each number.", "even_odd"),
             ("Two-Step Operations (+ / -)", "Add the first two numbers, subtract the third, and write the answer.", "add_sub_mix"),
             ("Three-Term Addition", "Add all three numbers and write the total sum in the box.", "triple_add"),
-            ("Doubles Check", "Add the group to itself and write the total.", "double_add"),
+            ("Doubles Check", "Add the number to itself and write the total.", "double_add"),
             ("Greater Number Challenge", "Count both groups and write the greater number.", "pick_max"),
             ("Smaller Number Challenge", "Count both groups and write the smaller number.", "pick_min"),
             ("Compare Values (>, <, =)", "Compare both sides and write >, <, or =.", "compare_sym"),
@@ -192,7 +192,7 @@ def _build_30_topics_for_grade(grade_tag: str) -> dict[str, tuple[str, str, str]
             ("Picture Value Challenge", "Use the picture values at the top to solve each box.", "value_grid"),
             ("Pattern Choices (A, B, C)", "Follow the visual sequence and circle A, B, or C.", "pattern_abc"),
             ("Match Quantities to Counts", "Draw a line from each left group to its matching number.", "match_num"),
-            ("Subtraction Within 25", "Start with the first group, take away the second, and write what is left.", "sub_row"),
+            ("Subtraction Within 25", "Subtract the second number from the first and write what is left.", "sub_row"),
             ("Grade 3 Math Mixed Mastery", "Count the pictures in each box and write the number.", "count_box"),
         ]
 
@@ -713,20 +713,18 @@ def generate_single_page_data(
             })
 
     elif kind in ("add_row", "sub_row", "double_add"):
+        # Number-only dense grid without picture clutter (8 or 10 items per page)
         max_sum = 5 if grade_tag == "Pre-K" else (10 if grade_tag == "Kindergarten" else min(25, GRADE_LEVELS[cfg.grade_level]["max_add"]))
-        rows = _row_count_for_grade_and_diff(cfg, grade_tag, default_even=4, default_odd=5, variant_index=variant_index, rng=rng)
-        srcs = pick_unique_sources(rows * 2, rng, pool)
-        for i in range(rows):
+        num_q = 8 if (grade_tag == "Pre-K" or cfg.difficulty == "Easy") else 10
+        srcs = pick_unique_sources(num_q, rng, pool)
+        for i in range(num_q):
             if kind == "sub_row":
                 total = rng.randint(2, max_sum)
                 take = rng.randint(1, max(1, total - 1))
-                same_critter = srcs[2 * i]
                 page.items.append({
                     "idx": i + 1,
+                    "src": srcs[i],
                     "op_sym": "-",
-                    "box_hint": "Left",
-                    "left_src": same_critter,
-                    "right_src": same_critter,
                     "left_n": total,
                     "right_n": take,
                     "answer": str(total - take),
@@ -734,13 +732,10 @@ def generate_single_page_data(
             elif kind == "double_add":
                 half_cap = max(2, max_sum // 2)
                 a = rng.randint(1, half_cap)
-                same_critter = srcs[2 * i]
                 page.items.append({
                     "idx": i + 1,
+                    "src": srcs[i],
                     "op_sym": "+",
-                    "box_hint": "Sum",
-                    "left_src": same_critter,
-                    "right_src": same_critter,
                     "left_n": a,
                     "right_n": a,
                     "answer": str(a * 2),
@@ -750,10 +745,8 @@ def generate_single_page_data(
                 b = rng.randint(1, max(1, max_sum - a))
                 page.items.append({
                     "idx": i + 1,
+                    "src": srcs[i],
                     "op_sym": "+",
-                    "box_hint": "Sum",
-                    "left_src": srcs[2 * i],
-                    "right_src": srcs[2 * i + 1],
                     "left_n": a,
                     "right_n": b,
                     "answer": str(a + b),
@@ -821,7 +814,7 @@ def generate_single_page_data(
             })
 
     else:
-        rows = 6
+        rows = 10 if kind in ("missing_before", "missing_after") else 6
         srcs = pick_unique_sources(rows, rng, pool)
         for i in range(rows):
             page.items.append(_build_expr_item(kind, i + 1, srcs[i], low, high, grade_tag, rng))
@@ -1171,6 +1164,7 @@ def draw_answer_box(
     accent: colors.Color,
     hint: str = "",
     overlay_answer: str | None = None,
+    font_size_override: float | None = None,
 ):
     c.saveState()
     is_ans = overlay_answer is not None
@@ -1190,7 +1184,10 @@ def draw_answer_box(
     if is_ans:
         c.setFillColor(colors.HexColor("#DC2626"))
         ans_text = str(overlay_answer)
-        font_sz = 14.0 if len(ans_text) <= 2 else (10.5 if len(ans_text) <= 6 else 8.0)
+        if font_size_override is not None:
+            font_sz = font_size_override
+        else:
+            font_sz = 14.0 if len(ans_text) <= 2 else (10.5 if len(ans_text) <= 6 else 8.0)
         c.setFont("Helvetica-Bold", font_sz)
         c.drawCentredString(bx + bw / 2.0, by + bh / 2.0 - font_sz * 0.35, ans_text)
     c.restoreState()
@@ -1476,36 +1473,61 @@ def render_page_items(
             c.restoreState()
 
     elif kind in ("add_row", "sub_row", "double_add"):
-        rows = len(page.items)
-        gap = 6.5
-        rh = (h - gap * (rows - 1)) / rows
+        # Clean number-only 2-column grid (8 or 10 problems) with large numbers & boxes
+        n_items = len(page.items)
+        cols = 2
+        rows = max(1, math.ceil(n_items / cols))
+        gap_x = 12.0
+        gap_y = 8.0
+        cw = (w - gap_x * (cols - 1)) / cols
+        ch = (h - gap_y * (rows - 1)) / rows
+
         for idx, item in enumerate(page.items):
-            ry = top_y - (idx + 1) * rh - idx * gap
+            r, col = divmod(idx, cols)
+            cx = x + col * (cw + gap_x)
+            cy = top_y - (r + 1) * ch - r * gap_y
             op_sym = item.get("op_sym", "-" if kind == "sub_row" else "+")
-            box_hint = item.get("box_hint", "Left" if op_sym == "-" else "Sum")
+            left_n = item.get("left_n", 0)
+            right_n = item.get("right_n", 0)
+            ans_str = str(item.get("answer", ""))
+
             c.saveState()
             c.setStrokeColor(accent)
-            c.setFillColor(colors.white if idx % 2 == 0 else tint)
+            c.setFillColor(colors.white if (r + col) % 2 == 0 else tint)
             c.setLineWidth(1.3)
-            c.roundRect(x, ry, w, rh, radius=9, stroke=1, fill=1)
-
-            bw = 58.0
-            bh = min(30.0, rh * 0.30)
-            ans_x = x + w - bw - 8
-            ans_y = ry + (rh - bh) / 2.0
-            draw_answer_box(c, ans_x, ans_y, bw, bh, accent, box_hint, overlay_answer=item["answer"] if is_answer_overlay else None)
+            c.roundRect(cx, cy, cw, ch, radius=9, stroke=1, fill=1)
 
             c.setFillColor(accent)
-            c.setFont("Helvetica-Bold", 18)
-            c.drawCentredString(ans_x - 13, ry + rh / 2.0 - 6, "=")
+            c.setFont("Helvetica-Bold", 11.0)
+            c.drawString(cx + 10, cy + ch - 15, f"{item['idx']}.")
 
-            usable_w = max(40.0, (ans_x - 24) - (x + 8))
-            part_w = max(18.0, (usable_w - 22) / 2.0)
-            inner_y = ry + 6
-            inner_h = max(18.0, rh - 12)
-            draw_animal_cluster(c, item["left_src"], x + 8, inner_y, part_w, inner_h, item["left_n"], jitter_seed=page.layout_id + idx * 2)
-            c.drawCentredString(x + 8 + part_w + 11, ry + rh / 2.0 - 6, op_sym)
-            draw_animal_cluster(c, item["right_src"], x + 8 + part_w + 22, inner_y, part_w, inner_h, item["right_n"], jitter_seed=page.layout_id + idx * 2 + 1)
+            num_font_sz = 18.0
+            eq_str = f"{left_n} {op_sym} {right_n} ="
+            box_w = 54.0
+            box_h = min(38.0, max(28.0, ch * 0.44))
+
+            eq_w = c.stringWidth(eq_str, "Helvetica-Bold", num_font_sz)
+            total_w = eq_w + 10.0 + box_w
+            start_x = cx + max(24.0, (cw - total_w) / 2.0 + 8.0)
+            mid_y = cy + ch / 2.0 - 2.0
+
+            c.setFillColor(colors.HexColor("#0F172A"))
+            c.setFont("Helvetica-Bold", num_font_sz)
+            c.drawString(start_x, mid_y - num_font_sz * 0.34, eq_str)
+
+            bx = start_x + eq_w + 10.0
+            by = mid_y - box_h / 2.0
+            draw_answer_box(
+                c,
+                bx,
+                by,
+                box_w,
+                box_h,
+                accent,
+                "",
+                overlay_answer=ans_str if is_answer_overlay else None,
+                font_size_override=17.0,
+            )
             c.restoreState()
 
     elif kind == "pattern_abc":
@@ -1674,9 +1696,10 @@ def render_page_items(
         cols = 2
         rows = max(1, math.ceil(n_items / cols))
         gap_x = 12.0
-        gap_y = 9.0
+        gap_y = 8.0
         cw = (w - gap_x * (cols - 1)) / cols
         ch = (h - gap_y * (rows - 1)) / rows
+        is_before_after = row_or_page_is_before_after = kind in ("missing_before", "missing_after")
 
         for idx, item in enumerate(page.items):
             r, col = divmod(idx, cols)
@@ -1693,61 +1716,98 @@ def render_page_items(
             c.roundRect(cx, cy, cw, ch, radius=9, stroke=1, fill=1)
 
             c.setFillColor(accent)
-            c.setFont("Helvetica-Bold", 10.5)
+            c.setFont("Helvetica-Bold", 11.0 if is_before_after else 10.5)
             c.drawString(cx + 9, cy + ch - 15, f"{item['idx']}.")
 
-            icon_sz = min(ch - 24.0, cw * 0.13, 30.0)
-            icon_sz = max(18.0, icon_sz)
-            icon_x = cx + 9.0
-            icon_y = cy + (ch - icon_sz) / 2.0 - 4.0
-            draw_animal_image(c, item["src"], icon_x, icon_y, icon_sz, icon_sz)
-
-            txt_font_sz = 11.5 if row_kind != "even_odd" else 9.5
-            box_w = 54.0 if row_kind == "even_odd" else 40.0
-            box_h = min(28.0, max(20.0, ch * 0.34))
-
-            avail_start = icon_x + icon_sz + 8.0
-            avail_end = cx + cw - 10.0
-            avail_w = max(40.0, avail_end - avail_start)
-
-            total_tok_w = sum(
-                (c.stringWidth(t_val, "Helvetica-Bold", txt_font_sz) + 6.0)
-                if t_type == "txt"
-                else (box_w + 6.0)
-                for t_type, t_val in tokens
-            )
-            if total_tok_w > avail_w:
-                txt_font_sz = 9.5
-                box_w = 48.0 if row_kind == "even_odd" else 34.0
+            if is_before_after:
+                txt_font_sz = 18.0
+                box_w = 50.0
+                box_h = min(36.0, max(26.0, ch * 0.44))
+                avail_start = cx + 24.0
+                avail_end = cx + cw - 10.0
+                avail_w = max(50.0, avail_end - avail_start)
                 total_tok_w = sum(
-                    (c.stringWidth(t_val, "Helvetica-Bold", txt_font_sz) + 4.0)
+                    (c.stringWidth(t_val, "Helvetica-Bold", txt_font_sz) + 8.0)
                     if t_type == "txt"
-                    else (box_w + 4.0)
+                    else (box_w + 8.0)
                     for t_type, t_val in tokens
                 )
+                cur_x = avail_start + max(0.0, (avail_w - total_tok_w) / 2.0)
+                mid_y = cy + ch / 2.0 - 2.0
 
-            cur_x = avail_start + max(0.0, (avail_w - total_tok_w) / 2.0)
-            mid_y = cy + ch / 2.0 - 3.0
+                for t_type, t_val in tokens:
+                    if t_type == "txt":
+                        c.setFillColor(colors.HexColor("#0F172A"))
+                        c.setFont("Helvetica-Bold", txt_font_sz)
+                        c.drawString(cur_x, mid_y - txt_font_sz * 0.34, t_val)
+                        cur_x += c.stringWidth(t_val, "Helvetica-Bold", txt_font_sz) + 8.0
+                    else:
+                        by = mid_y - box_h / 2.0
+                        draw_answer_box(
+                            c,
+                            cur_x,
+                            by,
+                            box_w,
+                            box_h,
+                            accent,
+                            "",
+                            overlay_answer=ans_str if is_answer_overlay else None,
+                            font_size_override=16.5,
+                        )
+                        cur_x += box_w + 8.0
+            else:
+                icon_sz = min(ch - 24.0, cw * 0.13, 30.0)
+                icon_sz = max(18.0, icon_sz)
+                icon_x = cx + 9.0
+                icon_y = cy + (ch - icon_sz) / 2.0 - 4.0
+                draw_animal_image(c, item["src"], icon_x, icon_y, icon_sz, icon_sz)
 
-            for t_type, t_val in tokens:
-                if t_type == "txt":
-                    c.setFillColor(colors.HexColor("#0F172A"))
-                    c.setFont("Helvetica-Bold", txt_font_sz)
-                    c.drawString(cur_x, mid_y - txt_font_sz * 0.35, t_val)
-                    cur_x += c.stringWidth(t_val, "Helvetica-Bold", txt_font_sz) + 4.0
-                else:
-                    by = mid_y - box_h / 2.0
-                    draw_answer_box(
-                        c,
-                        cur_x,
-                        by,
-                        box_w,
-                        box_h,
-                        accent,
-                        "",
-                        overlay_answer=ans_str if is_answer_overlay else None,
+                txt_font_sz = 12.0 if row_kind != "even_odd" else 10.0
+                box_w = 56.0 if row_kind == "even_odd" else 42.0
+                box_h = min(30.0, max(22.0, ch * 0.36))
+
+                avail_start = icon_x + icon_sz + 8.0
+                avail_end = cx + cw - 10.0
+                avail_w = max(40.0, avail_end - avail_start)
+
+                total_tok_w = sum(
+                    (c.stringWidth(t_val, "Helvetica-Bold", txt_font_sz) + 6.0)
+                    if t_type == "txt"
+                    else (box_w + 6.0)
+                    for t_type, t_val in tokens
+                )
+                if total_tok_w > avail_w:
+                    txt_font_sz = 10.0
+                    box_w = 50.0 if row_kind == "even_odd" else 36.0
+                    total_tok_w = sum(
+                        (c.stringWidth(t_val, "Helvetica-Bold", txt_font_sz) + 4.0)
+                        if t_type == "txt"
+                        else (box_w + 4.0)
+                        for t_type, t_val in tokens
                     )
-                    cur_x += box_w + 4.0
+
+                cur_x = avail_start + max(0.0, (avail_w - total_tok_w) / 2.0)
+                mid_y = cy + ch / 2.0 - 3.0
+
+                for t_type, t_val in tokens:
+                    if t_type == "txt":
+                        c.setFillColor(colors.HexColor("#0F172A"))
+                        c.setFont("Helvetica-Bold", txt_font_sz)
+                        c.drawString(cur_x, mid_y - txt_font_sz * 0.35, t_val)
+                        cur_x += c.stringWidth(t_val, "Helvetica-Bold", txt_font_sz) + 4.0
+                    else:
+                        by = mid_y - box_h / 2.0
+                        draw_answer_box(
+                            c,
+                            cur_x,
+                            by,
+                            box_w,
+                            box_h,
+                            accent,
+                            "",
+                            overlay_answer=ans_str if is_answer_overlay else None,
+                        )
+                        cur_x += box_w + 4.0
 
             c.restoreState()
 
