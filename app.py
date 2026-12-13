@@ -19,6 +19,7 @@ try:
         clone_worksheet_exact,
         edit_cloned_element,
         edit_worksheet_with_gemini_prompt,
+        generate_and_verify_standard_packets_with_gemini,
         mutate_cloned_pages,
         render_cloned_pdf,
         render_overlay_guide_png,
@@ -95,6 +96,10 @@ except Exception as _ce_err:
     def edit_worksheet_with_gemini_prompt(*args, **kwargs):
         """Fallback when clone_engine is unavailable."""
         return args[0], f"ไม่สามารถเรียก Gemini ได้ ({_CLONE_ENGINE_IMPORT_ERROR})"
+
+    def generate_and_verify_standard_packets_with_gemini(*args, **kwargs):
+        """Fallback when clone_engine is unavailable."""
+        return None, f"ไม่สามารถเรียก Gemini ได้ ({_CLONE_ENGINE_IMPORT_ERROR})"
 
     def mutate_cloned_pages(*args, **kwargs):
         """Fallback when clone_engine is unavailable."""
@@ -335,7 +340,11 @@ with st.sidebar:
     font_names = ["Auto (Default)"] + popular_font_names + [
         f for f in avail_fonts.keys() if f not in popular_font_names
     ]
-    font_choice = st.selectbox("ฟอนต์ใบงาน (กดเปลี่ยนได้ทันที)", font_names, index=0)
+    font_choice = st.selectbox("เลือกฟอนต์ใบงาน (Dropdown)", font_names, index=0, key="global_font_dropdown")
+    if custom_font_path is None and font_choice in POPULAR_WORKSHEET_FONTS:
+        from clone_engine import ensure_popular_font
+
+        custom_font_path = ensure_popular_font(font_choice)
 
 
 # ===========================================================================
@@ -343,6 +352,12 @@ with st.sidebar:
 # ===========================================================================
 if work_mode.startswith("1."):
     st.subheader("🎯 ขั้นที่ 1: โคลนใบงานและแยกชิ้นส่วนให้แก้ไขได้จริง")
+    font_choice = st.selectbox(
+        "🔤 เลือกฟอนต์สำหรับใบงานนี้ (Dropdown)",
+        font_names,
+        index=font_names.index(font_choice) if font_choice in font_names else 0,
+        key="clone_mode_font_dropdown",
+    )
     col_u1, col_u2 = st.columns([1, 1.2])
     with col_u1:
         sample_file = st.file_uploader(
@@ -568,6 +583,18 @@ if work_mode.startswith("1."):
                     st.session_state["live_edit_sync_ver"] = sync_ver + 1
                     st.rerun()
 
+            if st.button("📐 จัดเรียงอัตโนมัติ (ห้ามทับกันเด็ดขาด)", use_container_width=True):
+                from clone_engine import enforce_non_overlapping_layout
+
+                p_cur = st.session_state["cloned_pages"][pg_idx]
+                p_cur.elements = enforce_non_overlapping_layout(p_cur.elements)
+                st.session_state["cloned_pages"][pg_idx] = p_cur
+                if pg_idx == 0:
+                    st.session_state["cloned_base_tpl"] = p_cur
+                    st.session_state["cloned_code_text"] = template_to_editable_code(p_cur)
+                st.session_state["live_edit_sync_ver"] = sync_ver + 1
+                st.rerun()
+
         with st.expander("💻 โค้ดโครงสร้างใบงานขั้นสูง (JSON)", expanded=False):
             st.caption(f"ชื่อรูปในหมวดที่เลือก ({len(img_choices)} รูป): {', '.join(list(img_choices.keys())[:25])}")
             edited_code_str = st.text_area(
@@ -621,7 +648,7 @@ if work_mode.startswith("1."):
         st.divider()
         st.subheader("🔄 ขั้นที่ 2: สุ่มเปลี่ยนรูปภาพ / ตัวเลข / สี และขยายสร้างสูงสุด 100 หน้า")
 
-        m1, m2, m3, m4 = st.columns(4)
+    m1, m2, m3, m4 = st.columns(4)
         with m1:
             mut_pages = st.slider(
                 "จำนวนหน้าที่ต้องการ (1–100 หน้า)",
@@ -693,6 +720,18 @@ if work_mode.startswith("1."):
 # MODE 2: STANDARD FACTORY
 # ===========================================================================
 else:
+    st.subheader("📚 โหมดสร้างใบงานมาตรฐาน (Standard Factory)")
+    font_choice = st.selectbox(
+        "🔤 เลือกฟอนต์ใบงาน (ใช้ชุดเดียวกับโหมดอัปโหลดภาพ)",
+        font_names,
+        index=font_names.index(font_choice) if font_choice in font_names else 0,
+        key="std_mode_font_dropdown",
+    )
+    if custom_font_path is None and font_choice in POPULAR_WORKSHEET_FONTS:
+        from clone_engine import ensure_popular_font
+
+        custom_font_path = ensure_popular_font(font_choice)
+
     with st.sidebar:
         st.divider()
         st.header("ตั้งค่าใบงานตามระบบ")
@@ -727,6 +766,68 @@ else:
         seed = st.number_input("Seed (สุ่มโจทย์ซ้ำได้)", min_value=1, max_value=999999, value=2026)
         topic_order_mode = st.selectbox("การเรียงลำดับหน้า", ["Varied Every Page", "Grouped by Topic"], index=0)
         include_answer_key = st.checkbox("รวมหน้าเฉลย (Answer Key Overlay)", value=True)
+        use_gemini_std_assist = st.checkbox(
+            "🤖 ให้ Gemini ช่วยออกแบบ ตรวจทาน และสร้างความหลากหลายของโจทย์",
+            value=True,
+            key="use_gemini_std_assist",
+        )
+
+    creative_formats = [
+        "picture_counting_grid",
+        "missing_number_puzzle",
+        "compare_and_circle",
+        "number_bond_challenge",
+        "word_clue_solve",
+        "true_false_check",
+    ]
+
+    def _enrich_pages_for_variety_and_grade(raw_pages: list, cfg_obj: WorksheetConfig) -> list:
+        """Ensure grade/difficulty alignment and varied creative formats even when 1 topic is selected."""
+        single_topic_mode = len(cfg_obj.selected_topics) == 1
+        diff_key = str(cfg_obj.difficulty or "").lower()
+        grade_key = str(cfg_obj.grade_level or "")
+
+        diff_mult = 1.0
+        if "easy" in diff_key or "ง่าย" in diff_key:
+            diff_mult = 0.7
+        elif "hard" in diff_key or "ยาก" in diff_key or "challenge" in diff_key:
+            diff_mult = 1.45
+
+        grade_scale = 1.0
+        if "K" in grade_key or "อนุบาล" in grade_key:
+            grade_scale = 0.6
+        elif "2" in grade_key or "ป.2" in grade_key:
+            grade_scale = 1.35
+        elif "3" in grade_key or "ป.3" in grade_key:
+            grade_scale = 1.75
+
+        style_titles = {
+            "picture_counting_grid": "นับภาพและเติมคำตอบ",
+            "missing_number_puzzle": "เติมตัวเลขที่หายไป",
+            "compare_and_circle": "เปรียบเทียบและเลือกคำตอบที่ถูก",
+            "number_bond_challenge": "ความสัมพันธ์ของตัวเลข",
+            "word_clue_solve": "โจทย์คำใบ้คิดวิเคราะห์",
+            "true_false_check": "ตรวจทานถูกหรือผิดและแก้ให้ถูก",
+        }
+
+        for p_idx, pg in enumerate(raw_pages):
+            fmt = creative_formats[(p_idx + int(cfg_obj.seed)) % len(creative_formats)]
+            if single_topic_mode:
+                pg.format_kind = fmt
+                base_title = pg.title.split(" — ")[0]
+                pg.title = f"{base_title} — {style_titles.get(fmt, 'กิจกรรมสร้างสรรค์')}"
+
+            for item in getattr(pg, "items", []) or []:
+                for attr in ("num_a", "num_b", "count", "answer_val", "target_val"):
+                    if hasattr(item, attr):
+                        val = getattr(item, attr)
+                        if isinstance(val, (int, float)) and not isinstance(val, bool):
+                            scaled = max(1, int(round(float(val) * diff_mult * grade_scale)))
+                            if attr == "count":
+                                scaled = max(1, min(15, scaled))
+                            setattr(item, attr, scaled)
+
+        return raw_pages
 
     cfg = _build_safe_config(
         grade_level=grade_level,
@@ -750,13 +851,55 @@ else:
         cfg.total_pages,
         cfg.seed,
         cfg.topic_order_mode,
+        bool(use_gemini_std_assist),
     )
 
     if "std_pages_data" not in st.session_state or st.session_state.get("std_last_cfg_key") != cfg_key:
-        st.session_state["std_pages_data"] = generate_packet_data(cfg, categories_map)
+        generated = generate_packet_data(cfg, categories_map)
+        generated = _enrich_pages_for_variety_and_grade(generated, cfg)
+        gemini_note = ""
+        if use_gemini_std_assist and active_gemini_key:
+            topic_names = [grade_topic_map[k][0] for k in selected_topics if k in grade_topic_map]
+            img_names = [p.stem for c in selected_categories for p in categories_map.get(c, [])]
+            ai_pages, ai_status = generate_and_verify_standard_packets_with_gemini(
+                grade_level=grade_level,
+                subject=subject,
+                difficulty=difficulty,
+                topic_labels=topic_names,
+                total_pages=min(total_pages, 12),
+                seed=int(seed),
+                api_key=active_gemini_key,
+                preferred_model=gemini_model_choice,
+                available_image_names=img_names,
+            )
+            gemini_note = ai_status
+            if ai_pages:
+                for idx_a, a_pg in enumerate(ai_pages):
+                    if idx_a < len(generated):
+                        generated[idx_a].title = a_pg.get("title", generated[idx_a].title)
+                        generated[idx_a].instruction = a_pg.get("instruction", generated[idx_a].instruction)
+                        generated[idx_a].format_kind = a_pg.get("format_kind", generated[idx_a].format_kind)
+                        for i_s, s_item in enumerate(getattr(generated[idx_a], "items", []) or []):
+                            if i_s < len(a_pg.get("items", [])):
+                                ai_it = a_pg["items"][i_s]
+                                if hasattr(s_item, "prompt") and ai_it.get("prompt"):
+                                    s_item.prompt = ai_it["prompt"]
+                                if hasattr(s_item, "answer") and ai_it.get("answer"):
+                                    s_item.answer = ai_it["answer"]
+                                if hasattr(s_item, "count") and ai_it.get("count") is not None:
+                                    s_item.count = int(ai_it["count"])
+                                if hasattr(s_item, "num_a") and ai_it.get("num_a") is not None:
+                                    s_item.num_a = int(ai_it["num_a"])
+                                if hasattr(s_item, "num_b") and ai_it.get("num_b") is not None:
+                                    s_item.num_b = int(ai_it["num_b"])
+
+        st.session_state["std_pages_data"] = generated
         st.session_state["std_last_cfg_key"] = cfg_key
+        st.session_state["std_gemini_note"] = gemini_note
 
     pages_data = st.session_state["std_pages_data"]
+    if st.session_state.get("std_gemini_note"):
+        st.caption(f"🤖 สถานะผู้ช่วย Gemini: {st.session_state['std_gemini_note']}")
 
     col_a1, col_a2, col_a3 = st.columns([1, 1, 2])
     with col_a1:
