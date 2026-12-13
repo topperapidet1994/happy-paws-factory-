@@ -693,7 +693,15 @@ def _rebuild_single_item_non_duplicate(
     item_num = item_idx_0 + 1
     src = pick_unique_sources(1, rng, pool)[0]
 
-    for _ in range(40):
+    cand: dict = {
+        "idx": item_num,
+        "kind": kind,
+        "src": src,
+        "tokens": [("txt", "1 + 1 ="), ("box", "ans")],
+        "answer": "2",
+    }
+
+    for _ in range(50):
         if kind in ("add_row", "sub_row", "double_add"):
             if kind == "sub_row":
                 total = rng.randint(3, max_sum)
