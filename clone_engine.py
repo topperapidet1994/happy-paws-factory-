@@ -744,6 +744,127 @@ Current worksheet JSON:
     return updated_tpl, f"Gemini แก้ไขเรียบร้อย ({status_msg}) • {apply_msg}"
 
 
+def generate_and_verify_standard_packets_with_gemini(
+    grade_level: str,
+    subject: str,
+    difficulty: str,
+    topic_labels: list[str],
+    total_pages: int,
+    seed: int,
+    api_key: str,
+    preferred_model: str = "auto",
+    available_image_names: list[str] | None = None,
+) -> tuple[list[dict[str, Any]] | None, str]:
+    """Use Gemini to design, generate, and self-verify varied worksheet pages for Standard Factory."""
+    if not api_key or not api_key.strip():
+        return None, "ยังไม่ได้ใส่ GEMINI_API_KEY จึงใช้ตัวสร้างโจทย์มาตรฐานในเครื่อง"
+
+    page_cap = max(1, min(25, int(total_pages)))
+    img_hint = ", ".join((available_image_names or [])[:30]) or "bear, cat, dog, bunny, frog, fox"
+    topics_str = ", ".join(topic_labels) if topic_labels else "Counting and Addition"
+
+    prompt = f"""You are an elementary curriculum designer and math fact-checker.
+Create {page_cap} varied, creative worksheet pages for:
+- Grade Level: {grade_level}
+- Subject: {subject}
+- Difficulty: {difficulty}
+- Topics: {topics_str}
+- Seed: {seed}
+- Available image names: {img_hint}
+
+CRITICAL RULES:
+1. Content, numbers, and wording MUST strictly match the grade level ({grade_level}), difficulty ({difficulty}), and selected topics ({topics_str}).
+2. Even if only ONE topic is selected, vary the presentation style and activity format across pages (e.g., visual counting groups, fill-in-the-missing-number, word/picture clues, true/false check, compare & match, number bonds, step-by-step challenge).
+3. Double-check every math fact and answer so there are ZERO arithmetic errors.
+4. Return ONLY valid JSON in this exact format:
+{{
+  "summary": "short Thai note describing design & verification",
+  "pages": [
+    {{
+      "page_num": 1,
+      "title": "Creative Worksheet Title",
+      "subtitle": "Grade & Topic tag",
+      "instruction": "Clear kid-friendly direction",
+      "format_kind": "varied_activity_style",
+      "items": [
+        {{
+          "q_num": 1,
+          "prompt": "question text or equation",
+          "answer": "verified correct answer",
+          "count": 3,
+          "num_a": 3,
+          "num_b": 2,
+          "image_name": "bear"
+        }}
+      ]
+    }}
+  ]
+}}"""
+
+    raw_txt, status_msg = _call_gemini_text_or_vision(
+        prompt=prompt,
+        api_key=api_key,
+        preferred_model=preferred_model,
+    )
+    if not raw_txt:
+        return None, f"Gemini ไม่ตอบสนอง ({status_msg})"
+
+    parsed = _parse_json_loose(raw_txt)
+    if not isinstance(parsed, dict) or not isinstance(parsed.get("pages"), list) or not parsed["pages"]:
+        return None, f"Gemini ส่งรูปแบบข้อมูลไม่สมบูรณ์ ({status_msg})"
+
+    cleaned_pages: list[dict[str, Any]] = []
+    for idx, raw_pg in enumerate(parsed["pages"][:page_cap]):
+        if not isinstance(raw_pg, dict):
+            continue
+        raw_items = raw_pg.get("items") if isinstance(raw_pg.get("items"), list) else []
+        norm_items: list[dict[str, Any]] = []
+        for i_idx, it in enumerate(raw_items[:12]):
+            if not isinstance(it, dict):
+                continue
+            try:
+                cnt_v = max(1, min(15, int(it.get("count", 2))))
+            except Exception:
+                cnt_v = 2
+            try:
+                na_v = int(it.get("num_a", cnt_v))
+            except Exception:
+                na_v = cnt_v
+            try:
+                nb_v = int(it.get("num_b", 1))
+            except Exception:
+                nb_v = 1
+            norm_items.append(
+                {
+                    "q_num": i_idx + 1,
+                    "prompt": str(it.get("prompt", f"Question {i_idx + 1}") or f"Question {i_idx + 1}"),
+                    "answer": str(it.get("answer", "") or ""),
+                    "count": cnt_v,
+                    "num_a": na_v,
+                    "num_b": nb_v,
+                    "image_name": str(it.get("image_name", "bear") or "bear").strip(),
+                }
+            )
+        if not norm_items:
+            continue
+        cleaned_pages.append(
+            {
+                "page_num": idx + 1,
+                "title": str(raw_pg.get("title", f"{topics_str} — Activity {idx + 1}") or f"Activity {idx + 1}"),
+                "subtitle": str(raw_pg.get("subtitle", f"{grade_level} • {difficulty}") or f"{grade_level} • {difficulty}"),
+                "instruction": str(raw_pg.get("instruction", "Solve each problem carefully and check your work.") or "Solve each problem carefully."),
+                "format_kind": str(raw_pg.get("format_kind", f"creative_style_{idx + 1}") or f"creative_style_{idx + 1}"),
+                "items": norm_items,
+            }
+        )
+
+    if not cleaned_pages:
+        return None, f"ไม่พบรายการโจทย์ที่ใช้งานได้จาก Gemini ({status_msg})"
+
+    note = str(parsed.get("summary", "") or "Gemini ออกแบบและตรวจทานโจทย์แล้ว")
+    return cleaned_pages, f"Gemini ออกแบบและตรวจทานแล้ว ({status_msg}): {note}"
+
+
 def edit_cloned_element(
     page: ClonedPageTemplate,
     element_index: int,
