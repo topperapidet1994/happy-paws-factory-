@@ -500,12 +500,11 @@ def _build_expr_item(
     high: int,
     rng: random.Random,
 ) -> dict:
-    """Build structured parts using real drawn boxes (never '?') for blanks & answers."""
+    """Build structured tokens using real drawn blank boxes (never '?')."""
     n1 = rng.randint(low, max(low + 2, high))
     n2 = rng.randint(1, max(2, min(8, high // 2)))
     n3 = rng.randint(1, 4)
 
-    # tokens: list of ("txt", str) or ("box", key_name)
     if kind == "step_one_more":
         tokens = [("txt", f"{n1} + 1 ="), ("box", "ans")]
         ans = str(n1 + 1)
@@ -553,7 +552,7 @@ def _build_expr_item(
         ans = str(s0 + 20)
     elif kind == "even_odd":
         val_eo = rng.randint(low, max(low + 5, high + 3))
-        tokens = [("txt", f"Number: {val_eo}  →"), ("box", "ans")]
+        tokens = [("txt", f"Number {val_eo}  →"), ("box", "ans")]
         ans = "EVEN" if val_eo % 2 == 0 else "ODD"
     elif kind == "add_sub_mix":
         hi_mix = n1 + n2
@@ -1068,8 +1067,8 @@ def draw_animal_image(c: canvas.Canvas, src: tuple[str, str | None], x: float, y
         if iw <= 0 or ih <= 0:
             draw_fallback_animal(c, x, y, w, h)
             return
-        pad_x = max(1.0, w * 0.035)
-        pad_y = max(1.0, h * 0.035)
+        pad_x = max(1.0, w * 0.03)
+        pad_y = max(1.0, h * 0.03)
         avail_w = max(2.0, w - 2 * pad_x)
         avail_h = max(2.0, h - 2 * pad_y)
         scale = min(avail_w / iw, avail_h / ih)
@@ -1145,6 +1144,7 @@ def draw_animal_cluster(
         iy = y + h - (r + 1) * slot_h - r * gap_y
         draw_animal_image(c, src, ix, iy, slot_w, slot_h)
 
+    _ = jitter_seed
     c.restoreState()
 
 
@@ -1541,7 +1541,7 @@ def render_page_items(
 
     elif kind == "value_grid":
         legend = page.extra.get("legend", [])
-        legend_h = 76.0
+        legend_h = 80.0
         legend_y = top_y - legend_h
         c.saveState()
         c.setStrokeColor(accent)
@@ -1550,20 +1550,20 @@ def render_page_items(
         c.roundRect(x, legend_y, w, legend_h, radius=8, stroke=1, fill=1)
         c.setFillColor(accent)
         c.setFont("Helvetica-Bold", 9.5)
-        c.drawString(x + 10, legend_y + legend_h - 14, "Picture Value Key:")
+        c.drawString(x + 12, legend_y + legend_h - 14, "Picture Value Key:")
         col_w = w / 3.0
         for idx, l_item in enumerate(legend):
-            lx = x + idx * col_w + 10
-            draw_animal_image(c, l_item["src"], lx, legend_y + 6, 42, 46)
+            lx = x + idx * col_w + 14
+            draw_animal_image(c, l_item["src"], lx, legend_y + 7, 44, 48)
             c.setFillColor(colors.HexColor("#0F172A"))
-            c.setFont("Helvetica-Bold", 13.5)
-            c.drawString(lx + 48, legend_y + 23, f"= {l_item['val']}")
+            c.setFont("Helvetica-Bold", 14.0)
+            c.drawString(lx + 50, legend_y + 24, f"= {l_item['val']}")
         c.restoreState()
 
         grid_top = legend_y - 8.0
         grid_h = max(80.0, grid_top - (top_y - h))
         rows, cols = 3, 2
-        gap = 7.0
+        gap = 8.0
         cw = (w - gap * (cols - 1)) / cols
         ch = (grid_h - gap * (rows - 1)) / rows
         for idx, item in enumerate(page.items):
@@ -1575,17 +1575,17 @@ def render_page_items(
             c.setFillColor(colors.white)
             c.setLineWidth(1.2)
             c.roundRect(cx, cy, cw, ch, radius=8, stroke=1, fill=1)
-            bw, bh = 52.0, 30.0
+            bw, bh = 54.0, 32.0
             bx, by = cx + cw - bw - 8, cy + (ch - bh) / 2.0
             draw_answer_box(c, bx, by, bw, bh, accent, "Value", overlay_answer=item["answer"] if is_answer_overlay else None)
             eq_w = max(30.0, (bx - 10) - (cx + 8))
-            item_w = max(18.0, (eq_w - 30) / 2.0)
-            draw_animal_image(c, item["left_src"], cx + 8, cy + 8, item_w, max(20.0, ch - 16))
+            item_w = max(20.0, (eq_w - 30) / 2.0)
+            draw_animal_image(c, item["left_src"], cx + 8, cy + 8, item_w, max(22.0, ch - 16))
             c.setFillColor(accent)
-            c.setFont("Helvetica-Bold", 15)
+            c.setFont("Helvetica-Bold", 16)
             c.drawCentredString(cx + 8 + item_w + 8, cy + ch / 2.0 - 5, item["op"])
-            draw_animal_image(c, item["right_src"], cx + 8 + item_w + 16, cy + 8, item_w, max(20.0, ch - 16))
-            c.drawCentredString(bx - 8, cy + ch / 2.0 - 5, "=")
+            draw_animal_image(c, item["right_src"], cx + 8 + item_w + 16, cy + 8, item_w, max(22.0, ch - 16))
+            c.drawCentredString(bx - 9, cy + ch / 2.0 - 5, "=")
             c.restoreState()
 
     elif kind == "match_pair":
@@ -1627,7 +1627,6 @@ def render_page_items(
             c.restoreState()
 
     else:
-        # 2-column rich cards with real drawn blank boxes (never '?') and bigger clear visuals
         n_items = len(page.items)
         cols = 2
         rows = max(1, math.ceil(n_items / cols))
@@ -1654,15 +1653,14 @@ def render_page_items(
             c.setFont("Helvetica-Bold", 10.0)
             c.drawString(cx + 8, cy + ch - 14, f"{item['idx']}.")
 
-            icon_sz = min(ch - 14.0, cw * 0.24)
+            icon_sz = min(ch - 14.0, cw * 0.23)
             icon_x = cx + 10
             icon_y = cy + (ch - icon_sz) / 2.0 - 2.0
             draw_animal_image(c, item["src"], icon_x, icon_y, icon_sz, icon_sz)
 
-            # Render tokens in flow from left of expression area with actual drawn boxes
             cur_x = icon_x + icon_sz + 10
             mid_y = cy + ch / 2.0 - 2.0
-            txt_font_sz = 13.0 if row_kind != "even_odd" else 11.5
+            txt_font_sz = 13.5 if row_kind != "even_odd" else 11.5
             c.setFont("Helvetica-Bold", txt_font_sz)
 
             for t_type, t_val in tokens:
@@ -1671,9 +1669,8 @@ def render_page_items(
                     c.drawString(cur_x, mid_y - txt_font_sz * 0.35, t_val)
                     cur_x += c.stringWidth(t_val, "Helvetica-Bold", txt_font_sz) + 7.0
                 else:
-                    # Draw a real rectangular/rounded blank box instead of '?'
-                    box_w = 56.0 if row_kind == "even_odd" else 38.0
-                    box_h = min(28.0, max(22.0, ch * 0.36))
+                    box_w = 58.0 if row_kind == "even_odd" else 38.0
+                    box_h = min(30.0, max(22.0, ch * 0.38))
                     by = mid_y - box_h / 2.0
                     draw_answer_box(
                         c,
