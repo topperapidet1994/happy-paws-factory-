@@ -162,14 +162,12 @@ def enforce_non_overlapping_layout(
     max_x = 1000.0 - margin
     max_y = 1000.0 - margin
 
-    # Clamp all elements inside safe printable bounds first.
     for el in out:
         el.w = _clamp(el.w, 16.0, max_x - margin)
         el.h = _clamp(el.h, 14.0, max_y - margin)
         el.x = _clamp(el.x, margin, max_x - el.w)
         el.y = _clamp(el.y, margin, max_y - el.h)
 
-    # Place non-box foreground items in reading order without collisions.
     placed_non_boxes: list[CloneElement] = []
     ordered_indices = sorted(
         range(len(out)),
@@ -202,7 +200,6 @@ def enforce_non_overlapping_layout(
 
         placed_non_boxes.append(el)
 
-    # Expand container boxes if needed so child items stay comfortably inside.
     for el in out:
         if el.el_type != "box":
             continue
