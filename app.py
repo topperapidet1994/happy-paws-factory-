@@ -1,7 +1,9 @@
+import copy
 import inspect
 import json
 import math
 import os
+import random
 import re
 import tempfile
 import urllib.request
@@ -133,7 +135,11 @@ def _prepare_tpt_10_fonts_cached() -> dict[str, str]:
     return ready
 
 
-def _resolve_font_override(font_choice: str, custom_font_path: Path | None, tpt_ready_map: dict[str, str]) -> Path | None:
+def _resolve_font_override(
+    font_choice: str,
+    custom_font_path: Path | None,
+    tpt_ready_map: dict[str, str],
+) -> Path | None:
     if custom_font_path and Path(custom_font_path).exists():
         return Path(custom_font_path)
     if font_choice in tpt_ready_map and Path(tpt_ready_map[font_choice]).exists():
@@ -239,6 +245,187 @@ def _build_safe_config(**kwargs) -> WorksheetConfig:
     return cfg_obj
 
 
+def _item_sig(page_kind: str, item: dict) -> str:
+    if "count" in item and page_kind in ("count_box", "match_num"):
+        return f"{page_kind}:cnt={item.get('count')}:src={item.get('src', ('', ''))[0]}"
+    if "left_n" in item and "right_n" in item:
+        return f"{page_kind}:{item.get('op_sym', item.get('kind', ''))}:{item.get('left_n')}:{item.get('right_n')}"
+    if "tokens" in item and isinstance(item["tokens"], list):
+        tok_str = " ".join(str(v) for _, v in item["tokens"] if str(v).strip())
+        return f"{page_kind}:tok={tok_str}"
+    if "seq" in item and isinstance(item["seq"], list):
+        seq_str = ",".join((s[0] if isinstance(s, (list, tuple)) else str(s)) for s in item["seq"])
+        return f"{page_kind}:seq={seq_str}"
+    return f"{page_kind}:idx={item.get('idx')}:ans={item.get('answer')}"
+
+
+def _mutate_item_non_duplicate(
+    page,
+    item: dict,
+    cfg: WorksheetConfig,
+    rng: random.Random,
+    forbidden_in_page: set[str],
+    forbidden_global: set[str],
+) -> tuple[dict, bool]:
+    """สร้างโจทย์ใหม่ให้ตรงชนิดเดิมของข้อนั้น โดยไม่ซ้ำกับข้ออื่นในหน้าเดียวกันและหลีกเลี่ยงซ้ำข้ามหน้า"""
+    grade_tag = GRADE_LEVELS.get(cfg.grade_level, GRADE_LEVELS["Kindergarten (Ages 5-6)"])["grade_tag"]
+    max_num = 5 if grade_tag == "Pre-K" else (10 if grade_tag == "Kindergarten" else 20)
+    kind = page.format_kind
+    new_item = copy.deepcopy(item)
+
+    # ลองสุ่มแบบหลีกเลี่ยงทั้งในหน้าและข้ามหน้าก่อน แล้วค่อยผ่อนปรนเหลือหลีกเลี่ยงเฉพาะในหน้า
+    for allow_global_dup in (False, True):
+        for _ in range(80):
+            cand = copy.deepcopy(item)
+            if "count" in cand and kind in ("count_box", "match_num"):
+                cand["count"] = rng.randint(1, max_num)
+                cand["answer"] = str(cand["count"])
+            elif "left_n" in cand and "right_n" in cand:
+                op = str(cand.get("op_sym", "+"))
+                if op == "-":
+                    hi = rng.randint(3, max_num)
+                    lo = rng.randint(1, max(1, hi - 1))
+                    cand["left_n"] = hi
+                    cand["right_n"] = lo
+                    cand["answer"] = str(hi - lo)
+                elif op == "+":
+                    a = rng.randint(1, max(1, max_num - 1))
+                    b = rng.randint(1, max(1, max_num - a))
+                    cand["left_n"] = a
+                    cand["right_n"] = b
+                    cand["answer"] = str(a + b)
+                else:
+                    a = rng.randint(1, max_num)
+                    b = rng.randint(1, max_num)
+                    cand["left_n"] = a
+                    cand["right_n"] = b
+                    if kind == "compare_sym":
+                        cand["answer"] = ">" if a > b else ("<" if a < b else "=")
+                    elif kind == "pick_max":
+                        cand["answer"] = str(max(a, b))
+                    elif kind == "pick_min":
+                        cand["answer"] = str(min(a, b))
+            elif "tokens" in cand and isinstance(cand["tokens"], list):
+                toks = list(cand["tokens"])
+                # รูปแบบ "a + b =" หรือ "a - b ="
+                if len(toks) == 2 and toks[0][0] == "txt" and toks[1][0] == "box":
+                    m_op = re.match(r"^\s*(\d+)\s*([+-])\s*(\d+)\s*=\s*$", str(toks[0][1]))
+                    m_after = re.match(r"^\s*(\d+)\s*,\s*$", str(toks[0][1]))
+                    m_eo = re.match(r"^\s*(\d+)\s*->\s*$", str(toks[0][1]))
+                    if m_op:
+                        op_ch = m_op.group(2)
+                        if op_ch == "+":
+                            a = rng.randint(1, max(1, max_num - 1))
+                            b = rng.randint(1, max(1, max_num - a))
+                            toks[0] = ("txt", f"{a} + {b} =")
+                            cand["answer"] = str(a + b)
+                        else:
+                            hi = rng.randint(3, max_num)
+                            lo = rng.randint(1, max(1, hi - 1))
+                            toks[0] = ("txt", f"{hi} - {lo} =")
+                            cand["answer"] = str(hi - lo)
+                    elif m_after:
+                        n_after = rng.randint(1, max(2, max_num - 1))
+                        toks[0] = ("txt", f"{n_after},")
+                        cand["answer"] = str(n_after + 1)
+                    elif m_eo:
+                        n_eo = rng.randint(1, max_num)
+                        toks[0] = ("txt", f"{n_eo} ->")
+                        cand["answer"] = "EVEN" if n_eo % 2 == 0 else "ODD"
+                # รูปแบบ ", target" (Number Before)
+                elif len(toks) == 2 and toks[0][0] == "box" and toks[1][0] == "txt":
+                    m_bef = re.match(r"^\s*,\s*(\d+)\s*$", str(toks[1][1]))
+                    if m_bef:
+                        n_bef = rng.randint(2, max(3, max_num))
+                        toks[1] = ("txt", f", {n_bef}")
+                        cand["answer"] = str(n_bef - 1)
+                # รูปแบบ "a + [box] = total" หรือ "hi - [box] = rem"
+                elif len(toks) == 3 and toks[1][0] == "box":
+                    m_add_p = re.match(r"^\s*(\d+)\s*\+\s*$", str(toks[0][1]))
+                    m_eq_p = re.match(r"^\s*=\s*(\d+)\s*$", str(toks[2][1]))
+                    m_sub_p = re.match(r"^\s*(\d+)\s*-\s*$", str(toks[0][1]))
+                    if m_add_p and m_eq_p:
+                        pa = rng.randint(1, max(1, max_num - 2))
+                        pb = rng.randint(1, max(1, max_num - pa))
+                        toks[0] = ("txt", f"{pa} +")
+                        toks[2] = ("txt", f"= {pa + pb}")
+                        cand["answer"] = str(pb)
+                    elif m_sub_p and m_eq_p:
+                        hi = rng.randint(3, max_num)
+                        sub_v = rng.randint(1, max(1, hi - 1))
+                        toks[0] = ("txt", f"{hi} -")
+                        toks[2] = ("txt", f"= {hi - sub_v}")
+                        cand["answer"] = str(sub_v)
+                cand["tokens"] = toks
+
+            sig = _item_sig(kind, cand)
+            in_page_dup = sig in forbidden_in_page
+            in_glob_dup = (not allow_global_dup) and (sig in forbidden_global)
+            if not in_page_dup and not in_glob_dup:
+                return cand, True
+
+    return new_item, False
+
+
+def _enforce_strict_dedup(
+    pages: list,
+    cfg: WorksheetConfig,
+    categories_map: dict[str, list[Path]],
+    seed_val: int,
+) -> tuple[list, int]:
+    """รันทั้งตัวแก้ซ้ำพื้นฐานและตัวแก้ซ้ำระดับข้อให้ไม่ซ้ำในหน้าเดียวกันและลดซ้ำข้ามหน้าให้เหลือน้อยที่สุด"""
+    pgs, base_chg = deduplicate_packet_items(pages, cfg, categories_map, seed_val=seed_val)
+    rng = random.Random(int(seed_val) + 9091)
+    extra_chg = 0
+    seen_global: set[str] = set()
+
+    for p in pgs:
+        seen_in_page: set[str] = set()
+        for i, it in enumerate(p.items):
+            sig = _item_sig(p.format_kind, it)
+            if sig in seen_in_page or sig in seen_global:
+                fixed_it, ok = _mutate_item_non_duplicate(
+                    p,
+                    it,
+                    cfg,
+                    rng,
+                    forbidden_in_page=seen_in_page,
+                    forbidden_global=seen_global,
+                )
+                if ok:
+                    p.items[i] = fixed_it
+                    extra_chg += 1
+                    sig = _item_sig(p.format_kind, fixed_it)
+            seen_in_page.add(sig)
+            seen_global.add(sig)
+
+        if p.format_kind == "match_num" and p.items:
+            p.extra["right_nums"] = [it["count"] for it in p.items if "count" in it]
+            rng.shuffle(p.extra["right_nums"])
+
+    return pgs, base_chg + extra_chg
+
+
+def _count_duplicate_issues(pages: list) -> tuple[int, int]:
+    within_page_dups = 0
+    cross_page_dups = 0
+    seen_all: set[str] = set()
+    for p in pages:
+        seen_in_page: set[str] = set()
+        for it in p.items:
+            sig = _item_sig(p.format_kind, it)
+            if sig in seen_in_page:
+                within_page_dups += 1
+            else:
+                seen_in_page.add(sig)
+
+            if sig in seen_all:
+                cross_page_dups += 1
+            else:
+                seen_all.add(sig)
+    return within_page_dups, cross_page_dups
+
+
 def _build_standard_artifacts(
     pages_data: list,
     cfg: WorksheetConfig,
@@ -301,35 +488,6 @@ def _build_standard_artifacts(
         "listing_kit": listing_dict,
         "zip_bytes": zip_bytes,
     }
-
-
-def _count_duplicate_issues(pages: list) -> tuple[int, int]:
-    within_page_dups = 0
-    cross_page_dups = 0
-    seen_all: set[str] = set()
-    for p in pages:
-        seen_in_page: set[str] = set()
-        for it in p.items:
-            if "count" in it and p.format_kind in ("count_box", "match_num"):
-                sig = f"{p.format_kind}:cnt={it.get('count')}:src={it.get('src', ('', ''))[0]}"
-            elif "left_n" in it and "right_n" in it:
-                sig = f"{p.format_kind}:{it.get('op_sym', '')}:{it.get('left_n')}:{it.get('right_n')}"
-            elif "tokens" in it:
-                sig = f"{p.format_kind}:{' '.join(str(v) for _, v in it.get('tokens', []))}"
-            else:
-                sig = f"{p.format_kind}:{it.get('idx')}:{it.get('answer')}"
-
-            if sig in seen_in_page:
-                within_page_dups += 1
-            else:
-                seen_in_page.add(sig)
-
-            g_sig = f"{p.format_kind}|{sig}"
-            if g_sig in seen_all:
-                cross_page_dups += 1
-            else:
-                seen_all.add(g_sig)
-    return within_page_dups, cross_page_dups
 
 
 st.title("🐾 Happy Paws Learning — Worksheet Studio")
@@ -526,7 +684,7 @@ cfg_key = (
 
 if "std_pages_data" not in st.session_state or st.session_state.get("std_last_cfg_key") != cfg_key:
     fresh_pages = generate_packet_data(cfg, categories_map)
-    fresh_pages, _ = deduplicate_packet_items(fresh_pages, cfg, categories_map, seed_val=int(seed))
+    fresh_pages, _ = _enforce_strict_dedup(fresh_pages, cfg, categories_map, seed_val=int(seed))
     st.session_state["std_pages_data"] = fresh_pages
     st.session_state["std_last_cfg_key"] = cfg_key
     st.session_state["dedup_status_msg"] = ""
@@ -587,15 +745,15 @@ def _gemini_guided_seed_and_dedup(current_pages: list) -> tuple[list, int, str]:
     pgs = current_pages
     total_changed = 0
     for pass_i in range(6):
-        pgs, chg = deduplicate_packet_items(
+        pgs, chg = _enforce_strict_dedup(
             pgs,
             cfg,
             categories_map,
-            seed_val=int(seed) + seed_offset + pass_i * 37,
+            seed_val=int(seed) + seed_offset + pass_i * 41,
         )
         total_changed += chg
-        w_dup, c_dup = _count_duplicate_issues(pgs)
-        if w_dup == 0 and c_dup == 0:
+        w_dup, _ = _count_duplicate_issues(pgs)
+        if w_dup == 0 and total_changed > 0:
             break
 
     w_after, c_after = _count_duplicate_issues(pgs)
@@ -630,7 +788,7 @@ with col_a1:
             cfg.topic_order_mode,
         )
         fresh = generate_packet_data(cfg, categories_map)
-        fresh, _ = deduplicate_packet_items(fresh, cfg, categories_map, seed_val=next_seed)
+        fresh, _ = _enforce_strict_dedup(fresh, cfg, categories_map, seed_val=next_seed)
         st.session_state["std_pages_data"] = fresh
         st.session_state["std_last_cfg_key"] = new_cfg_key
         st.session_state["dedup_status_msg"] = ""
