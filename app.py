@@ -2,25 +2,7 @@ import copy
 from pathlib import Path
 import streamlit as st
 
-from worksheet_generator import (
-    DIFFICULTY_PROFILES,
-    FRAME_OPTIONS,
-    GRADE_LEVELS,
-    LAYOUT_MODES,
-    TOPICS,
-    WorksheetConfig,
-    apply_real_patch_to_pages,
-    build_tpt_listing_kit,
-    build_zip_bundle,
-    discover_available_fonts,
-    generate_packet_data,
-    get_topics_for_subject,
-    rebind_page_to_categories,
-    render_pdf_from_pages,
-    render_square_cover_png,
-    scan_categorized_images,
-    select_4_preview_pages,
-)
+import worksheet_generator as wg
 
 st.set_page_config(page_title="Happy Paws Worksheet Studio", layout="wide")
 
@@ -63,15 +45,25 @@ def main():
     upload_root = Path("/tmp/worksheet_studio_uploads")
     custom_cat_dirs: dict[str, Path] = {}
 
+    grade_levels = getattr(wg, "GRADE_LEVELS", {"Kindergarten (Ages 5-6)": {"grade_tag": "Kindergarten"}})
+    topics_map = getattr(wg, "TOPICS", {"counting": ("Counting & Number Sense", "Count the pictures.")})
+    diff_profiles = getattr(wg, "DIFFICULTY_PROFILES", {"Medium": {"label": "Medium", "scale": 1.0}})
+    frame_options = getattr(wg, "FRAME_OPTIONS", {"Auto (Varied)": -1})
+    layout_modes = getattr(wg, "LAYOUT_MODES", ["Dynamic Mixed (Recommended)"])
+
     with st.sidebar:
         st.header("ตั้งค่าใบงาน")
-        grade_level = st.selectbox("ระดับชั้น", list(GRADE_LEVELS.keys()), index=1)
+        grade_level = st.selectbox("ระดับชั้น", list(grade_levels.keys()), index=min(1, len(grade_levels) - 1))
         subject = st.selectbox(
             "หมวดวิชา",
             ["All Subjects (Mix & Match)", "Math", "Science", "SEL & Life Skills"],
             index=0,
         )
-        subj_topics = get_topics_for_subject(subject)
+        subj_topics = (
+            wg.get_topics_for_subject(subject)
+            if hasattr(wg, "get_topics_for_subject")
+            else dict(topics_map)
+        )
         topic_keys = list(subj_topics.keys())
         selected_topics = st.multiselect(
             "หัวข้อใบงาน (เลือกได้หลายหัวข้อ)",
@@ -80,14 +72,14 @@ def main():
             format_func=lambda k: subj_topics[k][0],
         )
 
-        difficulty = st.selectbox("ระดับความยาก", list(DIFFICULTY_PROFILES.keys()), index=1)
+        difficulty = st.selectbox("ระดับความยาก", list(diff_profiles.keys()), index=min(1, len(diff_profiles) - 1))
         total_pages = st.slider("จำนวนหน้าใบงาน (ก่อนเฉลย)", min_value=4, max_value=40, value=10, step=1)
         seed = st.number_input("Seed", min_value=1, max_value=999999, value=2026, step=1)
         topic_order_mode = st.selectbox("การเรียงลำดับหน้า", ["Varied Every Page", "Grouped by Topic"], index=0)
-        layout_mode = st.selectbox("รูปแบบการจัดหน้า", LAYOUT_MODES, index=0)
-        frame_style = st.selectbox("รูปแบบกรอบหน้า", list(FRAME_OPTIONS.keys()), index=0)
+        layout_mode = st.selectbox("รูปแบบการจัดหน้า", layout_modes, index=0)
+        frame_style = st.selectbox("รูปแบบกรอบหน้า", list(frame_options.keys()), index=0)
 
-        font_map = discover_available_fonts()
+        font_map = wg.discover_available_fonts() if hasattr(wg, "discover_available_fonts") else {}
         uploaded_font = st.file_uploader("อัปโหลดฟอนต์ (.ttf)", type=["ttf"])
         custom_font_path: Path | None = None
         if uploaded_font is not None:
@@ -111,7 +103,7 @@ def main():
             if saved_imgs:
                 custom_cat_dirs["Uploaded Custom"] = upload_root / "custom_images"
 
-        categories_map = scan_categorized_images(extra_category_dirs=custom_cat_dirs)
+        categories_map = wg.scan_categorized_images(extra_category_dirs=custom_cat_dirs)
         all_cats = list(categories_map.keys())
         default_cats = ["Uploaded Custom"] if "Uploaded Custom" in all_cats else all_cats
         selected_categories = st.multiselect("เลือกหมวดหมู่รูปภาพ", options=all_cats, default=default_cats)
@@ -124,12 +116,12 @@ def main():
 
         generate_clicked = st.button("สร้างใบงาน", type="primary", use_container_width=True)
 
-    cfg = WorksheetConfig(
+    cfg = wg.WorksheetConfig(
         grade_level=grade_level,
         subject=subject,
         topic_choice="ALL",
         difficulty=difficulty,
-        selected_topics=selected_topics or list(TOPICS.keys()),
+        selected_topics=selected_topics or list(topics_map.keys()),
         selected_categories=selected_categories,
         total_pages=total_pages,
         seed=int(seed),
@@ -144,7 +136,7 @@ def main():
     )
 
     if generate_clicked:
-        st.session_state.pages = generate_packet_data(cfg, categories_map)
+        st.session_state.pages = wg.generate_packet_data(cfg, categories_map)
         st.session_state.active_cfg = copy.deepcopy(cfg)
         st.session_state.patch_status = f"สร้างใบงาน {len(st.session_state.pages)} หน้าเรียบร้อยแล้ว"
 
@@ -189,7 +181,7 @@ def main():
 
         b_col1, b_col2 = st.columns(2)
         if b_col1.button("ใช้การแก้ไขนี้"):
-            st.session_state.pages, msg = apply_real_patch_to_pages(
+            st.session_state.pages, msg = wg.apply_real_patch_to_pages(
                 st.session_state.pages, int(p_num), int(item_num), action_type, custom_text, int(num_a), int(num_b), active_cfg, categories_map
             )
             st.session_state.patch_status = msg
@@ -197,31 +189,31 @@ def main():
 
         if b_col2.button("ผูกหมวดหมู่รูปภาพใหม่ทั้งชุด"):
             st.session_state.pages = [
-                rebind_page_to_categories(p, categories_map, active_cfg.selected_categories, seed_salt=idx + 1)
+                wg.rebind_page_to_categories(p, categories_map, active_cfg.selected_categories, seed_salt=idx + 1)
                 for idx, p in enumerate(st.session_state.pages)
             ]
             st.session_state.patch_status = "ผูกหมวดหมู่รูปภาพใหม่ทั้งชุดเรียบร้อยแล้ว"
             st.rerun()
 
     pages = st.session_state.pages
-    full_pdf = render_pdf_from_pages(
+    full_pdf = wg.render_pdf_from_pages(
         pages, active_cfg, custom_font_path=custom_font_path, include_answer_key=active_cfg.include_answer_key
     )
-    preview_nums = select_4_preview_pages(pages)
-    preview_pdf = render_pdf_from_pages(
+    preview_nums = wg.select_4_preview_pages(pages)
+    preview_pdf = wg.render_pdf_from_pages(
         pages, active_cfg, custom_font_path=custom_font_path, page_subset=preview_nums, include_answer_key=False
     )
 
-    ws_pngs = _pdf_to_pngs(render_pdf_from_pages(pages, active_cfg, custom_font_path=custom_font_path, include_answer_key=False), scale=1.1)
+    ws_pngs = _pdf_to_pngs(wg.render_pdf_from_pages(pages, active_cfg, custom_font_path=custom_font_path, include_answer_key=False), scale=1.1)
     ak_pngs = (
-        _pdf_to_pngs(render_pdf_from_pages(pages, active_cfg, custom_font_path=custom_font_path, include_answer_key=True), scale=1.1)[len(pages):]
+        _pdf_to_pngs(wg.render_pdf_from_pages(pages, active_cfg, custom_font_path=custom_font_path, include_answer_key=True), scale=1.1)[len(pages):]
         if active_cfg.include_answer_key
         else []
     )
-    cover_png = render_square_cover_png(active_cfg, pages, ws_pngs + ak_pngs, categories_map, size_px=1200)
+    cover_png = wg.render_square_cover_png(active_cfg, pages, ws_pngs + ak_pngs, categories_map, size_px=1200)
     preview_png_pairs = [(num, ws_pngs[num - 1]) for num in preview_nums if 1 <= num <= len(ws_pngs)]
-    listing_kit = build_tpt_listing_kit(active_cfg, pages)
-    zip_bytes = build_zip_bundle(full_pdf, preview_pdf, cover_png, preview_png_pairs, listing_kit, int(active_cfg.seed))
+    listing_kit = wg.build_tpt_listing_kit(active_cfg, pages)
+    zip_bytes = wg.build_zip_bundle(full_pdf, preview_pdf, cover_png, preview_png_pairs, listing_kit, int(active_cfg.seed))
 
     st.download_button(
         "ดาวน์โหลด ZIP ทั้งชุด (PDF + Preview + Cover + Listing)",
