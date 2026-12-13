@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from PIL import Image
+from PIL import Image, ImageDraw, ImageStat
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import letter
 from reportlab.lib.utils import ImageReader
@@ -429,13 +429,30 @@ def edit_cloned_element(
     new_count: int | None = None,
     new_src: tuple[str, str | None] | None = None,
     new_font_size: float | None = None,
+    new_x: float | None = None,
+    new_y: float | None = None,
+    new_w: float | None = None,
+    new_h: float | None = None,
+    new_el_type: str | None = None,
 ) -> ClonedPageTemplate:
-    """Update text, numeric value, cluster count, font size, or image source on one element."""
+    """Update text, numeric value, cluster count, font size, type, geometry, or image source."""
     updated = copy.deepcopy(page)
     if element_index < 0 or element_index >= len(updated.elements):
         return updated
     el = updated.elements[element_index]
     el.crop_bytes = None
+    if new_el_type is not None:
+        t_clean = str(new_el_type).strip().lower()
+        if t_clean in ("box", "answer_box", "line", "text", "number", "image", "image_group"):
+            el.el_type = t_clean
+    if new_x is not None:
+        el.x = _clamp_norm(new_x, el.x)
+    if new_y is not None:
+        el.y = _clamp_norm(new_y, el.y)
+    if new_w is not None:
+        el.w = max(4.0, _clamp_norm(new_w, el.w))
+    if new_h is not None:
+        el.h = max(4.0, _clamp_norm(new_h, el.h))
     if new_text is not None:
         el.text = new_text
         if new_num_val is None and new_text.strip().lstrip("-").isdigit():
@@ -454,52 +471,35 @@ def edit_cloned_element(
     return updated
 
 
-def template_to_editable_code(tpl: ClonedPageTemplate) -> str:
-    """Serialize a ClonedPageTemplate into clean editable JSON code."""
-    payload = {
-        "title": tpl.title,
-        "border_stroke_hex": tpl.border_stroke_hex,
-        "elements": [
-            {
-                "el_type": el.el_type,
-                "x": round(el.x, 1),
-                "y": round(el.y, 1),
-                "w": round(el.w, 1),
-                "h": round(el.h, 1),
-                "text": el.text,
-                "num_val": el.num_val,
-                "count": el.count,
-                "font_size": el.font_size,
-                "bold": el.bold,
-                "align": el.align,
-                "stroke_hex": el.stroke_hex,
-                "fill_hex": el.fill_hex,
-                "dashed": el.dashed,
-                "image_name": el.src[0] if isinstance(el.src, tuple) else str(el.src),
-            }
-            for el in tpl.elements
-        ],
-    }
-    return json.dumps(payload, ensure_ascii=False, indent=2)
+def render_overlay_guide_png(
+    orig_image_bytes: bytes,
+    page: ClonedPageTemplate,
+    selected_idx: int = 0,
+) -> bytes:
+    """Draw normalized 0..1000 boxes and element numbers over the original image for exact alignment."""
+    base = Image.open(io.BytesIO(orig_image_bytes)).convert("RGBA")
+    w, h = base.size
+    overlay = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(overlay)
 
+    for idx, el in enumerate(page.elements):
+        x0 = int((el.x / 1000.0) * w)
+        y0 = int((el.y / 1000.0) * h)
+        x1 = int(((el.x + el.w) / 1000.0) * w)
+        y1 = int(((el.y + el.h) / 1000.0) * h)
+        is_sel = idx == selected_idx
+        outline = (220, 38, 38, 255) if is_sel else (37, 99, 235, 175)
+        fill = (220, 38, 38, 36) if is_sel else (37, 99, 235, 14)
+        draw.rectangle([x0, y0, x1, y1], outline=outline, fill=fill, width=3 if is_sel else 1)
 
-def apply_editable_code_to_template(
-    base_tpl: ClonedPageTemplate,
-    code_text: str,
-    image_lookup: dict[str, tuple[str, str | None]],
-) -> tuple[ClonedPageTemplate, str]:
-    """Parse edited code back into a ClonedPageTemplate so edits render immediately."""
-    parsed = _parse_json_loose(code_text)
-    if not isinstance(parsed, dict):
-        return base_tpl, "รูปแบบโค้ด JSON ไม่ถูกต้อง กรุณาตรวจสอบเครื่องหมายจุลภาคหรือปีกกา"
+        tag = f"#{idx + 1}:{el.el_type[:3]}"
+        draw.rectangle([x0, max(0, y0 - 16), x0 + max(34, len(tag) * 7), y0], fill=outline)
+        draw.text((x0 + 3, max(0, y0 - 14)), tag, fill=(255, 255, 255, 255))
 
-    new_tpl = copy.deepcopy(base_tpl)
-    new_tpl.title = str(parsed.get("title") or new_tpl.title).strip()
-    new_tpl.border_stroke_hex = str(parsed.get("border_stroke_hex") or new_tpl.border_stroke_hex).strip()
-
-    raw_els = parsed.get("elements")
-    if not isinstance(raw_els, list) or not raw_els:
-        return base_tpl, "ไม่พบรายการ elements ในโค้ด"
+    merged = Image.alpha_composite(base, overlay).convert("RGB")
+    out = io.BytesIO()
+    merged.save(out, format="PNG")
+    return out.getvalue()
 
     rebuilt: list[CloneElement] = []
     for idx_e, item in enumerate(raw_els):
