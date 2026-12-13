@@ -51,11 +51,13 @@ UPLOAD_TEMP_DIR.mkdir(parents=True, exist_ok=True)
 
 
 def _github_raw_url(repo: str, branch: str, rel_path: str) -> str:
+    """Build a raw GitHub URL for a file in a repository."""
     clean_rel = rel_path.lstrip("/").replace("\\", "/")
     return f"https://raw.githubusercontent.com/{repo}/{branch}/{clean_rel}"
 
 
 def _sync_github_assets_to_temp(repo: str, branch: str, token: str | None) -> tuple[int, int]:
+    """Sync image and .ttf font files from a GitHub repository into temporary storage."""
     api_url = f"https://api.github.com/repos/{repo}/git/trees/{branch}?recursive=1"
     headers = {"User-Agent": "HappyPawsStreamlitApp"}
     if token:
@@ -96,6 +98,7 @@ def _sync_github_assets_to_temp(repo: str, branch: str, token: str | None) -> tu
 
 
 def _save_uploaded_files(uploaded_files, subdir: str) -> list[Path]:
+    """Persist uploaded files to a temporary subdirectory and return their paths."""
     saved: list[Path] = []
     if not uploaded_files:
         return saved
@@ -114,6 +117,7 @@ def _render_pdf_to_png_bytes_list(
     zoom: float = 1.25,
     page_indices: list[int] | None = None,
 ) -> list[tuple[int, bytes]]:
+    """Render selected PDF page indices into PNG byte tuples using PyMuPDF."""
     if not fitz or not pdf_bytes:
         return []
     doc = fitz.open(stream=pdf_bytes, filetype="pdf")
@@ -130,6 +134,7 @@ def _render_pdf_to_png_bytes_list(
 
 
 def _get_secret(key: str, default: str = "") -> str:
+    """Retrieve a secret value from Streamlit secrets or environment variables."""
     try:
         if key in st.secrets:
             return str(st.secrets[key])
@@ -139,6 +144,7 @@ def _get_secret(key: str, default: str = "") -> str:
 
 
 def _build_safe_config(**kwargs) -> WorksheetConfig:
+    """Instantiate WorksheetConfig safely ignoring unknown keyword arguments."""
     valid_keys = set(inspect.signature(WorksheetConfig).parameters.keys())
     filtered = {k: v for k, v in kwargs.items() if k in valid_keys}
     cfg_obj = WorksheetConfig(**filtered)
@@ -201,8 +207,8 @@ with st.sidebar:
             try:
                 ic, fc = _sync_github_assets_to_temp(gh_repo, gh_branch, gh_token or None)
                 st.success(f"ซิงก์สำเร็จ: รูปภาพ {ic} ไฟล์, ฟอนต์ {fc} ไฟล์")
-            except Exception as e:
-                st.warning(f"ซิงก์ GitHub ไม่สำเร็จ: {e}")
+            except Exception as exc:
+                st.warning(f"ซิงก์ GitHub ไม่สำเร็จ: {exc}")
         gh_sync_root = UPLOAD_TEMP_DIR / "github_sync"
         if (gh_sync_root / "assets").exists():
             extra_cat_dirs["GitHub Assets"] = gh_sync_root / "assets"
@@ -271,12 +277,14 @@ if work_mode.startswith("1."):
     cloned_pages: list[ClonedPageTemplate] | None = st.session_state.get("cloned_pages")
 
     if base_tpl is not None and cloned_pages:
-        if "Gemini Vision" in base_tpl.analysis_source:
-            st.success(f"สถานะ: **{base_tpl.analysis_source}** • แยกชิ้นส่วนได้ **{len(base_tpl.elements)} ชิ้น**")
+        src_lbl = str(getattr(base_tpl, "analysis_source", "Local Fallback") or "Local Fallback")
+        diag_lbl = str(getattr(base_tpl, "diagnostic_msg", "") or "")
+        if "Gemini Vision" in src_lbl:
+            st.success(f"สถานะ: **{src_lbl}** • แยกชิ้นส่วนได้ **{len(base_tpl.elements)} ชิ้น**")
         else:
             st.warning(
-                f"สถานะ: **{base_tpl.analysis_source}** • แยกชิ้นส่วนได้ **{len(base_tpl.elements)} ชิ้น**\n\n"
-                f"รายละเอียด Gemini: `{base_tpl.diagnostic_msg}`"
+                f"สถานะ: **{src_lbl}** • แยกชิ้นส่วนได้ **{len(base_tpl.elements)} ชิ้น**\n\n"
+                f"รายละเอียด Gemini: `{diag_lbl}`"
             )
 
         sel_pg_num = st.number_input(
@@ -290,6 +298,7 @@ if work_mode.startswith("1."):
         el_options = list(range(len(target_page_obj.elements)))
 
         def _fmt_el(i: int) -> str:
+            """Format element dropdown labels for quick identification."""
             e = target_page_obj.elements[i]
             preview_txt = e.text or (str(e.num_val) if e.num_val is not None else (e.src[0] if e.src else ""))
             return f"#{i + 1} [{e.el_type}] — {preview_txt[:28]}"
@@ -301,7 +310,13 @@ if work_mode.startswith("1."):
             c_ed1, c_ed2, c_ed3 = st.columns(3)
             with c_ed1:
                 ed_text = st.text_input("แก้ข้อความ / โจทย์ / ตัวเลข", value=cur_el.text, key="ed_el_text")
-                ed_fsize = st.number_input("ขนาดตัวอักษร", min_value=7.0, max_value=42.0, value=float(cur_el.font_size), key="ed_el_fsize")
+                ed_fsize = st.number_input(
+                    "ขนาดตัวอักษร",
+                    min_value=7.0,
+                    max_value=42.0,
+                    value=float(cur_el.font_size),
+                    key="ed_el_fsize",
+                )
             with c_ed2:
                 init_num = int(cur_el.num_val) if cur_el.num_val is not None else 1
                 ed_num = st.number_input("ค่าตัวเลข (Number)", min_value=-50, max_value=100, value=init_num, key="ed_el_num")
@@ -379,7 +394,13 @@ if work_mode.startswith("1."):
 
         m1, m2, m3, m4 = st.columns(4)
         with m1:
-            mut_pages = st.slider("จำนวนหน้าที่ต้องการ (1–100 หน้า)", min_value=1, max_value=100, value=len(cloned_pages), key="mut_pages")
+            mut_pages = st.slider(
+                "จำนวนหน้าที่ต้องการ (1–100 หน้า)",
+                min_value=1,
+                max_value=100,
+                value=len(cloned_pages),
+                key="mut_pages",
+            )
         with m2:
             mut_seed = st.number_input("Seed สุ่มใหม่", min_value=1, max_value=999999, value=2026, key="mut_seed")
         with m3:
@@ -556,7 +577,13 @@ else:
     full_pdf = render_pdf_from_pages(pages_data, cfg, custom_font_path=custom_font_path, include_answer_key=include_answer_key)
     ws_only_pdf = render_pdf_from_pages(pages_data, cfg, custom_font_path=custom_font_path, include_answer_key=False)
     preview_page_nums = select_4_preview_pages(pages_data)
-    preview_pdf = render_pdf_from_pages(pages_data, cfg, custom_font_path=custom_font_path, page_subset=preview_page_nums, include_answer_key=False)
+    preview_pdf = render_pdf_from_pages(
+        pages_data,
+        cfg,
+        custom_font_path=custom_font_path,
+        page_subset=preview_page_nums,
+        include_answer_key=False,
+    )
 
     cover_first_3 = _render_pdf_to_png_bytes_list(ws_only_pdf, zoom=1.0, page_indices=[0, 1, 2])
     cover_png = render_square_cover_png(cfg, pages_data, [b for _, b in cover_first_3], categories_map, size_px=1200)
@@ -576,13 +603,37 @@ else:
     st.subheader(f"📥 ดาวน์โหลดไฟล์ทั้งหมด ({len(pages_data)} หน้าใบงาน)")
     d1, d2, d3, d4 = st.columns(4)
     with d1:
-        st.download_button("📄 ดาวน์โหลด PDF ทั้งชุด", data=full_pdf, file_name=f"math_worksheet_seed_{seed}.pdf", mime="application/pdf", use_container_width=True)
+        st.download_button(
+            "📄 ดาวน์โหลด PDF ทั้งชุด",
+            data=full_pdf,
+            file_name=f"math_worksheet_seed_{seed}.pdf",
+            mime="application/pdf",
+            use_container_width=True,
+        )
     with d2:
-        st.download_button("👀 พรีวิว TpT 4 หน้า (PDF)", data=preview_pdf, file_name=f"tpt_4_page_preview_seed_{seed}.pdf", mime="application/pdf", use_container_width=True)
+        st.download_button(
+            "👀 พรีวิว TpT 4 หน้า (PDF)",
+            data=preview_pdf,
+            file_name=f"tpt_4_page_preview_seed_{seed}.pdf",
+            mime="application/pdf",
+            use_container_width=True,
+        )
     with d3:
-        st.download_button("🖼️ ดาวน์โหลดปก 1:1 (PNG)", data=cover_png, file_name="cover_1x1_square.png", mime="image/png", use_container_width=True)
+        st.download_button(
+            "🖼️ ดาวน์โหลดปก 1:1 (PNG)",
+            data=cover_png,
+            file_name="cover_1x1_square.png",
+            mime="image/png",
+            use_container_width=True,
+        )
     with d4:
-        st.download_button("📦 ดาวน์โหลด ZIP แพ็กเกจ TpT", data=zip_bytes, file_name=f"happy_paws_bundle_seed_{seed}.zip", mime="application/zip", use_container_width=True)
+        st.download_button(
+            "📦 ดาวน์โหลด ZIP แพ็กเกจ TpT",
+            data=zip_bytes,
+            file_name=f"happy_paws_bundle_seed_{seed}.zip",
+            mime="application/zip",
+            use_container_width=True,
+        )
 
     tab1, tab2, tab3, tab4 = st.tabs(
         ["🎨 ปก 1:1 & พรีวิว 4 หน้า", "📄 พรีวิวทุกหน้า & เฉลย (แบ่งหน้าดูง่าย)", "📋 สรุปรายละเอียดรายหน้า", "🛍️ ข้อมูลลงขาย TpT"]
