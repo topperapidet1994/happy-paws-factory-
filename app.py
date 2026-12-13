@@ -164,8 +164,8 @@ def main():
     ensure_session_state()
     st.title("🐾 Happy Paws Math Worksheet & TpT Studio")
     st.caption(
-        "Math Only (30 Skill Topics per Grade • Pre-K to Grade 3) • 8.5\" × 11\" No Prep Printable • "
-        "Real-Time Frame, Font & Image Category Controls • Overlaid Answer Key"
+        "Math Only (30 Skill Topics per Grade • Up to 100 Worksheet Pages + Answer Key) • "
+        "8.5\" × 11\" No Prep Printable • Custom Multi-Topic Selection"
     )
 
     gh_token, gh_repo, gh_branch = get_github_secrets()
@@ -184,7 +184,7 @@ def main():
         else:
             st.warning("ยังไม่ได้ตั้ง `[github] token` ใน Secrets")
 
-        st.header("สร้างชุดใบงานคณิตศาสตร์ (30 หัวข้อ/ระดับ)")
+        st.header("สร้างชุดใบงานคณิตศาสตร์")
         # ๑. เลือกช่วงชั้น
         grade_level = st.selectbox(
             "๑. เลือกช่วงชั้น (Pre-K – Grade 3)",
@@ -192,37 +192,40 @@ def main():
             index=1,
         )
 
-        # ๒. เลือกหัวข้อคณิตศาสตร์ตามระดับ (30 หัวข้อ/ระดับ)
+        # ๒. เลือกโหมดหัวข้อ: คลิกเลือกหลายเรื่องได้อิสระ หรือมิกซ์ครบทั้ง 30 หัวข้อ
         grade_topic_map = wg.get_topics_for_grade(grade_level)
-        topic_dropdown_keys = ["ALL_IN_GRADE"] + list(grade_topic_map.keys())
-        topic_choice = st.selectbox(
-            "๒. เลือกหัวข้อคณิตศาสตร์ (30 รูปแบบตามระดับ)",
-            options=topic_dropdown_keys,
+        all_topic_keys = list(grade_topic_map.keys())
+
+        topic_select_mode = st.radio(
+            "๒. วิธีเลือกหัวข้อคณิตศาสตร์",
+            ["เลือกคลิกหลายเรื่องตามต้องการ (Custom Multi-Select)", "มิกซ์ครบทั้ง 30 หัวข้อในระดับชั้น (Mix All 30)"],
             index=0,
-            format_func=lambda k: (
-                f"มิกซ์ครบทั้ง 30 หัวข้อของ {grade_level} (Mix All 30)"
-                if k == "ALL_IN_GRADE"
-                else grade_topic_map[k][0]
-            ),
         )
 
-        if topic_choice == "ALL_IN_GRADE":
-            active_topics_list = list(grade_topic_map.keys())
-            mix_extra = st.multiselect(
-                "ปรับแต่งหัวข้อคณิตที่มิกซ์รวมกัน (เลือกได้ตามต้องการ)",
-                options=active_topics_list,
-                default=active_topics_list,
+        if topic_select_mode == "มิกซ์ครบทั้ง 30 หัวข้อในระดับชั้น (Mix All 30)":
+            selected_topics = all_topic_keys
+            topic_choice = "ALL_IN_GRADE"
+        else:
+            picked_custom = st.multiselect(
+                "คลิกเลือกเรื่องที่ต้องการ (เลือกได้ 1 เรื่อง หรือหลายเรื่องตามต้องการ)",
+                options=all_topic_keys,
+                default=[all_topic_keys[0], all_topic_keys[5]] if len(all_topic_keys) > 5 else all_topic_keys[:1],
                 format_func=lambda k: grade_topic_map[k][0],
             )
-            selected_topics = mix_extra or active_topics_list
-        else:
-            selected_topics = [topic_choice]
+            selected_topics = picked_custom or [all_topic_keys[0]]
+            topic_choice = selected_topics[0] if len(selected_topics) == 1 else "CUSTOM_MULTI"
 
         difficulty = st.selectbox("ระดับความยาก", list(wg.DIFFICULTY_PROFILES.keys()), index=1)
         topic_order_mode = st.selectbox("การเรียงลำดับหน้า", ["Varied Every Page", "Grouped by Topic"], index=0)
         include_answer_key = st.checkbox("แนบหน้าเฉลยทับบนหน้าโจทย์ (Answer Key)", value=True)
 
-        total_pages = st.slider("จำนวนหน้าใบงาน (8.5×11 in)", min_value=5, max_value=30, value=25, step=1)
+        total_pages = st.number_input(
+            "จำนวนหน้าใบงาน (1–100 หน้า ไม่รวมเฉลย)",
+            min_value=1,
+            max_value=100,
+            value=25,
+            step=1,
+        )
         seed = st.number_input("Seed (เปลี่ยนเลขเพื่อสุ่มชุดใหม่)", min_value=1, max_value=9999999, value=2026)
 
         st.divider()
