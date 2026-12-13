@@ -1546,7 +1546,7 @@ def render_page_items(
 
     elif kind == "value_grid":
         legend = page.extra.get("legend", [])
-        legend_h = 68.0
+        legend_h = 70.0
         legend_y = top_y - legend_h
         c.saveState()
         c.setStrokeColor(accent)
@@ -1563,18 +1563,20 @@ def render_page_items(
         for idx, l_item in enumerate(legend):
             lx = x + 12.0 + idx * col_w
             pic_box_sz = 34.0
-            pic_y = legend_y + 8.0
-            draw_animal_image(c, l_item["src"], lx + 4.0, pic_y, pic_box_sz, pic_box_sz)
+            pic_y = legend_y + 7.0
+            draw_animal_image(c, l_item["src"], lx + 6.0, pic_y, pic_box_sz, pic_box_sz)
             c.setFillColor(colors.HexColor("#0F172A"))
-            c.setFont("Helvetica-Bold", 12.5)
-            c.drawString(lx + pic_box_sz + 10.0, pic_y + 11.0, f"= {l_item['val']}")
+            c.setFont("Helvetica-Bold", 13.0)
+            c.drawString(lx + pic_box_sz + 14.0, pic_y + 11.0, f"= {l_item['val']}")
         c.restoreState()
 
         grid_top = legend_y - 8.0
         grid_h = max(90.0, grid_top - (top_y - h))
-        rows, cols = 3, 2
-        gap_x = 10.0
-        gap_y = 7.0
+        n_q = len(page.items)
+        cols = 2
+        rows = max(1, math.ceil(n_q / cols))
+        gap_x = 12.0
+        gap_y = 8.0
         cw = (w - gap_x * (cols - 1)) / cols
         ch = (grid_h - gap_y * (rows - 1)) / rows
         for idx, item in enumerate(page.items):
@@ -1589,25 +1591,25 @@ def render_page_items(
 
             c.setFillColor(accent)
             c.setFont("Helvetica-Bold", 9.5)
-            c.drawString(cx + 7, cy + ch - 13, f"{item['idx']}.")
+            c.drawString(cx + 8, cy + ch - 13, f"{item['idx']}.")
 
-            bw = 44.0
+            bw = 46.0
             bh = min(26.0, max(20.0, ch * 0.34))
-            bx = cx + cw - bw - 8.0
+            bx = cx + cw - bw - 10.0
             by = cy + (ch - bh) / 2.0 - 2.0
             draw_answer_box(c, bx, by, bw, bh, accent, "Value", overlay_answer=item["answer"] if is_answer_overlay else None)
 
-            eq_x = bx - 12.0
+            eq_x = bx - 14.0
             c.setFillColor(accent)
             c.setFont("Helvetica-Bold", 13)
             c.drawCentredString(eq_x, cy + ch / 2.0 - 5, "=")
 
-            left_bound = cx + 22.0
-            right_bound = eq_x - 8.0
+            left_bound = cx + 24.0
+            right_bound = eq_x - 10.0
             avail_eq_w = max(36.0, right_bound - left_bound)
-            op_w = 16.0
-            pic_w = max(14.0, (avail_eq_w - op_w) / 2.0)
-            pic_h = max(18.0, ch - 22.0)
+            op_w = 18.0
+            pic_w = max(16.0, (avail_eq_w - op_w) / 2.0)
+            pic_h = max(20.0, ch - 24.0)
             pic_y = cy + (ch - pic_h) / 2.0 - 2.0
 
             draw_animal_image(c, item["left_src"], left_bound, pic_y, pic_w, pic_h)
@@ -1659,8 +1661,8 @@ def render_page_items(
         n_items = len(page.items)
         cols = 2
         rows = max(1, math.ceil(n_items / cols))
-        gap_x = 10.0
-        gap_y = 8.0
+        gap_x = 12.0
+        gap_y = 9.0
         cw = (w - gap_x * (cols - 1)) / cols
         ch = (h - gap_y * (rows - 1)) / rows
 
@@ -1680,26 +1682,45 @@ def render_page_items(
 
             c.setFillColor(accent)
             c.setFont("Helvetica-Bold", 10.5)
-            c.drawString(cx + 8, cy + ch - 15, f"{item['idx']}.")
+            c.drawString(cx + 9, cy + ch - 15, f"{item['idx']}.")
 
-            icon_sz = min(ch - 22.0, cw * 0.16)
+            icon_sz = min(ch - 24.0, cw * 0.14, 34.0)
+            icon_sz = max(18.0, icon_sz)
             icon_x = cx + 10.0
             icon_y = cy + (ch - icon_sz) / 2.0 - 4.0
             draw_animal_image(c, item["src"], icon_x, icon_y, icon_sz, icon_sz)
 
-            cur_x = icon_x + icon_sz + 8.0
+            txt_font_sz = 12.0 if row_kind != "even_odd" else 10.0
+            box_w = 54.0 if row_kind == "even_odd" else 38.0
+            box_h = min(28.0, max(20.0, ch * 0.34))
+
+            total_tok_w = 0.0
+            for t_type, t_val in tokens:
+                if t_type == "txt":
+                    total_tok_w += c.stringWidth(t_val, "Helvetica-Bold", txt_font_sz) + 6.0
+                else:
+                    total_tok_w += box_w + 6.0
+
+            avail_start = icon_x + icon_sz + 8.0
+            avail_end = cx + cw - 10.0
+            avail_w = max(40.0, avail_end - avail_start)
+            if total_tok_w > avail_w and txt_font_sz > 9.5:
+                txt_font_sz = 10.0
+                total_tok_w = sum(
+                    (c.stringWidth(tv, "Helvetica-Bold", txt_font_sz) + 5.0) if tt == "txt" else (box_w + 5.0)
+                    for tt, tv in tokens
+                )
+
+            cur_x = avail_start + max(0.0, (avail_w - total_tok_w) / 2.0)
             mid_y = cy + ch / 2.0 - 3.0
-            txt_font_sz = 12.0 if row_kind != "even_odd" else 10.5
 
             for t_type, t_val in tokens:
                 if t_type == "txt":
                     c.setFillColor(colors.HexColor("#0F172A"))
                     c.setFont("Helvetica-Bold", txt_font_sz)
                     c.drawString(cur_x, mid_y - txt_font_sz * 0.35, t_val)
-                    cur_x += c.stringWidth(t_val, "Helvetica-Bold", txt_font_sz) + 6.0
+                    cur_x += c.stringWidth(t_val, "Helvetica-Bold", txt_font_sz) + 5.0
                 else:
-                    box_w = 54.0 if row_kind == "even_odd" else 36.0
-                    box_h = min(28.0, max(20.0, ch * 0.34))
                     by = mid_y - box_h / 2.0
                     draw_answer_box(
                         c,
@@ -1711,7 +1732,7 @@ def render_page_items(
                         "",
                         overlay_answer=ans_str if is_answer_overlay else None,
                     )
-                    cur_x += box_w + 6.0
+                    cur_x += box_w + 5.0
 
             c.restoreState()
 
@@ -1822,24 +1843,24 @@ def render_square_cover_png(
     _draw_outlined_text(draw, (48, 28), line1_text, font_line1, teal_title, white, width=3)
     _draw_outlined_text(draw, (48, 102), line2_text, font_line2, ink_dark, white, width=3)
 
-    badge_box = [48, 168, 395, 282]
+    badge_box = [48, 168, 410, 284]
     draw.rounded_rectangle(badge_box, radius=20, fill=amber_badge, outline=white, width=5)
     font_noprep = _load_pil_font(28, bold=True)
-    draw.text((70, 182), "NO PREP", fill=crimson_badge, font=font_noprep)
-    draw.text((70, 228), "PRINTABLE", fill=ink_dark, font=font_noprep)
+    draw.text((72, 182), "NO PREP", fill=crimson_badge, font=font_noprep)
+    draw.text((72, 228), "PRINTABLE", fill=ink_dark, font=font_noprep)
 
     ws_only_count = len(pages)
     avail_ws_pngs = worksheet_png_pages[:ws_only_count] if ws_only_count > 0 else worksheet_png_pages
 
     card_positions = [
-        (0, -7.0, 285, 585),
-        (1, 3.0, 595, 555),
-        (2, 7.0, 905, 585),
+        (0, -6.0, 245, 595),
+        (1, 0.0, 595, 565),
+        (2, 6.0, 945, 595),
     ]
     for p_idx, angle_deg, px_center, py_center in card_positions:
         if p_idx < len(avail_ws_pngs):
             pg_img = Image.open(io.BytesIO(avail_ws_pngs[p_idx])).convert("RGBA")
-            pg_img.thumbnail((315, 415))
+            pg_img.thumbnail((290, 395))
             framed = Image.new("RGBA", (pg_img.width + 12, pg_img.height + 12), (255, 255, 255, 255))
             framed.paste(pg_img, (6, 6), pg_img)
             rot = framed.rotate(angle_deg, expand=True, resample=Image.Resampling.BICUBIC)
