@@ -1,5 +1,6 @@
 import copy
 import inspect
+import io
 import json
 import math
 import os
@@ -11,6 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import streamlit as st
+from PIL import Image, ImageDraw, ImageFont
 
 import worksheet_generator as wg
 from gemini_studio_qa import (
@@ -136,7 +138,6 @@ def _fallback_listing_kit(cfg, pages):
 
 
 def _fallback_zip(full_pdf, preview_pdf, cover_png, preview_pngs, listing_dict, seed_val):
-    import io
     import zipfile
 
     buf = io.BytesIO()
@@ -186,6 +187,59 @@ TPT_10_FONTS: list[tuple[str, str]] = [
     ("✨ Chewy (TpT Bold Cartoon)", "Chewy"),
     ("✨ Gloria Hallelujah (TpT Classroom)", "Gloria+Hallelujah"),
 ]
+
+
+def _fallback_cover_png(
+    title: str = "Math Worksheets",
+    subtitle: str = "Printable Activity Pack",
+    size_px: int = 1200,
+) -> bytes:
+    """สร้างหน้าปก 1:1 สำรองด้วย Pillow เพื่อให้ st.image มีรูปภาพที่เปิดได้เสมอ"""
+    img = Image.new("RGB", (size_px, size_px), color=(239, 246, 255))
+    draw = ImageDraw.Draw(img)
+
+    margin = int(size_px * 0.06)
+    draw.rounded_rectangle(
+        [margin, margin, size_px - margin, size_px - margin],
+        radius=48,
+        fill=(255, 255, 255),
+        outline=(30, 58, 138),
+        width=10,
+    )
+
+    banner_h = int(size_px * 0.22)
+    draw.rounded_rectangle(
+        [margin + 24, margin + 24, size_px - margin - 24, margin + 24 + banner_h],
+        radius=36,
+        fill=(30, 58, 138),
+    )
+
+    try:
+        font_lg = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", size=72)
+        font_md = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", size=42)
+    except Exception:
+        font_lg = ImageFont.load_default()
+        font_md = ImageFont.load_default()
+
+    draw.text((margin + 64, margin + 72), "HAPPY PAWS LEARNING", fill=(255, 255, 255), font=font_md)
+    draw.text((margin + 64, margin + 135), (title or "Math Worksheets")[:40], fill=(254, 240, 138), font=font_lg)
+    draw.text((margin + 64, size_px // 2 - 30), (subtitle or "Printable Activity Pack")[:60], fill=(15, 23, 42), font=font_md)
+
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def _ensure_valid_image_bytes(raw_bytes, fallback_title: str = "Math Worksheets") -> bytes:
+    """ตรวจว่า bytes เป็นรูปภาพที่ Pillow เปิดได้จริงหรือไม่ ถ้าไม่ใช่ให้คืนรูปสำรอง"""
+    if isinstance(raw_bytes, (bytes, bytearray)) and len(raw_bytes) > 100:
+        try:
+            with Image.open(io.BytesIO(raw_bytes)) as im:
+                im.verify()
+            return bytes(raw_bytes)
+        except Exception:
+            pass
+    return _fallback_cover_png(title=fallback_title)
 
 
 def _download_tpt_font_ttf(label: str, css_family: str) -> Path | None:
@@ -332,7 +386,10 @@ def _render_pdf_to_png_bytes_list(
 ) -> list[tuple[int, bytes]]:
     if not fitz or not pdf_bytes:
         return []
-    doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+    try:
+        doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+    except Exception:
+        return []
     out: list[tuple[int, bytes]] = []
     mat = fitz.Matrix(zoom, zoom)
     total = len(doc)
@@ -587,7 +644,7 @@ def _build_standard_artifacts(
         else b""
     )
     cover_first_3 = _render_pdf_to_png_bytes_list(ws_only_pdf, zoom=1.0, page_indices=[0, 1, 2])
-    cover_png = (
+    raw_cover = (
         render_square_cover_png(
             cfg,
             pages_data,
@@ -599,14 +656,24 @@ def _build_standard_artifacts(
         if callable(render_square_cover_png)
         else b""
     )
+    cover_png = _ensure_valid_image_bytes(
+        raw_cover,
+        fallback_title=getattr(cover_plan, "headline", "Math Worksheets"),
+    )
+
     preview_pngs: list[tuple[int, bytes]] = []
     if fitz and ws_only_pdf:
-        doc_full = fitz.open(stream=ws_only_pdf, filetype="pdf")
-        for p_num in preview_page_nums:
-            if 1 <= p_num <= len(doc_full):
-                pix = doc_full[p_num - 1].get_pixmap(matrix=fitz.Matrix(1.3, 1.3), alpha=False)
-                preview_pngs.append((p_num, pix.tobytes("png")))
-        doc_full.close()
+        try:
+            doc_full = fitz.open(stream=ws_only_pdf, filetype="pdf")
+            for p_num in preview_page_nums:
+                if 1 <= p_num <= len(doc_full):
+                    pix = doc_full[p_num - 1].get_pixmap(matrix=fitz.Matrix(1.3, 1.3), alpha=False)
+                    png_raw = pix.tobytes("png")
+                    preview_pngs.append((p_num, _ensure_valid_image_bytes(png_raw, fallback_title=f"Page {p_num}")))
+            doc_full.close()
+        except Exception:
+            preview_pngs = []
+
     listing_dict = {
         "title": listing_plan.title,
         "tags": listing_plan.tags,
@@ -1048,7 +1115,10 @@ if st.session_state.get("std_art_cache_key") != art_cache_key:
 art = st.session_state["std_artifacts"]
 full_pdf = art["full_pdf"]
 preview_pdf = art["preview_pdf"]
-cover_png = art["cover_png"]
+cover_png = _ensure_valid_image_bytes(
+    art.get("cover_png"),
+    fallback_title=getattr(cover_plan, "headline", "Math Worksheets"),
+)
 preview_pngs = art["preview_pngs"]
 listing_kit = art["listing_kit"]
 zip_bytes = art["zip_bytes"]
@@ -1149,8 +1219,9 @@ with tab1:
         if preview_pngs:
             p_cols = st.columns(2)
             for idx, (p_num, p_bytes) in enumerate(preview_pngs):
+                safe_p_bytes = _ensure_valid_image_bytes(p_bytes, fallback_title=f"Page {p_num}")
                 with p_cols[idx % 2]:
-                    st.image(p_bytes, caption=f"หน้า {p_num}", use_container_width=True)
+                    st.image(safe_p_bytes, caption=f"หน้า {p_num}", use_container_width=True)
 
 with tab2:
     top_f1, top_f2 = st.columns([1.4, 1.6])
@@ -1185,8 +1256,9 @@ with tab2:
         view_cols = st.columns(3)
         for col_i, (pdf_pg_num, png_b) in enumerate(rendered_batch):
             lbl = f"ใบงาน หน้า {pdf_pg_num}" if pdf_pg_num <= len(pages_data) else f"เฉลย หน้า {pdf_pg_num - len(pages_data)}"
+            safe_png_b = _ensure_valid_image_bytes(png_b, fallback_title=lbl)
             with view_cols[col_i % 3]:
-                st.image(png_b, caption=lbl, use_container_width=True)
+                st.image(safe_png_b, caption=lbl, use_container_width=True)
     else:
         st.info("ดาวน์โหลดไฟล์ PDF เพื่อเปิดดูครบทุกหน้าครับ")
 
