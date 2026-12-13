@@ -164,8 +164,8 @@ def main():
     ensure_session_state()
     st.title("🐾 Happy Paws Worksheet & TpT Studio")
     st.caption(
-        "8.5\" × 11\" US Letter Worksheets • Real-Time Frame, Font & Image Category Controls • "
-        "Pre-K to Grade 3 Multi-Subject • Overlaid Answer Key"
+        "8.5\" × 11\" US Letter • No Prep Printable • Real-Time Frame, Font & Image Category Controls • "
+        "Grade -> Subject -> Topic Dropdowns • Overlaid Answer Key"
     )
 
     gh_token, gh_repo, gh_branch = get_github_secrets()
@@ -184,25 +184,60 @@ def main():
         else:
             st.warning("ยังไม่ได้ตั้ง `[github] token` ใน Secrets")
 
-        st.header("1. ช่วงชั้น, วิชา และหัวข้อ (Pre-K – Grade 3)")
-        grade_level = st.selectbox("ช่วงชั้น (Pre-K – Grade 3)", list(wg.GRADE_LEVELS.keys()), index=1)
-        difficulty = st.selectbox("ระดับความยาก", list(wg.DIFFICULTY_PROFILES.keys()), index=1)
-        topic_order_mode = st.selectbox("การเรียงลำดับหน้า", ["Grouped by Topic", "Mixed"], index=0)
-        include_answer_key = st.checkbox("แนบหน้าเฉลยทับบนหน้าโจทย์ (Answer Key)", value=True)
-
-        topic_keys = list(wg.TOPICS.keys())
-        selected_topics = st.multiselect(
-            "เลือกหัวข้อ (คณิตศาสตร์ / วิทยาศาสตร์ / ทักษะชีวิต)",
-            options=topic_keys,
-            default=topic_keys,
-            format_func=lambda k: wg.TOPICS[k][0],
+        # 1 -> 2 -> 3 Dropdown hierarchy
+        st.header("1. เลือกช่วงชั้น")
+        grade_level = st.selectbox(
+            "ช่วงชั้น (Pre-K – Grade 3)",
+            list(wg.GRADE_LEVELS.keys()),
+            index=1,
         )
 
+        st.header("2. เลือกวิชา")
+        subject_keys = list(wg.SUBJECTS.keys())
+        chosen_subject = st.selectbox(
+            "วิชา",
+            options=subject_keys,
+            index=0,
+            format_func=lambda s: wg.SUBJECTS[s],
+        )
+
+        st.header("3. เลือกหัวข้อ (ดรอปดาวน์)")
+        subject_topic_keys = wg.get_topics_by_subject(chosen_subject)
+        topic_mode = st.selectbox(
+            "โหมดการเลือกหัวข้อ",
+            options=[
+                "Single Topic (Varied Layouts)",
+                "Mix Multiple Topics in Subject",
+            ],
+            index=0,
+        )
+
+        if topic_mode == "Single Topic (Varied Layouts)":
+            single_topic = st.selectbox(
+                "เลือกหัวข้อเดียว (สร้างรูปแบบและโจทย์หลากหลายไม่ซ้ำ)",
+                options=subject_topic_keys,
+                index=0,
+                format_func=lambda k: wg.TOPICS[k][1],
+            )
+            selected_topics = [single_topic]
+        else:
+            selected_topics = st.multiselect(
+                "มิกซ์หลายหัวข้อในวิชานี้รวมกัน",
+                options=subject_topic_keys,
+                default=subject_topic_keys,
+                format_func=lambda k: wg.TOPICS[k][1],
+            )
+            if not selected_topics:
+                selected_topics = [subject_topic_keys[0]]
+
+        difficulty = st.selectbox("ระดับความยาก", list(wg.DIFFICULTY_PROFILES.keys()), index=1)
+        topic_order_mode = st.selectbox("การเรียงลำดับหน้า", ["Mixed / Varied", "Grouped by Topic"], index=0)
+        include_answer_key = st.checkbox("แนบหน้าเฉลยทับบนหน้าโจทย์ (Answer Key)", value=True)
         total_pages = st.slider("จำนวนหน้าใบงาน (8.5×11 in)", min_value=5, max_value=30, value=25, step=1)
         seed = st.number_input("Seed (เปลี่ยนเลขเพื่อสุ่มชุดใหม่)", min_value=1, max_value=9999999, value=2026)
 
         st.divider()
-        st.header("2. คลังภาพตามหมวดหมู่ (GitHub)")
+        st.header("4. คลังภาพตามหมวดหมู่ (GitHub)")
         selected_categories = st.multiselect(
             "หมวดหมู่ภาพเริ่มต้น",
             options=all_cat_names,
@@ -232,7 +267,7 @@ def main():
             st.rerun()
 
         st.divider()
-        st.header("3. ฟอนต์ (.ttf)")
+        st.header("5. ฟอนต์ (.ttf)")
         uploaded_font = st.file_uploader("เลือกไฟล์ฟอนต์ (.ttf)", type=["ttf"], accept_multiple_files=False)
         if uploaded_font is not None and st.button("🔤 บันทึกฟอนต์ & ส่งขึ้น GitHub", use_container_width=True):
             font_dir = wg.APP_DIR / "_session_fonts"
@@ -253,8 +288,10 @@ def main():
 
     cfg = wg.WorksheetConfig(
         grade_level=grade_level,
+        subject=chosen_subject,
+        topic_mode=topic_mode,
+        selected_topics=selected_topics,
         difficulty=difficulty,
-        selected_topics=selected_topics or topic_keys,
         selected_categories=selected_categories,
         total_pages=int(total_pages),
         seed=int(seed),
@@ -344,7 +381,7 @@ def main():
         st.download_button(
             "📥 ดาวน์โหลดใบงานเต็ม (8.5×11 PDF)",
             data=b["full_pdf"],
-            file_name=f"worksheet_8.5x11_seed_{seed}.pdf",
+            file_name=f"no_prep_printable_seed_{seed}.pdf",
             mime="application/pdf",
             type="primary",
             use_container_width=True,
@@ -452,7 +489,7 @@ def main():
     with tab2:
         c_img, c_btn = st.columns([2, 1])
         with c_img:
-            st.image(b["cover_png"], caption="1:1 Square Cover (1200×1200 px)", use_container_width=True)
+            st.image(b["cover_png"], caption="1:1 Square Cover (1200×1200 px) • No Prep Printable", use_container_width=True)
         with c_btn:
             st.download_button(
                 "🖼️ ดาวน์โหลดหน้าปก 1:1 (PNG)",
