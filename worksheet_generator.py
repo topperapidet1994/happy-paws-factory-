@@ -1,7 +1,6 @@
 import copy
 import io
 import random
-import re
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -72,7 +71,7 @@ class WorksheetConfig:
     selected_categories: list[str] = field(default_factory=list)
     total_pages: int = 25
     seed: int = 2026
-    topic_order_mode: str = "Grouped by Topic"  # "Grouped by Topic" or "Mixed"
+    topic_order_mode: str = "Grouped by Topic"
     include_answer_key: bool = True
 
 
@@ -181,7 +180,11 @@ def get_pool_for_categories(
 ) -> list[Path]:
     pool: list[Path] = []
     seen: set[Path] = set()
-    target_cats = [c for c in selected_categories if c in categories_map] if selected_categories else list(categories_map.keys())
+    target_cats = (
+        [c for c in selected_categories if c in categories_map]
+        if selected_categories
+        else list(categories_map.keys())
+    )
     for cat in target_cats:
         for p in categories_map.get(cat, []):
             rp = p.resolve()
@@ -191,7 +194,11 @@ def get_pool_for_categories(
     return pool
 
 
-def pick_unique_sources(num_items: int, rng: random.Random, image_pool: list[Path]) -> list[tuple[str, str | None]]:
+def pick_unique_sources(
+    num_items: int,
+    rng: random.Random,
+    image_pool: list[Path],
+) -> list[tuple[str, str | None]]:
     selected: list[tuple[str, str | None]] = []
     used_paths: set[Path] = set()
     shuffled = list(image_pool)
@@ -217,13 +224,14 @@ def pick_unique_sources(num_items: int, rng: random.Random, image_pool: list[Pat
                 selected.append((k, None))
 
     while len(selected) < num_items:
-        selected.append((f"critter_{len(selected) + 1}", None))
+        idx_num = len(selected) + 1
+        selected.append((f"critter_{idx_num}", None))
 
     return selected
 
 
 # ==============================================================================
-# 3. Structured Problem Generator (Generates Exact Math & Pattern Data)
+# 3. Structured Problem Generator
 # ==============================================================================
 def _number_range(cfg: WorksheetConfig) -> tuple[int, int]:
     g = GRADE_LEVELS.get(cfg.grade_level, GRADE_LEVELS["Pre-K & Kindergarten (Ages 4-6)"])
@@ -349,22 +357,17 @@ def generate_single_page_data(
 
     elif topic == "pattern":
         rows = 5
-        # Guarantee at least 3 distinct picture sources per row so A, B, C are 100% unique
         srcs = pick_unique_sources(rows * 3, rng, pool)
         for i in range(rows):
-            row_three = [srcs[3 * i], srcs[3 * i + 1], srcs[3 * i + 2]]
-            a, b, c_dist = row_three[0], row_three[1], row_three[2]
+            a, b, c_dist = srcs[3 * i], srcs[3 * i + 1], srcs[3 * i + 2]
             pattern_type = i % 3
             if pattern_type == 0:
-                # A B A B -> next is A
                 seq = [a, b, a, b]
                 correct = a
             elif pattern_type == 1:
-                # A A B A -> next is A (completes A A B A A B)
                 seq = [a, a, b, a]
                 correct = a
             else:
-                # A B B A -> next is B (completes A B B A B B)
                 seq = [a, b, b, a]
                 correct = b
 
@@ -429,7 +432,7 @@ def generate_packet_data(cfg: WorksheetConfig, categories_map: dict[str, list[Pa
 
 
 # ==============================================================================
-# 4. Real Targeted Patch Engine (Edits Exact Page & Exact Item Directly)
+# 4. Real Targeted Patch Engine
 # ==============================================================================
 def apply_real_patch_to_pages(
     pages: list[PageData],
@@ -442,9 +445,6 @@ def apply_real_patch_to_pages(
     cfg: WorksheetConfig,
     categories_map: dict[str, list[Path]],
 ) -> tuple[list[PageData], str]:
-    """
-    Mutate a deep copy of `pages` directly on the target page/item so edits are 100% real.
-    """
     updated = copy.deepcopy(pages)
     if page_num < 1 or page_num > len(updated):
         return updated, f"ไม่พบหน้าที่ {page_num}"
@@ -468,7 +468,6 @@ def apply_real_patch_to_pages(
         updated[page_num - 1] = new_p
         return updated, f"สุ่มโจทย์และรูปภาพหน้า {page_num} ใหม่ทั้งหน้าแล้ว"
 
-    # Item-level edits
     if item_num < 1 or item_num > len(target_page.items):
         return updated, f"หน้า {page_num} มีทั้งหมด {len(target_page.items)} ข้อ กรุณาระบุข้อ 1-{len(target_page.items)}"
 
@@ -492,7 +491,6 @@ def apply_real_patch_to_pages(
             item["answer"] = f"{['A', 'B', 'C'][choices.index(a)]} ({a[0]})"
         return updated, f"เปลี่ยนรูปภาพหน้า {page_num} ข้อ {item_num} แล้ว"
 
-    # Number override for item
     a_val = max(1, min(20, int(num_a or 1)))
     b_val = max(1, min(20, int(num_b or 1)))
 
@@ -537,7 +535,7 @@ def apply_real_patch_to_pages(
 
 
 # ==============================================================================
-# 5. Drawing Primitives & Renderers (Zero Footer Overlap)
+# 5. Drawing Primitives & Renderers
 # ==============================================================================
 def draw_fallback_animal(c: canvas.Canvas, x: float, y: float, w: float, h: float):
     c.saveState()
@@ -571,12 +569,28 @@ def draw_animal_image(c: canvas.Canvas, src: tuple[str, str | None], x: float, y
             return
         scale = min(w / iw, h / ih)
         dw, dh = iw * scale, ih * scale
-        c.drawImage(reader, x + (w - dw) / 2.0, y + (h - dh) / 2.0, width=dw, height=dh, mask="auto", preserveAspectRatio=True)
+        c.drawImage(
+            reader,
+            x + (w - dw) / 2.0,
+            y + (h - dh) / 2.0,
+            width=dw,
+            height=dh,
+            mask="auto",
+            preserveAspectRatio=True,
+        )
     except Exception:
         draw_fallback_animal(c, x, y, w, h)
 
 
-def draw_animal_cluster(c: canvas.Canvas, src: tuple[str, str | None], x: float, y: float, w: float, h: float, count: int):
+def draw_animal_cluster(
+    c: canvas.Canvas,
+    src: tuple[str, str | None],
+    x: float,
+    y: float,
+    w: float,
+    h: float,
+    count: int,
+):
     if count <= 0 or w <= 6 or h <= 6:
         return
     if count == 1:
@@ -608,7 +622,15 @@ def draw_animal_cluster(c: canvas.Canvas, src: tuple[str, str | None], x: float,
         draw_animal_image(c, src, ix, iy, slot_w, slot_h)
 
 
-def draw_answer_box(c: canvas.Canvas, bx: float, by: float, bw: float, bh: float, accent: colors.Color, hint: str = ""):
+def draw_answer_box(
+    c: canvas.Canvas,
+    bx: float,
+    by: float,
+    bw: float,
+    bh: float,
+    accent: colors.Color,
+    hint: str = "",
+):
     c.saveState()
     c.setStrokeColor(accent)
     c.setFillColor(colors.white)
@@ -623,15 +645,22 @@ def draw_answer_box(c: canvas.Canvas, bx: float, by: float, bw: float, bh: float
     c.restoreState()
 
 
-def draw_page_chrome(c: canvas.Canvas, font_name: str, page_w: float, page_h: float, page: PageData, total_pages: int, cfg: WorksheetConfig):
+def draw_page_chrome(
+    c: canvas.Canvas,
+    font_name: str,
+    page_w: float,
+    page_h: float,
+    page: PageData,
+    total_pages: int,
+    cfg: WorksheetConfig,
+):
     accent = colors.HexColor(page.accent_hex)
     tint = colors.HexColor(page.tint_hex)
     margin_x = 0.38 * inch
     margin_top = 0.34 * inch
-    margin_bottom = 0.48 * inch  # Clear buffer above footer text
+    margin_bottom = 0.48 * inch
     content_w = page_w - 2 * margin_x
 
-    # Outer decorative frame (kept strictly above footer at y=24)
     c.saveState()
     mode = page.layout_id % 4
     c.setStrokeColor(accent)
@@ -657,7 +686,6 @@ def draw_page_chrome(c: canvas.Canvas, font_name: str, page_w: float, page_h: fl
         c.line(page_w - 14, frame_bottom + 6, page_w - 14, page_h - 20)
     c.restoreState()
 
-    # Header
     header_h = 58.0
     hy = page_h - margin_top
     c.saveState()
@@ -677,7 +705,6 @@ def draw_page_chrome(c: canvas.Canvas, font_name: str, page_w: float, page_h: fl
     )
     c.restoreState()
 
-    # Instruction bar
     inst_h = 26.0
     iy = hy - header_h - 6.0
     c.saveState()
@@ -691,7 +718,6 @@ def draw_page_chrome(c: canvas.Canvas, font_name: str, page_w: float, page_h: fl
     c.drawString(margin_x + inst_h + 4, iy - inst_h / 2.0 - 3.5, page.instruction)
     c.restoreState()
 
-    # Footer cleanly below frame_bottom
     c.saveState()
     c.setFillColor(colors.HexColor("#475569"))
     c.setFont("Helvetica", 8.5)
@@ -934,7 +960,13 @@ def render_page_items(c: canvas.Canvas, x: float, top_y: float, w: float, h: flo
             c.restoreState()
 
 
-def render_answer_key_pages(c: canvas.Canvas, font_name: str, page_w: float, page_h: float, pages: list[PageData]):
+def render_answer_key_pages(
+    c: canvas.Canvas,
+    font_name: str,
+    page_w: float,
+    page_h: float,
+    pages: list[PageData],
+):
     margin_x = 0.45 * inch
     content_w = page_w - 2 * margin_x
     per_page = 12
@@ -950,9 +982,7 @@ def render_answer_key_pages(c: canvas.Canvas, font_name: str, page_w: float, pag
         c.setFont(font_name, 17)
         c.drawCentredString(page_w / 2.0, page_h - 0.72 * inch, "Teacher Answer Key")
 
-        cols = 2
-        rows = 6
-        gap = 8.0
+        cols, rows, gap = 2, 6, 8.0
         top_y = page_h - 1.1 * inch
         body_h = top_y - 36.0
         cw = (content_w - gap) / cols
@@ -986,7 +1016,7 @@ def render_answer_key_pages(c: canvas.Canvas, font_name: str, page_w: float, pag
 
 
 # ==============================================================================
-# 6. Export Functions (Full PDF, 4-Page Preview, 1:1 Cover, TpT Listing, ZIP)
+# 6. Export Functions
 # ==============================================================================
 def render_pdf_from_pages(
     pages: list[PageData],
@@ -1050,7 +1080,13 @@ def render_square_cover_png(
     card_w = (size_px - 112) // 2
     for idx in range(2):
         cx = 36 + idx * (card_w + 40)
-        draw.rounded_rectangle([cx, preview_top, cx + card_w, preview_top + preview_h], radius=18, fill=white, outline=accent, width=3)
+        draw.rounded_rectangle(
+            [cx, preview_top, cx + card_w, preview_top + preview_h],
+            radius=18,
+            fill=white,
+            outline=accent,
+            width=3,
+        )
         if idx < len(worksheet_png_pages):
             pg_img = Image.open(io.BytesIO(worksheet_png_pages[idx])).convert("RGB")
             pg_img.thumbnail((card_w - 24, preview_h - 24))
@@ -1059,7 +1095,13 @@ def render_square_cover_png(
             cover.paste(pg_img, (px, py))
 
     topic_box_y = 875
-    draw.rounded_rectangle([36, topic_box_y, size_px - 36, size_px - 36], radius=24, fill=white, outline=(203, 213, 225), width=2)
+    draw.rounded_rectangle(
+        [36, topic_box_y, size_px - 36, size_px - 36],
+        radius=24,
+        fill=white,
+        outline=(203, 213, 225),
+        width=2,
+    )
     unique_titles = []
     for p in pages:
         if p.title not in unique_titles:
@@ -1075,7 +1117,11 @@ def render_square_cover_png(
         try:
             st_img = Image.open(pool[0]).convert("RGBA")
             st_img.thumbnail((130, 130))
-            cover.paste(st_img, (size_px - 185, size_px - 175), st_img if st_img.mode == "RGBA" else None)
+            cover.paste(
+                st_img,
+                (size_px - 185, size_px - 175),
+                st_img if st_img.mode == "RGBA" else None,
+            )
         except Exception:
             pass
 
@@ -1167,4 +1213,3 @@ def build_zip_bundle(
             f"TITLE:\n{listing_kit['title']}\n\nTAGS:\n{listing_kit['tags']}\n\nDESCRIPTION:\n{listing_kit['description']}\n",
         )
     return zbuf.getvalue()
-ไ
