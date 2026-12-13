@@ -185,21 +185,19 @@ def main():
             st.warning("ยังไม่ได้ตั้ง `[github] token` ใน Secrets")
 
         st.header("สร้างชุดใบงานคณิตศาสตร์")
-        # ๑. เลือกช่วงชั้น
         grade_level = st.selectbox(
             "๑. เลือกช่วงชั้น (Pre-K – Grade 3)",
             list(wg.GRADE_LEVELS.keys()),
             index=1,
         )
 
-        # ๒. เลือกโหมดหัวข้อ: คลิกเลือกหลายเรื่องได้อิสระ หรือมิกซ์ครบทั้ง 30 หัวข้อ
         grade_topic_map = wg.get_topics_for_grade(grade_level)
         all_topic_keys = list(grade_topic_map.keys())
 
         topic_select_mode = st.radio(
             "๒. วิธีเลือกหัวข้อคณิตศาสตร์",
             ["เลือกคลิกหลายเรื่องตามต้องการ (Custom Multi-Select)", "มิกซ์ครบทั้ง 30 หัวข้อในระดับชั้น (Mix All 30)"],
-            index=0,
+            index=1,
         )
 
         if topic_select_mode == "มิกซ์ครบทั้ง 30 หัวข้อในระดับชั้น (Mix All 30)":
