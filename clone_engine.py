@@ -173,17 +173,17 @@ def clone_worksheet_exact(
     mime_type: str = "image/png",
     gemini_api_key: str = "",
 ) -> ClonedPageTemplate:
-    """ขั้นที่ 1: โคลนตำแหน่ง กรอบ ข้อความ ตัวเลข และภาพจากต้นฉบับให้เหมือน 100%"""
+    """ขั้นที่ 1: ถอดพิกัดและแยกองค์ประกอบ (ข้อความ ตัวเลข กล่อง ภาพ) เป็นชิ้นส่วนที่แก้ไขได้จริง"""
     img = Image.open(io.BytesIO(image_bytes)).convert("RGBA")
     w, h = img.size
 
     parsed = None
-    source_lbl = "Local Fallback (กรุณาใส่ GEMINI_API_KEY เพื่อแยกพิกัด 100%)"
+    source_lbl = "Local Fallback (ใส่ GEMINI_API_KEY เพื่อแยกชิ้นส่วนอัตโนมัติ)"
     if gemini_api_key and gemini_api_key.strip():
         try:
             parsed = _extract_gemini_layout(image_bytes, mime_type, gemini_api_key.strip())
             if isinstance(parsed, dict) and parsed.get("elements"):
-                source_lbl = "Gemini Vision 1:1 Exact Clone"
+                source_lbl = "Gemini Vision Editable Elements"
         except Exception:
             parsed = None
 
@@ -194,32 +194,33 @@ def clone_worksheet_exact(
     if isinstance(parsed, dict) and parsed.get("elements"):
         title = str(parsed.get("title") or "Cloned Worksheet").strip()
         border_hex = str(parsed.get("border_stroke_hex") or "#0F172A").strip()
-        for raw_el in parsed.get("elements", []):
+        for idx_el, raw_el in enumerate(parsed.get("elements", [])):
             if not isinstance(raw_el, dict):
                 continue
             el_type = str(raw_el.get("el_type") or "text").strip().lower()
+            if el_type not in ("box", "answer_box", "line", "text", "number", "image", "image_group"):
+                el_type = "text"
             ex = _clamp_norm(raw_el.get("x"), 50)
             ey = _clamp_norm(raw_el.get("y"), 50)
-            ew = max(4.0, _clamp_norm(raw_el.get("w"), 100))
-            eh = max(4.0, _clamp_norm(raw_el.get("h"), 40))
+            ew = max(12.0, _clamp_norm(raw_el.get("w"), 120))
+            eh = max(12.0, _clamp_norm(raw_el.get("h"), 40))
             txt = str(raw_el.get("text") or "")
             n_val = raw_el.get("num_val")
             try:
                 n_val = int(n_val) if n_val is not None else None
             except Exception:
                 n_val = None
+            if el_type == "number" and n_val is None and txt.strip().isdigit():
+                n_val = int(txt.strip())
             cnt = max(1, min(25, int(raw_el.get("count") or 1)))
-            fsz = max(6.0, min(36.0, float(raw_el.get("font_size") or 12.0)))
+            fsz = max(7.0, min(36.0, float(raw_el.get("font_size") or 12.0)))
             bold = bool(raw_el.get("bold", False))
             align = str(raw_el.get("align") or "center").lower()
             s_hex = str(raw_el.get("stroke_hex") or "#0F172A")
             f_hex = str(raw_el.get("fill_hex") or "")
             dashed = bool(raw_el.get("dashed", el_type == "answer_box"))
 
-            crop_b = None
-            if el_type in ("image", "image_group"):
-                crop_b = _crop_normalized_region(img, ex, ey, ew, eh)
-
+            # ไม่ฝัง crop_bytes ภาพต้นฉบับเพื่อให้สามารถเปลี่ยน/แก้ไขภาพและองค์ประกอบได้อิสระ 100%
             elements.append(
                 CloneElement(
                     el_type=el_type,
@@ -236,23 +237,107 @@ def clone_worksheet_exact(
                     stroke_hex=s_hex,
                     fill_hex=f_hex,
                     dashed=dashed,
-                    crop_bytes=crop_b,
+                    src=("bear" if (idx_el % 2 == 0) else "cat", None),
+                    crop_bytes=None,
                 )
             )
     else:
-        # กรณีไม่มี API Key: แสดงภาพต้นฉบับเต็มหน้าเป็นฐาน 100% พร้อมกรอบให้เห็นโครงก่อน
-        full_buf = io.BytesIO()
-        img.save(full_buf, format="PNG")
+        # กรณีไม่มี API Key หรือวิเคราะห์ไม่สำเร็จ: สร้างโครงกล่องโจทย์ + ข้อความ + ช่องคำตอบที่แก้ไขได้จริงแทนการแปะภาพ
+        title = "Editable Worksheet Template"
         elements.append(
             CloneElement(
-                el_type="image",
-                x=25.0,
-                y=25.0,
-                w=950.0,
-                h=950.0,
-                crop_bytes=full_buf.getvalue(),
+                el_type="box",
+                x=50,
+                y=40,
+                w=900,
+                h=80,
+                stroke_hex="#0F172A",
+                fill_hex="#EFF6FF",
             )
         )
+        elements.append(
+            CloneElement(
+                el_type="text",
+                x=80,
+                y=55,
+                w=840,
+                h=50,
+                text="Math Practice Worksheet",
+                font_size=18.0,
+                bold=True,
+                align="center",
+                stroke_hex="#0F172A",
+            )
+        )
+        for r_i in range(2):
+            for c_i in range(3):
+                q_idx = r_i * 3 + c_i + 1
+                bx = 50 + c_i * 310
+                by = 160 + r_i * 380
+                elements.append(
+                    CloneElement(
+                        el_type="box",
+                        x=bx,
+                        y=by,
+                        w=280,
+                        h=340,
+                        stroke_hex="#1E3A8A",
+                        fill_hex="#FFFFFF",
+                    )
+                )
+                elements.append(
+                    CloneElement(
+                        el_type="number",
+                        x=bx + 15,
+                        y=by + 12,
+                        w=40,
+                        h=30,
+                        text=str(q_idx),
+                        num_val=q_idx,
+                        font_size=12.0,
+                        bold=True,
+                        align="left",
+                        stroke_hex="#1E3A8A",
+                    )
+                )
+                elements.append(
+                    CloneElement(
+                        el_type="image_group",
+                        x=bx + 30,
+                        y=by + 50,
+                        w=220,
+                        h=180,
+                        count=q_idx + 1,
+                        src=("bear", None),
+                    )
+                )
+                elements.append(
+                    CloneElement(
+                        el_type="answer_box",
+                        x=bx + 90,
+                        y=by + 255,
+                        w=100,
+                        h=55,
+                        stroke_hex="#1E3A8A",
+                        fill_hex="#FFFFFF",
+                        dashed=True,
+                    )
+                )
+                elements.append(
+                    CloneElement(
+                        el_type="number",
+                        x=bx + 95,
+                        y=by + 262,
+                        w=90,
+                        h=40,
+                        text="",
+                        num_val=None,
+                        font_size=16.0,
+                        bold=True,
+                        align="center",
+                        stroke_hex="#0F172A",
+                    )
+                )
 
     return ClonedPageTemplate(
         width_px=w,
@@ -262,6 +347,39 @@ def clone_worksheet_exact(
         elements=elements,
         analysis_source=source_lbl,
     )
+
+
+def edit_cloned_element(
+    page: ClonedPageTemplate,
+    element_index: int,
+    new_text: str | None = None,
+    new_num_val: int | None = None,
+    new_count: int | None = None,
+    new_src: tuple[str, str | None] | None = None,
+    new_font_size: float | None = None,
+) -> ClonedPageTemplate:
+    """แก้ไของค์ประกอบเฉพาะชิ้น (ข้อความ ตัวเลข จำนวนรูป หรือรูปภาพ) แบบทันที"""
+    updated = copy.deepcopy(page)
+    if element_index < 0 or element_index >= len(updated.elements):
+        return updated
+    el = updated.elements[element_index]
+    el.crop_bytes = None
+    if new_text is not None:
+        el.text = new_text
+        if new_num_val is None and new_text.strip().lstrip("-").isdigit():
+            el.num_val = int(new_text.strip())
+    if new_num_val is not None:
+        el.num_val = int(new_num_val)
+        el.text = str(int(new_num_val))
+    if new_count is not None:
+        el.count = max(1, min(25, int(new_count)))
+    if new_src is not None:
+        el.src = new_src
+        if el.el_type not in ("image", "image_group"):
+            el.el_type = "image"
+    if new_font_size is not None:
+        el.font_size = max(7.0, min(42.0, float(new_font_size)))
+    return updated
 
 
 def mutate_cloned_pages(
