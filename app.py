@@ -16,24 +16,7 @@ from gemini_studio_qa import (
     test_and_cache_gemini_connection,
     verify_worksheet_packet,
 )
-from worksheet_generator import (
-    DIFFICULTY_PROFILES,
-    FRAME_OPTIONS,
-    GRADE_LEVELS,
-    WorksheetConfig,
-    apply_real_patch_to_pages,
-    build_tpt_listing_kit,
-    build_zip_bundle,
-    deduplicate_packet_items,
-    discover_available_fonts,
-    generate_packet_data,
-    get_topics_for_grade,
-    rebind_page_to_categories,
-    render_pdf_from_pages,
-    render_square_cover_png,
-    scan_categorized_images,
-    select_4_preview_pages,
-)
+/
 
 try:
     import fitz  # PyMuPDF
