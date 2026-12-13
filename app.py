@@ -9,16 +9,51 @@ from pathlib import Path
 
 import streamlit as st
 
-from clone_engine import (
-    ClonedPageTemplate,
-    apply_editable_code_to_template,
-    clone_worksheet_exact,
-    edit_cloned_element,
-    mutate_cloned_pages,
-    render_cloned_pdf,
-    render_overlay_guide_png,
-    template_to_editable_code,
-)
+try:
+    from clone_engine import (
+        ClonedPageTemplate,
+        apply_editable_code_to_template,
+        clone_worksheet_exact,
+        edit_cloned_element,
+        mutate_cloned_pages,
+        render_cloned_pdf,
+        render_overlay_guide_png,
+        template_to_editable_code,
+    )
+
+    _CLONE_ENGINE_IMPORT_ERROR = ""
+except Exception as _ce_err:
+    _CLONE_ENGINE_IMPORT_ERROR = str(_ce_err)
+    ClonedPageTemplate = object  # type: ignore[misc,assignment]
+
+    def apply_editable_code_to_template(*args, **kwargs):
+        """Fallback when clone_engine is unavailable or missing helper functions."""
+        return args[0], f"ไม่สามารถโหลดฟังก์ชันจาก clone_engine.py ได้: {_CLONE_ENGINE_IMPORT_ERROR}"
+
+    def clone_worksheet_exact(*args, **kwargs):
+        """Fallback when clone_engine is unavailable."""
+        raise RuntimeError(f"clone_engine.py โหลดไม่สำเร็จ: {_CLONE_ENGINE_IMPORT_ERROR}")
+
+    def edit_cloned_element(*args, **kwargs):
+        """Fallback when clone_engine is unavailable."""
+        return args[0]
+
+    def mutate_cloned_pages(*args, **kwargs):
+        """Fallback when clone_engine is unavailable."""
+        return []
+
+    def render_cloned_pdf(*args, **kwargs) -> bytes:
+        """Fallback when clone_engine is unavailable."""
+        return b""
+
+    def render_overlay_guide_png(*args, **kwargs) -> bytes:
+        """Fallback when clone_engine is unavailable."""
+        return b""
+
+    def template_to_editable_code(*args, **kwargs) -> str:
+        """Fallback when clone_engine is unavailable."""
+        return "{}"
+
 from worksheet_generator import (
     DIFFICULTY_PROFILES,
     FRAME_OPTIONS,
