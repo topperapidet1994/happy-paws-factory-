@@ -43,14 +43,14 @@ def _build_30_topics_for_grade(grade_tag: str) -> dict[str, tuple[str, str, str]
             ("AAB Picture Patterns", "Look at the AAB pattern and circle A, B, or C for what comes next.", "pattern_abc"),
             ("Add Within 5", "Count both picture groups together and write the sum.", "add_row"),
             ("Take Away Within 5", "Start with the first group, take away the second, and write what is left.", "sub_row"),
-            ("One More Object", "Count the starting group and write the number that is 1 more.", "step_one_more"),
-            ("One Less Object", "Count the starting group and write the number that is 1 less.", "step_one_less"),
+            ("One More Object", "Add 1 to the starting number and write the answer in the box.", "step_one_more"),
+            ("One Less Object", "Subtract 1 from the starting number and write the answer in the box.", "step_one_less"),
             ("Same Number Pairs", "Compare both sides and write = when equal or > / <.", "compare_sym"),
             ("Number Line Hop +1", "Start at the shown number and hop forward by the given step.", "num_step_add"),
             ("Number Line Hop -1", "Start at the shown number and hop backward by the given step.", "num_step_sub"),
             ("Picture Value Key (1–3)", "Use the picture values at the top to solve each box.", "value_grid"),
-            ("Missing Number Before", "Write the number that comes right before the given number.", "missing_before"),
-            ("Missing Number After", "Write the number that comes right after the given number.", "missing_after"),
+            ("Missing Number Before", "Write the missing number that comes before in the box.", "missing_before"),
+            ("Missing Number After", "Write the missing number that comes after in the box.", "missing_after"),
             ("Shape & Picture Pairs", "Match each picture group on the left to its matching set on the right.", "match_pair"),
             ("Sort More vs. Less", "Compare Left and Right sets and write > or <.", "compare_sym"),
             ("Count & Circle Next", "Follow the repeating picture order and circle A, B, or C.", "pattern_abc"),
@@ -77,14 +77,14 @@ def _build_30_topics_for_grade(grade_tag: str) -> dict[str, tuple[str, str, str]
             ("Picture Value Grid", "Use the picture values at the top to solve each box.", "value_grid"),
             ("Make 5 / Make 10 Sums", "Add both picture groups together and write the sum.", "add_row"),
             ("Take Apart Within 10", "Start with the first group, take away the second, and write what is left.", "sub_row"),
-            ("Number Before & After", "Write the number that comes right after the given number.", "missing_after"),
-            ("Number Before Check", "Write the number that comes right before the given number.", "missing_before"),
+            ("Number Before & After", "Write the missing number that comes after in the box.", "missing_after"),
+            ("Number Before Check", "Write the missing number that comes before in the box.", "missing_before"),
             ("Count & Compare Sets", "Compare Left and Right groups and write >, <, or =.", "compare_sym"),
             ("Forward Hop Addition", "Start at the first number and add the second number.", "num_step_add"),
             ("Backward Hop Subtraction", "Start at the first number and subtract the second number.", "num_step_sub"),
             ("Doubles Within 10", "Add the picture group to itself and write the sum.", "double_add"),
-            ("1 More Than Group", "Count the group and write the number that is 1 more.", "step_one_more"),
-            ("1 Less Than Group", "Count the group and write the number that is 1 less.", "step_one_less"),
+            ("1 More Than Group", "Add 1 to the number and write the answer in the box.", "step_one_more"),
+            ("1 Less Than Group", "Subtract 1 from the number and write the answer in the box.", "step_one_less"),
             ("Matching Sets to Digits", "Draw a line from each group on the left to its matching number.", "match_num"),
             ("Which Group Has More?", "Compare the two groups and write the greater number.", "pick_max"),
             ("Which Group Has Fewer?", "Compare the two groups and write the smaller number.", "pick_min"),
@@ -93,8 +93,8 @@ def _build_30_topics_for_grade(grade_tag: str) -> dict[str, tuple[str, str, str]
             ("Plus 1 / Plus 2 Facts", "Add both picture groups together and write the sum.", "add_row"),
             ("Minus 1 / Minus 2 Facts", "Start with the first group, take away the second, and write what is left.", "sub_row"),
             ("Equal or Not Equal", "Compare both sides and write >, <, or =.", "compare_sym"),
-            ("Find Missing Number (+)", "Write the missing number that completes the addition.", "missing_add_part"),
-            ("Find Missing Number (-)", "Write the missing number that completes the subtraction.", "missing_sub_part"),
+            ("Find Missing Number (+)", "Write the missing number in the box to complete the addition.", "missing_add_part"),
+            ("Find Missing Number (-)", "Write the missing number in the box to complete the subtraction.", "missing_sub_part"),
             ("Kindergarten Math Review", "Count the pictures in each box and write the number.", "count_box"),
         ]
     elif grade_tag == "Grade 1":
@@ -108,16 +108,16 @@ def _build_30_topics_for_grade(grade_tag: str) -> dict[str, tuple[str, str, str]
             ("Subtraction Within 15", "Start with the first group, take away the second, and write what is left.", "sub_row"),
             ("Picture Pattern Choices", "Look at the pattern and circle the picture choice (A, B, or C) that comes next.", "pattern_abc"),
             ("Picture Value Grid", "Use the picture values at the top to solve each box.", "value_grid"),
-            ("Missing Addend", "Find the missing number needed to complete the sum.", "missing_add_part"),
-            ("Missing Subtrahend", "Find the missing number subtracted to get the result.", "missing_sub_part"),
+            ("Missing Addend", "Write the missing number in the box needed to complete the sum.", "missing_add_part"),
+            ("Missing Subtrahend", "Write the missing number in the box subtracted to get the result.", "missing_sub_part"),
             ("Doubles & Near Doubles", "Add the two groups together and write the sum.", "double_add"),
-            ("Add 3 Numbers (2 Steps)", "Add the two shown numbers and add the extra step.", "triple_add"),
-            ("Number Before", "Write the number that comes right before the given number.", "missing_before"),
-            ("Number After", "Write the number that comes right after the given number.", "missing_after"),
+            ("Add 3 Numbers (2 Steps)", "Add the three numbers together and write the total in the box.", "triple_add"),
+            ("Number Before", "Write the missing number that comes before in the box.", "missing_before"),
+            ("Number After", "Write the missing number that comes after in the box.", "missing_after"),
             ("Compare Sums vs. Counts", "Compare both sides and write >, <, or =.", "compare_sym"),
             ("Take Away & Compare", "Start with the first group, take away the second, and write what is left.", "sub_row"),
-            ("Skip Count by 2s Step", "Count by 2s and write the next number in the sequence.", "skip_count_2"),
-            ("Even or Odd Check", "Write EVEN or ODD for the given number.", "even_odd"),
+            ("Skip Count by 2s Step", "Count by 2s and write the missing number in the box.", "skip_count_2"),
+            ("Even or Odd Check", "Write EVEN or ODD in the box for each number.", "even_odd"),
             ("Fact Family Addition", "Add both picture groups together and write the sum.", "add_row"),
             ("Fact Family Subtraction", "Start with the first group, take away the second, and write what is left.", "sub_row"),
             ("Greater Number Challenge", "Compare both groups and write the greater number.", "pick_max"),
@@ -127,7 +127,7 @@ def _build_30_topics_for_grade(grade_tag: str) -> dict[str, tuple[str, str, str]
             ("Add Within 15 Grid", "Add both picture groups together and write the sum.", "add_row"),
             ("Subtract Within 15 Grid", "Start with the first group, take away the second, and write what is left.", "sub_row"),
             ("Match Quantities to Values", "Draw a line from each group on the left to its matching number.", "match_num"),
-            ("Number Step +2 / -2", "Add the two numbers together and write the total.", "num_step_add"),
+            ("Number Step +2 / -2", "Solve the step problem and write the answer in the box.", "num_step_add"),
             ("Grade 1 Math Mixed Practice", "Count the pictures in each box and write the number.", "count_box"),
         ]
     elif grade_tag == "Grade 2":
@@ -141,15 +141,15 @@ def _build_30_topics_for_grade(grade_tag: str) -> dict[str, tuple[str, str, str]
             ("Subtraction Within 20", "Start with the first group, take away the second, and write what is left.", "sub_row"),
             ("Complex Picture Patterns", "Look at the pattern and circle the picture choice (A, B, or C) that comes next.", "pattern_abc"),
             ("Picture Value Grid", "Use the picture values at the top to solve each box.", "value_grid"),
-            ("Missing Addend to 20", "Find the missing addend that completes the addition.", "missing_add_part"),
-            ("Missing Number in Subtraction", "Find the missing number in the subtraction sentence.", "missing_sub_part"),
+            ("Missing Addend to 20", "Write the missing addend in the box that completes the addition.", "missing_add_part"),
+            ("Missing Number in Subtraction", "Write the missing number in the box for the subtraction sentence.", "missing_sub_part"),
             ("Repeated Addition (Groups)", "Add the two groups together and write the sum.", "add_row"),
-            ("Skip Counting by 2s", "Complete the skip-counting by 2s step.", "skip_count_2"),
-            ("Skip Counting by 5s", "Complete the skip-counting by 5s step.", "skip_count_5"),
-            ("Even & Odd Numbers", "Write EVEN or ODD for the given number.", "even_odd"),
-            ("Two-Step Add & Subtract", "Add the first two numbers and subtract the third.", "add_sub_mix"),
-            ("Number Before", "Write the number that comes right before the given number.", "missing_before"),
-            ("Number After", "Write the number that comes right after the given number.", "missing_after"),
+            ("Skip Counting by 2s", "Complete the skip-counting by 2s in the box.", "skip_count_2"),
+            ("Skip Counting by 5s", "Complete the skip-counting by 5s in the box.", "skip_count_5"),
+            ("Even & Odd Numbers", "Write EVEN or ODD in the box for each number.", "even_odd"),
+            ("Two-Step Add & Subtract", "Add the first two numbers, subtract the third, and write the answer.", "add_sub_mix"),
+            ("Number Before", "Write the missing number that comes before in the box.", "missing_before"),
+            ("Number After", "Write the missing number that comes after in the box.", "missing_after"),
             ("Doubles Facts Within 20", "Add the group to itself and write the sum.", "double_add"),
             ("Greater of Two Sets", "Compare both groups and write the greater number.", "pick_max"),
             ("Smaller of Two Sets", "Compare both groups and write the smaller number.", "pick_min"),
@@ -157,9 +157,9 @@ def _build_30_topics_for_grade(grade_tag: str) -> dict[str, tuple[str, str, str]
             ("Subtract & Check Remainder", "Start with the first group, take away the second, and write what is left.", "sub_row"),
             ("Pattern Recognition (A/B/C)", "Follow the visual sequence and circle A, B, or C.", "pattern_abc"),
             ("Picture Value Algebra", "Use the picture values at the top to solve each box.", "value_grid"),
-            ("Three-Number Addition", "Add the three numbers step by step and write the sum.", "triple_add"),
+            ("Three-Number Addition", "Add the three numbers together and write the sum in the box.", "triple_add"),
             ("Match Sets to Totals", "Draw a line from each left group to its matching number.", "match_num"),
-            ("Mental Math +5 / -5", "Add the two numbers together and write the total.", "num_step_add"),
+            ("Mental Math +5 / -5", "Solve the problem and write the answer in the box.", "num_step_add"),
             ("Subtraction Practice to 20", "Start with the first group, take away the second, and write what is left.", "sub_row"),
             ("Grade 2 Math Mixed Review", "Count the pictures in each box and write the number.", "count_box"),
         ]
@@ -174,22 +174,22 @@ def _build_30_topics_for_grade(grade_tag: str) -> dict[str, tuple[str, str, str]
             ("Subtraction Within 25", "Start with the first group, take away the second, and write what is left.", "sub_row"),
             ("Pattern Rules (A, B, C)", "Look at the pattern and circle the picture choice (A, B, or C) that comes next.", "pattern_abc"),
             ("Picture Value Grid", "Use the picture values at the top to solve each box.", "value_grid"),
-            ("Equal Groups Multiplication", "Multiply the groups by the items per group and write the product.", "mul_groups"),
-            ("Missing Factor / Addend", "Find the missing number needed to complete the equation.", "missing_add_part"),
-            ("Missing Number Subtraction", "Find the missing number in the subtraction problem.", "missing_sub_part"),
-            ("Skip Count by 2s", "Write the next number in the skip-by-2s sequence.", "skip_count_2"),
-            ("Skip Count by 5s", "Write the next number in the skip-by-5s sequence.", "skip_count_5"),
-            ("Skip Count by 10s", "Write the next number in the skip-by-10s sequence.", "skip_count_10"),
-            ("Even or Odd Numbers", "Write EVEN or ODD for the given number.", "even_odd"),
-            ("Two-Step Operations (+ / -)", "Add the first two numbers and subtract the third.", "add_sub_mix"),
-            ("Three-Term Addition", "Add all three numbers and write the total sum.", "triple_add"),
+            ("Equal Groups Multiplication", "Multiply the equal groups and write the total in the box.", "mul_groups"),
+            ("Missing Factor / Addend", "Write the missing number in the box to complete the equation.", "missing_add_part"),
+            ("Missing Number Subtraction", "Write the missing number in the box for the subtraction problem.", "missing_sub_part"),
+            ("Skip Count by 2s", "Write the next number in the skip-by-2s sequence in the box.", "skip_count_2"),
+            ("Skip Count by 5s", "Write the next number in the skip-by-5s sequence in the box.", "skip_count_5"),
+            ("Skip Count by 10s", "Write the next number in the skip-by-10s sequence in the box.", "skip_count_10"),
+            ("Even or Odd Numbers", "Write EVEN or ODD in the box for each number.", "even_odd"),
+            ("Two-Step Operations (+ / -)", "Add the first two numbers, subtract the third, and write the answer.", "add_sub_mix"),
+            ("Three-Term Addition", "Add all three numbers and write the total sum in the box.", "triple_add"),
             ("Doubles & Halves Check", "Add the group to itself and write the total.", "double_add"),
             ("Greater Number Challenge", "Compare both sides and write the greater number.", "pick_max"),
             ("Smaller Number Challenge", "Compare both sides and write the smaller number.", "pick_min"),
             ("Compare Values (>, <, =)", "Compare both sides and write >, <, or =.", "compare_sym"),
-            ("Array & Group Counts", "Multiply the rows and columns shown and write the total.", "mul_groups"),
-            ("Number Before", "Write the number that comes right before the given number.", "missing_before"),
-            ("Number After", "Write the number that comes right after the given number.", "missing_after"),
+            ("Array & Group Counts", "Multiply the equal groups and write the total in the box.", "mul_groups"),
+            ("Number Before", "Write the missing number that comes before in the box.", "missing_before"),
+            ("Number After", "Write the missing number that comes after in the box.", "missing_after"),
             ("Picture Value Challenge", "Use the picture values at the top to solve each box.", "value_grid"),
             ("Pattern Choices (A, B, C)", "Follow the visual sequence and circle A, B, or C.", "pattern_abc"),
             ("Match Quantities to Counts", "Draw a line from each left group to its matching number.", "match_num"),
@@ -498,78 +498,79 @@ def _build_expr_item(
     src: tuple[str, str | None],
     low: int,
     high: int,
-    variant_index: int,
     rng: random.Random,
 ) -> dict:
+    """Build structured parts using real drawn boxes (never '?') for blanks & answers."""
     n1 = rng.randint(low, max(low + 2, high))
     n2 = rng.randint(1, max(2, min(8, high // 2)))
     n3 = rng.randint(1, 4)
 
+    # tokens: list of ("txt", str) or ("box", key_name)
     if kind == "step_one_more":
-        expr = f"{n1}  +  1  ="
+        tokens = [("txt", f"{n1} + 1 ="), ("box", "ans")]
         ans = str(n1 + 1)
     elif kind == "step_one_less":
         base_v = max(2, n1)
-        expr = f"{base_v}  -  1  ="
+        tokens = [("txt", f"{base_v} - 1 ="), ("box", "ans")]
         ans = str(base_v - 1)
     elif kind == "missing_before":
         target_n = max(2, n1)
-        expr = f"[ ? ]  ,  {target_n}"
+        tokens = [("box", "blank"), ("txt", f",  {target_n}")]
         ans = str(target_n - 1)
     elif kind == "missing_after":
-        expr = f"{n1}  ,  [ ? ]"
+        tokens = [("txt", f"{n1} ,"), ("box", "blank")]
         ans = str(n1 + 1)
     elif kind == "num_step_add":
-        expr = f"{n1}  +  {n2}  ="
+        tokens = [("txt", f"{n1} + {n2} ="), ("box", "ans")]
         ans = str(n1 + n2)
     elif kind == "num_step_sub":
         hi_v = max(n1, n2 + 1)
-        expr = f"{hi_v}  -  {n2}  ="
+        tokens = [("txt", f"{hi_v} - {n2} ="), ("box", "ans")]
         ans = str(hi_v - n2)
     elif kind == "missing_add_part":
         total_v = n1 + n2
-        expr = f"{n1}  +  [ ? ]  =  {total_v}"
+        tokens = [("txt", f"{n1} +"), ("box", "blank"), ("txt", f"= {total_v}")]
         ans = str(n2)
     elif kind == "missing_sub_part":
         hi_v = max(n1 + n2, n2 + 2)
         rem_v = hi_v - n2
-        expr = f"{hi_v}  -  [ ? ]  =  {rem_v}"
+        tokens = [("txt", f"{hi_v} -"), ("box", "blank"), ("txt", f"= {rem_v}")]
         ans = str(n2)
     elif kind == "triple_add":
-        expr = f"{n1} + {n2} + {n3} ="
+        tokens = [("txt", f"{n1} + {n2} + {n3} ="), ("box", "ans")]
         ans = str(n1 + n2 + n3)
     elif kind == "skip_count_2":
         s0 = rng.randint(1, 10) * 2
-        expr = f"{s0} , {s0 + 2} , [ ? ]"
+        tokens = [("txt", f"{s0}, {s0 + 2},"), ("box", "blank")]
         ans = str(s0 + 4)
     elif kind == "skip_count_5":
         s0 = rng.randint(1, 6) * 5
-        expr = f"{s0} , {s0 + 5} , [ ? ]"
+        tokens = [("txt", f"{s0}, {s0 + 5},"), ("box", "blank")]
         ans = str(s0 + 10)
     elif kind == "skip_count_10":
         s0 = rng.randint(1, 4) * 10
-        expr = f"{s0} , {s0 + 10} , [ ? ]"
+        tokens = [("txt", f"{s0}, {s0 + 10},"), ("box", "blank")]
         ans = str(s0 + 20)
     elif kind == "even_odd":
         val_eo = rng.randint(low, max(low + 5, high + 3))
-        expr = f"Number: {val_eo}  (EVEN / ODD)"
+        tokens = [("txt", f"Number: {val_eo}  →"), ("box", "ans")]
         ans = "EVEN" if val_eo % 2 == 0 else "ODD"
     elif kind == "add_sub_mix":
         hi_mix = n1 + n2
         sub_part = rng.randint(1, max(1, hi_mix - 1))
-        expr = f"{n1} + {n2} - {sub_part} ="
+        tokens = [("txt", f"{n1} + {n2} - {sub_part} ="), ("box", "ans")]
         ans = str(hi_mix - sub_part)
     else:
         g_cnt = rng.randint(2, 5)
         per_g = rng.randint(1, max(2, min(6, high // 2)))
-        expr = f"{g_cnt} groups of {per_g} ="
+        tokens = [("txt", f"{g_cnt} × {per_g} ="), ("box", "ans")]
         ans = str(g_cnt * per_g)
 
     return {
         "idx": idx,
         "kind": kind,
         "src": src,
-        "expr": expr,
+        "tokens": tokens,
         "answer": ans,
     }
 
@@ -622,7 +623,7 @@ def generate_single_page_data(
         elif cfg.difficulty == "Challenge":
             grid_shapes = [(3, 3), (3, 4), (4, 3)]
         else:
-            grid_shapes = [(3, 3), (2, 4), (2, 3), (3, 2)]
+            grid_shapes = [(2, 2), (2, 3), (3, 2)]
         rows, cols = rng.choice(grid_shapes)
         n = rows * cols
         srcs = pick_unique_sources(n, rng, pool)
@@ -804,7 +805,7 @@ def generate_single_page_data(
             })
 
     else:
-        rows = _row_count_for_grade_and_diff(cfg, default_even=4, default_odd=5, variant_index=variant_index, rng=rng)
+        rows = 8 if cfg.difficulty == "Challenge" else 6
         srcs = pick_unique_sources(rows, rng, pool)
         expr_pool = [kind]
         if secondary_topics:
@@ -814,7 +815,7 @@ def generate_single_page_data(
                     expr_pool.append(st_kind)
         for i in range(rows):
             row_kind = rng.choice(expr_pool) if len(expr_pool) > 1 else kind
-            page.items.append(_build_expr_item(row_kind, i + 1, srcs[i], low, high, variant_index, rng))
+            page.items.append(_build_expr_item(row_kind, i + 1, srcs[i], low, high, rng))
 
     return page
 
@@ -1067,8 +1068,8 @@ def draw_animal_image(c: canvas.Canvas, src: tuple[str, str | None], x: float, y
         if iw <= 0 or ih <= 0:
             draw_fallback_animal(c, x, y, w, h)
             return
-        pad_x = max(1.5, w * 0.06)
-        pad_y = max(1.5, h * 0.06)
+        pad_x = max(1.0, w * 0.035)
+        pad_y = max(1.0, h * 0.035)
         avail_w = max(2.0, w - 2 * pad_x)
         avail_h = max(2.0, h - 2 * pad_y)
         scale = min(avail_w / iw, avail_h / ih)
@@ -1130,37 +1131,20 @@ def draw_animal_cluster(
     rows, cols = _cluster_grid_dims(count, w, h)
     rows = max(rows, math.ceil(count / cols))
 
-    gap_x = min(5.0, max(1.5, w * 0.025))
-    gap_y = min(5.0, max(1.5, h * 0.03))
+    gap_x = min(4.0, max(1.0, w * 0.02))
+    gap_y = min(4.0, max(1.0, h * 0.025))
     slot_w = max(2.0, (w - gap_x * (cols - 1)) / cols)
     slot_h = max(2.0, (h - gap_y * (rows - 1)) / rows)
 
-    slot_indices = list(range(rows * cols))
-    if jitter_seed % 2 == 1:
-        rng_local = random.Random(jitter_seed)
-        positions = []
-        for idx in range(count):
-            r, col = divmod(idx, cols)
-            items_in_row = min(cols, count - r * cols)
-            row_w = items_in_row * slot_w + max(0, items_in_row - 1) * gap_x
-            row_x = x + (w - row_w) / 2.0
-            ix = row_x + col * (slot_w + gap_x)
-            iy = y + h - (r + 1) * slot_h - r * gap_y
-            jx = rng_local.uniform(-1.5, 1.5)
-            jy = rng_local.uniform(-1.5, 1.5)
-            positions.append((ix + jx, iy + jy))
-        for px, py in positions:
-            draw_animal_image(c, src, px, py, slot_w, slot_h)
-    else:
-        for idx in range(count):
-            r, col = divmod(idx, cols)
-            items_in_row = min(cols, count - r * cols)
-            row_w = items_in_row * slot_w + max(0, items_in_row - 1) * gap_x
-            row_x = x + (w - row_w) / 2.0
-            ix = row_x + col * (slot_w + gap_x)
-            iy = y + h - (r + 1) * slot_h - r * gap_y
-            draw_animal_image(c, src, ix, iy, slot_w, slot_h)
-    _ = slot_indices
+    for idx in range(count):
+        r, col = divmod(idx, cols)
+        items_in_row = min(cols, count - r * cols)
+        row_w = items_in_row * slot_w + max(0, items_in_row - 1) * gap_x
+        row_x = x + (w - row_w) / 2.0
+        ix = row_x + col * (slot_w + gap_x)
+        iy = y + h - (r + 1) * slot_h - r * gap_y
+        draw_animal_image(c, src, ix, iy, slot_w, slot_h)
+
     c.restoreState()
 
 
@@ -1177,20 +1161,20 @@ def draw_answer_box(
     c.saveState()
     c.setStrokeColor(accent if overlay_answer is None else colors.HexColor("#DC2626"))
     c.setFillColor(colors.white if overlay_answer is None else colors.HexColor("#FEF2F2"))
-    c.setLineWidth(1.4 if overlay_answer is None else 2.0)
+    c.setLineWidth(1.6 if overlay_answer is None else 2.2)
     if overlay_answer is None:
         c.setDash([4, 2.5])
-    c.roundRect(bx, by, bw, bh, radius=5, stroke=1, fill=1)
+    c.roundRect(bx, by, bw, bh, radius=6, stroke=1, fill=1)
     c.setDash([])
 
     if hint and overlay_answer is None:
         c.setFillColor(colors.HexColor("#64748B"))
-        c.setFont("Helvetica", 6.5)
-        c.drawCentredString(bx + bw / 2.0, by + bh + 1.5, hint)
+        c.setFont("Helvetica", 7.0)
+        c.drawCentredString(bx + bw / 2.0, by + bh + 2.0, hint)
 
     if overlay_answer is not None:
         c.setFillColor(colors.HexColor("#DC2626"))
-        font_sz = 12.5 if len(overlay_answer) <= 2 else (9.5 if len(overlay_answer) <= 6 else 7.2)
+        font_sz = 14.0 if len(overlay_answer) <= 2 else (10.5 if len(overlay_answer) <= 6 else 8.0)
         c.setFont("Helvetica-Bold", font_sz)
         c.drawCentredString(bx + bw / 2.0, by + bh / 2.0 - font_sz * 0.35, overlay_answer)
     c.restoreState()
@@ -1215,16 +1199,16 @@ def draw_page_chrome(
 ):
     accent = colors.HexColor("#DC2626") if is_answer_overlay else colors.HexColor(page.accent_hex)
     tint = colors.HexColor("#FEF2F2") if is_answer_overlay else colors.HexColor(page.tint_hex)
-    margin_x = 0.38 * inch
-    margin_top = 0.32 * inch
-    margin_bottom = 0.42 * inch
+    margin_x = 0.36 * inch
+    margin_top = 0.30 * inch
+    margin_bottom = 0.38 * inch
     content_w = page_w - 2 * margin_x
 
     c.saveState()
     mode = _resolve_frame_mode(page, cfg.frame_style)
     c.setStrokeColor(accent)
-    frame_bottom = 22.0
-    frame_h = page_h - 34.0
+    frame_bottom = 20.0
+    frame_h = page_h - 32.0
     if mode == 0:
         c.setLineWidth(2.0)
         c.roundRect(14, frame_bottom, page_w - 28, frame_h, radius=12, stroke=1, fill=0)
@@ -1245,7 +1229,7 @@ def draw_page_chrome(
         c.line(page_w - 14, frame_bottom + 6, page_w - 14, page_h - 18)
     c.restoreState()
 
-    header_h = 54.0
+    header_h = 52.0
     hy = page_h - margin_top
     c.saveState()
     c.setStrokeColor(accent)
@@ -1262,7 +1246,7 @@ def draw_page_chrome(
 
     c.setFillColor(accent)
     c.setFont(font_name, title_font_sz)
-    c.drawCentredString(margin_x + content_w / 2.0, hy - 22, display_title)
+    c.drawCentredString(margin_x + content_w / 2.0, hy - 21, display_title)
 
     c.setFillColor(colors.HexColor("#1E293B"))
     c.setFont("Helvetica-Bold" if is_answer_overlay else "Helvetica", 9.0)
@@ -1295,7 +1279,7 @@ def draw_page_chrome(
         if is_answer_overlay
         else f"Page {page.page_num} of {total_pages}  •  {cfg.grade_level}  •  {cfg.difficulty}"
     )
-    c.drawCentredString(page_w / 2.0, 10.0, footer_str)
+    c.drawCentredString(page_w / 2.0, 9.0, footer_str)
     c.restoreState()
 
     body_top = iy - inst_h - 6.0
@@ -1317,10 +1301,10 @@ def render_page_items(
     kind = page.format_kind
 
     if kind == "count_box":
-        rows = page.extra.get("rows", 3)
+        rows = page.extra.get("rows", 2)
         cols = page.extra.get("cols", 3)
         box_flip = page.extra.get("box_flip", False)
-        gap = 6.5
+        gap = 7.0
         cw = (w - gap * (cols - 1)) / cols
         ch = (h - gap * (rows - 1)) / rows
         for idx, item in enumerate(page.items):
@@ -1330,34 +1314,34 @@ def render_page_items(
             c.saveState()
             c.setStrokeColor(accent)
             c.setFillColor(colors.white if idx % 2 == 0 else tint)
-            c.setLineWidth(1.2)
-            c.roundRect(cx, cy, cw, ch, radius=8, stroke=1, fill=1)
+            c.setLineWidth(1.3)
+            c.roundRect(cx, cy, cw, ch, radius=9, stroke=1, fill=1)
 
             c.setFillColor(accent)
-            c.setFont("Helvetica-Bold", 9.5)
-            c.drawString(cx + 7, cy + ch - 13, f"{item['idx']}.")
+            c.setFont("Helvetica-Bold", 10.5)
+            c.drawString(cx + 8, cy + ch - 14, f"{item['idx']}.")
 
-            bw = min(52.0, cw * 0.42)
-            bh = min(24.0, ch * 0.17)
+            bw = min(64.0, cw * 0.44)
+            bh = min(28.0, ch * 0.18)
             bx = cx + (cw - bw) / 2.0
             if box_flip and (idx % 2 == 1):
-                by = cy + ch - bh - 15.0
+                by = cy + ch - bh - 16.0
                 draw_answer_box(c, bx, by, bw, bh, accent, "Answer", overlay_answer=item["answer"] if is_answer_overlay else None)
-                img_top = by - 6.0
-                img_bot = cy + 6.0
+                img_top = by - 5.0
+                img_bot = cy + 5.0
             else:
                 by = cy + 5.0
                 draw_answer_box(c, bx, by, bw, bh, accent, "Answer", overlay_answer=item["answer"] if is_answer_overlay else None)
                 img_top = cy + ch - 15.0
-                img_bot = by + bh + 10.0
+                img_bot = by + bh + 11.0
 
-            img_h = max(16.0, img_top - img_bot)
+            img_h = max(20.0, img_top - img_bot)
             draw_animal_cluster(
                 c,
                 item["src"],
-                cx + 6,
+                cx + 5,
                 img_bot,
-                cw - 12,
+                cw - 10,
                 img_h,
                 item["count"],
                 jitter_seed=page.layout_id + idx,
@@ -1373,10 +1357,10 @@ def render_page_items(
             c.saveState()
             c.setStrokeColor(accent)
             c.setFillColor(colors.white if idx % 2 == 0 else tint)
-            c.setLineWidth(1.2)
-            c.roundRect(x, ry, w, rh, radius=8, stroke=1, fill=1)
+            c.setLineWidth(1.3)
+            c.roundRect(x, ry, w, rh, radius=9, stroke=1, fill=1)
 
-            box_sz = min(34.0, rh * 0.36)
+            box_sz = min(40.0, rh * 0.40)
             mid_x = x + w / 2.0 - box_sz / 2.0
             mid_y = ry + (rh - box_sz) / 2.0 - 2.0
             draw_answer_box(c, mid_x, mid_y, box_sz, box_sz, accent, "> / < / =", overlay_answer=item["answer"] if is_answer_overlay else None)
@@ -1385,8 +1369,8 @@ def render_page_items(
             left_w = max(24.0, (mid_x - 6) - left_x)
             right_x = mid_x + box_sz + 6
             right_w = max(24.0, (x + w - 6) - right_x)
-            inner_y = ry + 5
-            inner_h = max(16.0, rh - 10)
+            inner_y = ry + 4
+            inner_h = max(18.0, rh - 8)
             draw_animal_cluster(c, item["left_src"], left_x, inner_y, left_w, inner_h, item["left_n"], jitter_seed=page.layout_id + idx * 2)
             draw_animal_cluster(c, item["right_src"], right_x, inner_y, right_w, inner_h, item["right_n"], jitter_seed=page.layout_id + idx * 2 + 1)
             c.restoreState()
@@ -1396,43 +1380,43 @@ def render_page_items(
         right_nums = page.extra.get("right_nums", [it["count"] for it in page.items])
         gap = 6.5
         rh = (h - gap * (rows - 1)) / rows
-        left_w = w * 0.62
-        right_w = w * 0.18
-        num_box_h = min(48.0, rh * 0.55)
+        left_w = w * 0.65
+        right_w = w * 0.17
+        num_box_h = min(54.0, rh * 0.60)
         for idx, item in enumerate(page.items):
             ry = top_y - (idx + 1) * rh - idx * gap
             c.saveState()
             c.setStrokeColor(accent)
             c.setFillColor(colors.white if idx % 2 == 0 else tint)
-            c.setLineWidth(1.1)
-            c.roundRect(x, ry, left_w, rh, radius=7, stroke=1, fill=1)
-            draw_animal_cluster(c, item["src"], x + 6, ry + 5, left_w - 12, max(16.0, rh - 10), item["count"], jitter_seed=page.layout_id + idx)
+            c.setLineWidth(1.2)
+            c.roundRect(x, ry, left_w, rh, radius=8, stroke=1, fill=1)
+            draw_animal_cluster(c, item["src"], x + 5, ry + 4, left_w - 10, max(18.0, rh - 8), item["count"], jitter_seed=page.layout_id + idx)
 
             rx = x + w - right_w
             ny = ry + (rh - num_box_h) / 2.0
             c.setFillColor(tint)
             c.roundRect(rx, ny, right_w, num_box_h, radius=8, stroke=1, fill=1)
             c.setFillColor(accent)
-            c.setFont("Helvetica-Bold", 18)
-            c.drawCentredString(rx + right_w / 2.0, ny + num_box_h / 2.0 - 6, str(right_nums[idx]))
+            c.setFont("Helvetica-Bold", 20)
+            c.drawCentredString(rx + right_w / 2.0, ny + num_box_h / 2.0 - 7, str(right_nums[idx]))
 
-            left_dot_x = x + left_w + 14
+            left_dot_x = x + left_w + 13
             left_dot_y = ry + rh / 2.0
             c.setFillColor(accent)
-            c.circle(left_dot_x, left_dot_y, 3.8, stroke=1, fill=1)
+            c.circle(left_dot_x, left_dot_y, 4.0, stroke=1, fill=1)
 
             if is_answer_overlay:
                 match_row = right_nums.index(item["count"]) if item["count"] in right_nums else idx
                 m_ry = top_y - (match_row + 1) * rh - match_row * gap
-                right_dot_x = rx - 14
+                right_dot_x = rx - 13
                 right_dot_y = m_ry + rh / 2.0
                 c.setStrokeColor(colors.HexColor("#DC2626"))
-                c.setLineWidth(2.2)
+                c.setLineWidth(2.4)
                 c.line(left_dot_x, left_dot_y, right_dot_x, right_dot_y)
                 c.setFillColor(colors.HexColor("#DC2626"))
-                c.circle(right_dot_x, right_dot_y, 4.2, stroke=1, fill=1)
+                c.circle(right_dot_x, right_dot_y, 4.5, stroke=1, fill=1)
             else:
-                c.circle(rx - 14, ry + rh / 2.0, 3.8, stroke=1, fill=1)
+                c.circle(rx - 13, ry + rh / 2.0, 4.0, stroke=1, fill=1)
             c.restoreState()
 
     elif kind in ("pick_max", "pick_min"):
@@ -1444,11 +1428,11 @@ def render_page_items(
             c.saveState()
             c.setStrokeColor(accent)
             c.setFillColor(colors.white if idx % 2 == 0 else tint)
-            c.setLineWidth(1.2)
-            c.roundRect(x, ry, w, rh, radius=8, stroke=1, fill=1)
+            c.setLineWidth(1.3)
+            c.roundRect(x, ry, w, rh, radius=9, stroke=1, fill=1)
 
-            ans_bw = 54.0
-            ans_bh = min(26.0, rh * 0.25)
+            ans_bw = 62.0
+            ans_bh = min(30.0, rh * 0.28)
             ans_bx = x + w - ans_bw - 8
             ans_by = ry + (rh - ans_bh) / 2.0
             draw_answer_box(c, ans_bx, ans_by, ans_bw, ans_bh, accent, "Answer", overlay_answer=item["answer"] if is_answer_overlay else None)
@@ -1456,7 +1440,7 @@ def render_page_items(
             prompt_h = 13.0
             img_bot = ry + prompt_h + 3.0
             img_top = ry + rh - 4.0
-            img_h = max(14.0, img_top - img_bot)
+            img_h = max(16.0, img_top - img_bot)
             groups_w = max(40.0, (ans_bx - 10) - (x + 8))
             half_w = (groups_w - 10) / 2.0
 
@@ -1465,7 +1449,7 @@ def render_page_items(
 
             ask_max = item.get("ask_max", page.extra.get("ask_max", kind == "pick_max"))
             c.setFillColor(accent)
-            c.setFont("Helvetica-Bold", 8.0)
+            c.setFont("Helvetica-Bold", 8.5)
             prompt_txt = (
                 f"Write GREATER number ({item['left_n']} or {item['right_n']}):"
                 if ask_max
@@ -1485,26 +1469,26 @@ def render_page_items(
             c.saveState()
             c.setStrokeColor(accent)
             c.setFillColor(colors.white if idx % 2 == 0 else tint)
-            c.setLineWidth(1.2)
-            c.roundRect(x, ry, w, rh, radius=8, stroke=1, fill=1)
+            c.setLineWidth(1.3)
+            c.roundRect(x, ry, w, rh, radius=9, stroke=1, fill=1)
 
-            bw = 50.0
-            bh = min(28.0, rh * 0.28)
+            bw = 58.0
+            bh = min(32.0, rh * 0.32)
             ans_x = x + w - bw - 8
             ans_y = ry + (rh - bh) / 2.0
             draw_answer_box(c, ans_x, ans_y, bw, bh, accent, box_hint, overlay_answer=item["answer"] if is_answer_overlay else None)
 
             c.setFillColor(accent)
-            c.setFont("Helvetica-Bold", 16)
-            c.drawCentredString(ans_x - 12, ry + rh / 2.0 - 5, "=")
+            c.setFont("Helvetica-Bold", 18)
+            c.drawCentredString(ans_x - 13, ry + rh / 2.0 - 6, "=")
 
-            usable_w = max(40.0, (ans_x - 22) - (x + 8))
-            part_w = max(16.0, (usable_w - 18) / 2.0)
-            inner_y = ry + 5
-            inner_h = max(16.0, rh - 10)
+            usable_w = max(40.0, (ans_x - 24) - (x + 8))
+            part_w = max(18.0, (usable_w - 20) / 2.0)
+            inner_y = ry + 4
+            inner_h = max(18.0, rh - 8)
             draw_animal_cluster(c, item["left_src"], x + 8, inner_y, part_w, inner_h, item["left_n"], jitter_seed=page.layout_id + idx * 2)
-            c.drawCentredString(x + 8 + part_w + 9, ry + rh / 2.0 - 5, op_sym)
-            draw_animal_cluster(c, item["right_src"], x + 8 + part_w + 18, inner_y, part_w, inner_h, item["right_n"], jitter_seed=page.layout_id + idx * 2 + 1)
+            c.drawCentredString(x + 8 + part_w + 10, ry + rh / 2.0 - 6, op_sym)
+            draw_animal_cluster(c, item["right_src"], x + 8 + part_w + 20, inner_y, part_w, inner_h, item["right_n"], jitter_seed=page.layout_id + idx * 2 + 1)
             c.restoreState()
 
     elif kind == "pattern_abc":
@@ -1516,64 +1500,64 @@ def render_page_items(
             c.saveState()
             c.setStrokeColor(accent)
             c.setFillColor(colors.white if idx % 2 == 0 else tint)
-            c.setLineWidth(1.2)
-            c.roundRect(x, ry, w, rh, radius=8, stroke=1, fill=1)
+            c.setLineWidth(1.3)
+            c.roundRect(x, ry, w, rh, radius=9, stroke=1, fill=1)
 
-            choice_panel_w = w * 0.35
+            choice_panel_w = w * 0.36
             panel_x = x + w - choice_panel_w - 8
             c.setStrokeColor(accent)
             c.setFillColor(tint)
-            c.setLineWidth(1.0)
+            c.setLineWidth(1.1)
             c.roundRect(panel_x, ry + 5, choice_panel_w, rh - 10, radius=6, stroke=1, fill=1)
             c.setFillColor(accent)
-            c.setFont("Helvetica-Bold", 7.5)
+            c.setFont("Helvetica-Bold", 7.8)
             c.drawCentredString(panel_x + choice_panel_w / 2.0, ry + rh - 13, "Circle the next picture:")
 
             seq = item["seq"]
             seq_w = max(24.0, (panel_x - 14) - (x + 8))
-            slot_w = max(12.0, (seq_w - 6 * (len(seq) - 1)) / len(seq))
+            slot_w = max(14.0, (seq_w - 6 * (len(seq) - 1)) / len(seq))
             for s_idx, src in enumerate(seq):
                 sx = x + 8 + s_idx * (slot_w + 6)
-                draw_animal_image(c, src, sx, ry + 8, slot_w, max(16.0, rh - 16))
+                draw_animal_image(c, src, sx, ry + 7, slot_w, max(18.0, rh - 14))
 
             choices = item["choices"]
             labels = ["A", "B", "C"]
             correct_idx = item.get("correct_idx", 0)
-            ch_w = max(12.0, (choice_panel_w - 22) / 3.0)
-            ch_h = max(18.0, rh - 24)
+            ch_w = max(14.0, (choice_panel_w - 22) / 3.0)
+            ch_h = max(20.0, rh - 24)
             for c_idx, c_src in enumerate(choices):
                 cx = panel_x + 5 + c_idx * (ch_w + 6)
                 cy = ry + 7
                 is_right = is_answer_overlay and (c_idx == correct_idx)
                 c.setStrokeColor(colors.HexColor("#DC2626") if is_right else accent)
                 c.setFillColor(colors.HexColor("#FEF2F2") if is_right else colors.white)
-                c.setLineWidth(2.2 if is_right else 1.0)
+                c.setLineWidth(2.2 if is_right else 1.1)
                 c.roundRect(cx, cy, ch_w, ch_h, radius=5, stroke=1, fill=1)
                 c.setFillColor(colors.HexColor("#DC2626") if is_right else accent)
-                c.setFont("Helvetica-Bold", 7.5)
-                c.drawString(cx + 3, cy + ch_h - 9, labels[c_idx])
-                draw_animal_image(c, c_src, cx + 3, cy + 3, max(8.0, ch_w - 6), max(10.0, ch_h - 12))
+                c.setFont("Helvetica-Bold", 8.0)
+                c.drawString(cx + 3, cy + ch_h - 10, labels[c_idx])
+                draw_animal_image(c, c_src, cx + 3, cy + 3, max(10.0, ch_w - 6), max(12.0, ch_h - 13))
             c.restoreState()
 
     elif kind == "value_grid":
         legend = page.extra.get("legend", [])
-        legend_h = 74.0
+        legend_h = 76.0
         legend_y = top_y - legend_h
         c.saveState()
         c.setStrokeColor(accent)
         c.setFillColor(tint)
-        c.setLineWidth(1.2)
+        c.setLineWidth(1.3)
         c.roundRect(x, legend_y, w, legend_h, radius=8, stroke=1, fill=1)
         c.setFillColor(accent)
-        c.setFont("Helvetica-Bold", 9.0)
-        c.drawString(x + 10, legend_y + legend_h - 13, "Picture Value Key:")
+        c.setFont("Helvetica-Bold", 9.5)
+        c.drawString(x + 10, legend_y + legend_h - 14, "Picture Value Key:")
         col_w = w / 3.0
         for idx, l_item in enumerate(legend):
             lx = x + idx * col_w + 10
-            draw_animal_image(c, l_item["src"], lx, legend_y + 7, 38, 42)
+            draw_animal_image(c, l_item["src"], lx, legend_y + 6, 42, 46)
             c.setFillColor(colors.HexColor("#0F172A"))
-            c.setFont("Helvetica-Bold", 12.5)
-            c.drawString(lx + 44, legend_y + 22, f"= {l_item['val']}")
+            c.setFont("Helvetica-Bold", 13.5)
+            c.drawString(lx + 48, legend_y + 23, f"= {l_item['val']}")
         c.restoreState()
 
         grid_top = legend_y - 8.0
@@ -1591,16 +1575,16 @@ def render_page_items(
             c.setFillColor(colors.white)
             c.setLineWidth(1.2)
             c.roundRect(cx, cy, cw, ch, radius=8, stroke=1, fill=1)
-            bw, bh = 48.0, 28.0
+            bw, bh = 52.0, 30.0
             bx, by = cx + cw - bw - 8, cy + (ch - bh) / 2.0
             draw_answer_box(c, bx, by, bw, bh, accent, "Value", overlay_answer=item["answer"] if is_answer_overlay else None)
             eq_w = max(30.0, (bx - 10) - (cx + 8))
-            item_w = max(14.0, (eq_w - 30) / 2.0)
-            draw_animal_image(c, item["left_src"], cx + 8, cy + 10, item_w, max(16.0, ch - 20))
+            item_w = max(18.0, (eq_w - 30) / 2.0)
+            draw_animal_image(c, item["left_src"], cx + 8, cy + 8, item_w, max(20.0, ch - 16))
             c.setFillColor(accent)
-            c.setFont("Helvetica-Bold", 14)
+            c.setFont("Helvetica-Bold", 15)
             c.drawCentredString(cx + 8 + item_w + 8, cy + ch / 2.0 - 5, item["op"])
-            draw_animal_image(c, item["right_src"], cx + 8 + item_w + 16, cy + 10, item_w, max(16.0, ch - 20))
+            draw_animal_image(c, item["right_src"], cx + 8 + item_w + 16, cy + 8, item_w, max(20.0, ch - 16))
             c.drawCentredString(bx - 8, cy + ch / 2.0 - 5, "=")
             c.restoreState()
 
@@ -1609,68 +1593,100 @@ def render_page_items(
         right_srcs = page.extra.get("right_srcs", [it["src"] for it in page.items])
         gap = 6.5
         rh = (h - gap * (rows - 1)) / rows
-        side_w = w * 0.36
+        side_w = w * 0.37
         for idx, item in enumerate(page.items):
             ry = top_y - (idx + 1) * rh - idx * gap
-            c.saveState()
-            c.setStrokeColor(accent)
-            c.setFillColor(colors.white if idx % 2 == 0 else tint)
-            c.setLineWidth(1.1)
-            c.roundRect(x, ry, side_w, rh, radius=7, stroke=1, fill=1)
-            draw_animal_image(c, item["src"], x + 6, ry + 5, side_w - 12, max(16.0, rh - 10))
-
-            rx = x + w - side_w
-            c.roundRect(rx, ry, side_w, rh, radius=7, stroke=1, fill=1)
-            draw_animal_image(c, right_srcs[idx], rx + 6, ry + 5, side_w - 12, max(16.0, rh - 10))
-
-            left_dot_x = x + side_w + 14
-            left_dot_y = ry + rh / 2.0
-            c.setFillColor(accent)
-            c.circle(left_dot_x, left_dot_y, 3.8, stroke=1, fill=1)
-
-            if is_answer_overlay:
-                m_row = item.get("match_idx", idx)
-                m_ry = top_y - (m_row + 1) * rh - m_row * gap
-                right_dot_x = rx - 14
-                right_dot_y = m_ry + rh / 2.0
-                c.setStrokeColor(colors.HexColor("#DC2626"))
-                c.setLineWidth(2.2)
-                c.line(left_dot_x, left_dot_y, right_dot_x, right_dot_y)
-                c.setFillColor(colors.HexColor("#DC2626"))
-                c.circle(right_dot_x, right_dot_y, 4.2, stroke=1, fill=1)
-            else:
-                c.circle(rx - 14, ry + rh / 2.0, 3.8, stroke=1, fill=1)
-            c.restoreState()
-
-    else:
-        rows = len(page.items)
-        gap = 6.5
-        rh = (h - gap * (rows - 1)) / rows
-        for idx, item in enumerate(page.items):
-            ry = top_y - (idx + 1) * rh - idx * gap
-            row_kind = item.get("kind", kind)
             c.saveState()
             c.setStrokeColor(accent)
             c.setFillColor(colors.white if idx % 2 == 0 else tint)
             c.setLineWidth(1.2)
-            c.roundRect(x, ry, w, rh, radius=8, stroke=1, fill=1)
+            c.roundRect(x, ry, side_w, rh, radius=8, stroke=1, fill=1)
+            draw_animal_image(c, item["src"], x + 5, ry + 4, side_w - 10, max(18.0, rh - 8))
+
+            rx = x + w - side_w
+            c.roundRect(rx, ry, side_w, rh, radius=8, stroke=1, fill=1)
+            draw_animal_image(c, right_srcs[idx], rx + 5, ry + 4, side_w - 10, max(18.0, rh - 8))
+
+            left_dot_x = x + side_w + 13
+            left_dot_y = ry + rh / 2.0
+            c.setFillColor(accent)
+            c.circle(left_dot_x, left_dot_y, 4.0, stroke=1, fill=1)
+
+            if is_answer_overlay:
+                m_row = item.get("match_idx", idx)
+                m_ry = top_y - (m_row + 1) * rh - m_row * gap
+                right_dot_x = rx - 13
+                right_dot_y = m_ry + rh / 2.0
+                c.setStrokeColor(colors.HexColor("#DC2626"))
+                c.setLineWidth(2.4)
+                c.line(left_dot_x, left_dot_y, right_dot_x, right_dot_y)
+                c.setFillColor(colors.HexColor("#DC2626"))
+                c.circle(right_dot_x, right_dot_y, 4.5, stroke=1, fill=1)
+            else:
+                c.circle(rx - 13, ry + rh / 2.0, 4.0, stroke=1, fill=1)
+            c.restoreState()
+
+    else:
+        # 2-column rich cards with real drawn blank boxes (never '?') and bigger clear visuals
+        n_items = len(page.items)
+        cols = 2
+        rows = max(1, math.ceil(n_items / cols))
+        gap_x = 10.0
+        gap_y = 8.0
+        cw = (w - gap_x * (cols - 1)) / cols
+        ch = (h - gap_y * (rows - 1)) / rows
+
+        for idx, item in enumerate(page.items):
+            r, col = divmod(idx, cols)
+            cx = x + col * (cw + gap_x)
+            cy = top_y - (r + 1) * ch - r * gap_y
+            row_kind = item.get("kind", kind)
+            tokens = item.get("tokens", [("txt", item.get("expr", "")), ("box", "ans")])
+            ans_str = str(item.get("answer", ""))
+
+            c.saveState()
+            c.setStrokeColor(accent)
+            c.setFillColor(colors.white if (r + col) % 2 == 0 else tint)
+            c.setLineWidth(1.3)
+            c.roundRect(cx, cy, cw, ch, radius=9, stroke=1, fill=1)
 
             c.setFillColor(accent)
-            c.setFont("Helvetica-Bold", 9.5)
-            c.drawString(x + 8, ry + rh - 13, f"{item['idx']}.")
+            c.setFont("Helvetica-Bold", 10.0)
+            c.drawString(cx + 8, cy + ch - 14, f"{item['idx']}.")
 
-            icon_sz = min(44.0, rh - 12)
-            draw_animal_image(c, item["src"], x + 22, ry + (rh - icon_sz) / 2.0, icon_sz, icon_sz)
+            icon_sz = min(ch - 14.0, cw * 0.24)
+            icon_x = cx + 10
+            icon_y = cy + (ch - icon_sz) / 2.0 - 2.0
+            draw_animal_image(c, item["src"], icon_x, icon_y, icon_sz, icon_sz)
 
-            bw = 74.0 if row_kind == "even_odd" else 56.0
-            bh = min(28.0, rh * 0.30)
-            bx = x + w - bw - 10
-            by = ry + (rh - bh) / 2.0
-            draw_answer_box(c, bx, by, bw, bh, accent, "Answer", overlay_answer=item["answer"] if is_answer_overlay else None)
+            # Render tokens in flow from left of expression area with actual drawn boxes
+            cur_x = icon_x + icon_sz + 10
+            mid_y = cy + ch / 2.0 - 2.0
+            txt_font_sz = 13.0 if row_kind != "even_odd" else 11.5
+            c.setFont("Helvetica-Bold", txt_font_sz)
 
-            c.setFillColor(colors.HexColor("#0F172A"))
-            c.setFont("Helvetica-Bold", 12.5)
-            c.drawString(x + 22 + icon_sz + 12, ry + rh / 2.0 - 4.5, item.get("expr", ""))
+            for t_type, t_val in tokens:
+                if t_type == "txt":
+                    c.setFillColor(colors.HexColor("#0F172A"))
+                    c.drawString(cur_x, mid_y - txt_font_sz * 0.35, t_val)
+                    cur_x += c.stringWidth(t_val, "Helvetica-Bold", txt_font_sz) + 7.0
+                else:
+                    # Draw a real rectangular/rounded blank box instead of '?'
+                    box_w = 56.0 if row_kind == "even_odd" else 38.0
+                    box_h = min(28.0, max(22.0, ch * 0.36))
+                    by = mid_y - box_h / 2.0
+                    draw_answer_box(
+                        c,
+                        cur_x,
+                        by,
+                        box_w,
+                        box_h,
+                        accent,
+                        "",
+                        overlay_answer=ans_str if is_answer_overlay else None,
+                    )
+                    cur_x += box_w + 7.0
+
             c.restoreState()
 
 
@@ -1786,7 +1802,6 @@ def render_square_cover_png(
     draw.text((72, 198), "NO PREP", fill=crimson_badge, font=font_noprep)
     draw.text((72, 240), "PRINTABLE", fill=ink_dark, font=font_noprep)
 
-    # Use strictly worksheet pages (not answer key overlay pages) for cover preview cards
     ws_only_count = len(pages)
     avail_ws_pngs = worksheet_png_pages[:ws_only_count] if ws_only_count > 0 else worksheet_png_pages
 
