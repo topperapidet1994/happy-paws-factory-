@@ -1,3 +1,5 @@
 streamlit
 reportlab
 pymupdf
+Pillow
+requests
