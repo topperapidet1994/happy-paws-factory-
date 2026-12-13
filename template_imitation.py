@@ -1,3 +1,4 @@
+import base64
 import copy
 import io
 import json
@@ -11,7 +12,6 @@ from typing import Any
 from PIL import Image, ImageStat
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import letter
-from reportlab.lib.units import inch
 from reportlab.pdfgen import canvas
 
 from worksheet_generator import (
@@ -178,7 +178,6 @@ def _call_gemini_vision_analysis(image_bytes: bytes, mime_type: str, api_key: st
   "summary": "1-2 short sentences describing what topic and layout structure the worksheet uses"
 }"""
 
-    # 1) ลองใช้ google-genai SDK ก่อนถ้ามี
     if genai is not None and genai_types is not None:
         try:
             client = genai.Client(api_key=api_key)
@@ -199,10 +198,7 @@ def _call_gemini_vision_analysis(image_bytes: bytes, mime_type: str, api_key: st
         except Exception:
             pass
 
-    # 2) สำรองด้วย REST API โดยตรง
     url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}"
-    import base64
-
     payload = {
         "contents": [
             {
@@ -244,7 +240,6 @@ def analyze_template_for_imitation(
     mime_type: str = "image/png",
     gemini_api_key: str = "",
 ) -> ImitatedTemplateSpec:
-    """วิเคราะห์ใบงานตัวอย่างเพื่อแยกเรื่องและโครงสร้างมาสร้างชุดใหม่โดยเฉพาะ"""
     img = Image.open(io.BytesIO(image_bytes)).convert("RGB")
     w, h = img.size
     ratio = w / max(1, h)
@@ -321,7 +316,6 @@ def _build_single_imitated_page(
     rng: random.Random,
     follow_palette: bool = True,
 ) -> PageData:
-    """สร้างหน้าใบงานแบบอิสระตามสเปกของใบงานต้นฉบับ โดยสุ่มโจทย์/ภาพ/กรอบใหม่ไม่ซ้ำ"""
     if follow_palette and page_num % 3 != 0:
         accent, tint = spec.accent_hex, spec.tint_hex
     else:
@@ -335,6 +329,7 @@ def _build_single_imitated_page(
     title = f"{spec.topic_name}{title_suffix}"
     instruction = spec.instruction
     kind = spec.format_kind
+    topic_lower = spec.topic_name.lower()
     layout_id = rng.randint(10, 9999)
 
     page = PageData(
@@ -349,14 +344,13 @@ def _build_single_imitated_page(
         badge_src=badge,
     )
 
-    # ปรับแถว/คอลัมน์หรือจำนวนข้อเล็กน้อยในบางหน้าเพื่อไม่ให้ซ้ำซาก แต่คงโครงสร้างหลักของต้นฉบับ
     r_eff = max(1, min(6, spec.rows + (rng.choice([-1, 0, 1]) if page_num % 4 == 0 and spec.rows > 2 else 0)))
     c_eff = max(1, min(4, spec.cols))
     ans_zone = spec.answer_zone
+    seen_keys: set[tuple] = set()
 
     if kind == "count_box":
         n = max(4, min(12, r_eff * c_eff))
-        # จัด rows, cols ให้พอดีกับ n
         if n <= 4:
             r_grid, c_grid = 2, 2
         elif n <= 6:
@@ -381,11 +375,16 @@ def _build_single_imitated_page(
         n_rows = max(3, min(7, spec.items_per_page))
         srcs = pick_unique_sources(n_rows * 2, rng, pool)
         for i in range(n_rows):
-            ln = rng.randint(low, high)
-            rn = rng.randint(low, high)
-            if rng.random() < 0.25:
-                rn = ln
-            sym = ">" if ln > rn else ("<" if ln < rn else "=")
+            ln, rn = rng.randint(low, high), rng.randint(low, high)
+            for _ in range(12):
+                if (ln, rn) not in seen_keys:
+                    break
+                ln, rn = rng.randint(low, high), rng.randint(low, high)
+            seen_keys.add((ln, rn))
+            if rng.random() < 0.25 and ln == rn:
+                sym = "="
+            else:
+                sym = ">" if ln > rn else ("<" if ln < rn else "=")
             page.items.append({
                 "idx": i + 1,
                 "left_src": srcs[2 * i],
@@ -413,6 +412,11 @@ def _build_single_imitated_page(
         ask_max = kind == "pick_max"
         for i in range(n_rows):
             a, b = rng.sample(range(low, max(high, low + 4) + 1), 2)
+            for _ in range(12):
+                if (a, b) not in seen_keys and (b, a) not in seen_keys:
+                    break
+                a, b = rng.sample(range(low, max(high, low + 4) + 1), 2)
+            seen_keys.add((a, b))
             page.items.append({
                 "idx": i + 1,
                 "ask_max": ask_max,
@@ -427,10 +431,19 @@ def _build_single_imitated_page(
         n_q = max(6, min(12, spec.items_per_page if spec.items_per_page >= 6 else 10))
         srcs = pick_unique_sources(n_q, rng, pool)
         max_cap = max(5, min(25, high))
+        is_plus_1_2 = ("plus 1" in topic_lower or "plus 2" in topic_lower or "+ 1" in topic_lower or "+ 2" in topic_lower)
+        is_doubles = "double" in topic_lower
+
         for i in range(n_q):
             if kind == "sub_row":
                 tot = rng.randint(max(3, low + 1), max_cap)
                 sub_v = rng.randint(1, max(1, tot - 1))
+                for _ in range(15):
+                    if (tot, sub_v) not in seen_keys:
+                        break
+                    tot = rng.randint(max(3, low + 1), max_cap)
+                    sub_v = rng.randint(1, max(1, tot - 1))
+                seen_keys.add((tot, sub_v))
                 page.items.append({
                     "idx": i + 1,
                     "src": srcs[i],
@@ -439,9 +452,48 @@ def _build_single_imitated_page(
                     "right_n": sub_v,
                     "answer": str(tot - sub_v),
                 })
+            elif is_doubles:
+                half_cap = max(2, max_cap // 2)
+                a = rng.randint(1, half_cap)
+                for _ in range(15):
+                    if (a, a) not in seen_keys:
+                        break
+                    a = rng.randint(1, half_cap)
+                seen_keys.add((a, a))
+                page.items.append({
+                    "idx": i + 1,
+                    "src": srcs[i],
+                    "op_sym": "+",
+                    "left_n": a,
+                    "right_n": a,
+                    "answer": str(a + a),
+                })
+            elif is_plus_1_2:
+                b = rng.choice([1, 2])
+                a = rng.randint(1, max(1, max_cap - b))
+                for _ in range(15):
+                    if (a, b) not in seen_keys:
+                        break
+                    b = rng.choice([1, 2])
+                    a = rng.randint(1, max(1, max_cap - b))
+                seen_keys.add((a, b))
+                page.items.append({
+                    "idx": i + 1,
+                    "src": srcs[i],
+                    "op_sym": "+",
+                    "left_n": a,
+                    "right_n": b,
+                    "answer": str(a + b),
+                })
             else:
                 a = rng.randint(1, max(1, max_cap - 1))
                 b = rng.randint(1, max(1, max_cap - a))
+                for _ in range(15):
+                    if (a, b) not in seen_keys:
+                        break
+                    a = rng.randint(1, max(1, max_cap - 1))
+                    b = rng.randint(1, max(1, max_cap - a))
+                seen_keys.add((a, b))
                 page.items.append({
                     "idx": i + 1,
                     "src": srcs[i],
@@ -486,6 +538,13 @@ def _build_single_imitated_page(
             is_add = rng.choice([True, False])
             if not is_add and l1["val"] < l2["val"]:
                 l1, l2 = l2, l1
+            pair_key = (l1["src"][0], l2["src"][0], "+" if is_add else "-")
+            if pair_key in seen_keys:
+                is_add = not is_add
+                if not is_add and l1["val"] < l2["val"]:
+                    l1, l2 = l2, l1
+                pair_key = (l1["src"][0], l2["src"][0], "+" if is_add else "-")
+            seen_keys.add(pair_key)
             ans = (l1["val"] + l2["val"]) if is_add else (l1["val"] - l2["val"])
             page.items.append({
                 "idx": idx + 1,
@@ -515,7 +574,15 @@ def _build_single_imitated_page(
         n_rows = max(6, min(12, spec.items_per_page if spec.items_per_page >= 6 else 10))
         srcs = pick_unique_sources(n_rows, rng, pool)
         for i in range(n_rows):
-            page.items.append(_build_expr_item(kind, i + 1, srcs[i], low, high, grade_tag, rng))
+            item_obj = _build_expr_item(kind, i + 1, srcs[i], low, high, grade_tag, rng)
+            tok_key = tuple(t_val for _, t_val in item_obj.get("tokens", []))
+            for _ in range(12):
+                if tok_key not in seen_keys:
+                    break
+                item_obj = _build_expr_item(kind, i + 1, srcs[i], low, high, grade_tag, rng)
+                tok_key = tuple(t_val for _, t_val in item_obj.get("tokens", []))
+            seen_keys.add(tok_key)
+            page.items.append(item_obj)
 
     _ = total_pages
     return page
@@ -529,7 +596,6 @@ def generate_imitated_packet_data(
     seed: int = 2026,
     follow_palette: bool = True,
 ) -> list[PageData]:
-    """สร้างชุดใบงานที่แยกขาดจากระบบหลัก โดยยึดเรื่องและรูปแบบของใบงานต้นฉบับ"""
     pages_n = max(1, min(100, int(total_pages)))
     rng = random.Random(int(seed))
     pool = get_pool_for_categories(categories_map, selected_categories)
@@ -554,7 +620,6 @@ def render_imitated_pdf(
     page_subset: list[int] | None = None,
     include_answer_key: bool = True,
 ) -> bytes:
-    """เรนเดอร์ PDF สำหรับชุดใบงานที่เลียนแบบต้นฉบับโดยเฉพาะ"""
     helper_cfg = WorksheetConfig(
         grade_level=spec.grade_level,
         subject="Math",
@@ -817,7 +882,7 @@ def _render_imitated_body(
 
     elif kind == "value_grid":
         legend = page.extra.get("legend", [])
-        legend_h = 54.0
+        legend_h = 56.0
         legend_y = top_y - legend_h
         c.saveState()
         c.setStrokeColor(accent)
@@ -830,10 +895,10 @@ def _render_imitated_body(
         col_w = (w - 24.0) / max(1, len(legend))
         for idx, l_item in enumerate(legend):
             lx = x + 12.0 + idx * col_w
-            draw_animal_image(c, l_item["src"], lx + 4.0, legend_y + 5.0, 26.0, 26.0)
+            draw_animal_image(c, l_item["src"], lx + 4.0, legend_y + 4.0, 30.0, 30.0)
             c.setFillColor(colors.HexColor("#0F172A"))
-            c.setFont("Helvetica-Bold", 12.0)
-            c.drawString(lx + 40.0, legend_y + 13.0, f"= {l_item['val']}")
+            c.setFont("Helvetica-Bold", 12.5)
+            c.drawString(lx + 42.0, legend_y + 13.0, f"= {l_item['val']}")
         c.restoreState()
 
         grid_top = legend_y - 7.0
@@ -855,22 +920,23 @@ def _render_imitated_body(
             c.setFillColor(accent)
             c.setFont("Helvetica-Bold", 9.0)
             c.drawString(cx + 8, cy + ch - 12, f"{item['idx']}.")
-            bw, bh = 46.0, min(24.0, max(18.0, ch * 0.34))
+            bw, bh = 42.0, min(24.0, max(18.0, ch * 0.34))
             bx = cx + cw - bw - 8.0
             by = cy + (ch - bh) / 2.0 - 2.0
             draw_answer_box(c, bx, by, bw, bh, accent, "Value", overlay_answer=item["answer"] if is_answer_overlay else None)
-            eq_x = bx - 12.0
+            eq_x = bx - 10.0
             c.setFillColor(accent)
             c.setFont("Helvetica-Bold", 12.0)
             c.drawCentredString(eq_x, cy + ch / 2.0 - 6, "=")
             left_bound = cx + 22.0
-            avail_eq_w = max(36.0, (eq_x - 8.0) - left_bound)
-            pic_w = max(14.0, (avail_eq_w - 16.0) / 2.0)
-            pic_h = max(18.0, min(ch - 20.0, 32.0))
+            avail_eq_w = max(44.0, (eq_x - 8.0) - left_bound)
+            op_w = 14.0
+            pic_w = max(18.0, (avail_eq_w - op_w) / 2.0)
+            pic_h = max(22.0, min(ch - 18.0, 38.0))
             pic_y = cy + (ch - pic_h) / 2.0 - 2.0
             draw_animal_image(c, item["left_src"], left_bound, pic_y, pic_w, pic_h)
-            c.drawCentredString(left_bound + pic_w + 8.0, cy + ch / 2.0 - 6, item["op"])
-            draw_animal_image(c, item["right_src"], left_bound + pic_w + 16.0, pic_y, pic_w, pic_h)
+            c.drawCentredString(left_bound + pic_w + op_w / 2.0, cy + ch / 2.0 - 6, item["op"])
+            draw_animal_image(c, item["right_src"], left_bound + pic_w + op_w, pic_y, pic_w, pic_h)
             c.restoreState()
 
     elif kind == "match_pair":
