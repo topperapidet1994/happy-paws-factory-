@@ -245,6 +245,32 @@ FALLBACK_KEYS = [
     "panda", "monkey", "penguin", "duck", "koala", "giraffe",
 ]
 
+CUTE_FONT_KEYWORDS = (
+    "kgprimarypenmanship",
+    "fredoka",
+    "baloo",
+    "comfortaa",
+    "quicksand",
+    "nunito",
+    "patrickhand",
+    "pacifico",
+    "lobster",
+    "chewy",
+    "bubblegum",
+    "indieflower",
+    "shadowsintolight",
+    "amatic",
+    "caveat",
+    "dancingscript",
+    "sacramento",
+    "comic",
+    "chalk",
+    "cute",
+    "kids",
+    "playful",
+    "hand",
+)
+
 
 @dataclass
 class WorksheetConfig:
@@ -305,13 +331,18 @@ def get_topics_for_grade(grade_level: str) -> dict[str, tuple[str, str, str]]:
     return dict(GRADE_TOPICS["Kindergarten (Ages 5-6)"])
 
 
+def _is_cute_font_path(p: Path) -> bool:
+    s = f"{p.parent.name}/{p.stem}".lower().replace("-", "").replace("_", "").replace(" ", "")
+    return any(kw in s for kw in CUTE_FONT_KEYWORDS)
+
+
 def discover_available_fonts(extra_font_path: Path | str | None = None) -> dict[str, str]:
     fonts: dict[str, str] = {}
     search_files: list[Path] = []
 
     if extra_font_path:
         ep = Path(extra_font_path)
-        if ep.exists() and ep.is_file():
+        if ep.exists() and ep.is_file() and ep.suffix.lower() == ".ttf":
             search_files.append(ep)
 
     for base in [APP_DIR, SDCARD_DIR]:
@@ -321,10 +352,26 @@ def discover_available_fonts(extra_font_path: Path | str | None = None) -> dict[
                     if p not in search_files:
                         search_files.append(p)
 
+    sys_font_dir = Path("/usr/share/fonts/truetype")
+    if sys_font_dir.exists() and sys_font_dir.is_dir():
+        cute_sys: list[Path] = []
+        other_sys: list[Path] = []
+        for p in sorted(sys_font_dir.rglob("*.ttf"), key=lambda x: x.name.lower()):
+            if "italic" in p.stem.lower() or "oblique" in p.stem.lower():
+                continue
+            if _is_cute_font_path(p):
+                cute_sys.append(p)
+            else:
+                other_sys.append(p)
+        for p in (cute_sys + other_sys)[:28]:
+            if p not in search_files:
+                search_files.append(p)
+
     for p in search_files:
-        label = p.stem
+        prefix_cute = "✨ " if _is_cute_font_path(p) else ""
+        label = f"{prefix_cute}{p.stem}"
         if label in fonts and str(fonts[label]) != str(p):
-            label = f"{p.stem} ({p.parent.name})"
+            label = f"{prefix_cute}{p.stem} ({p.parent.name})"
         fonts[label] = str(p)
 
     return fonts
@@ -621,6 +668,93 @@ def _build_expr_item(
     }
 
 
+def _item_signature_in_page(page: PageData, item: dict) -> str | None:
+    if "left_n" in item and "right_n" in item:
+        op_s = str(item.get("op_sym", item.get("kind", "cmp")))
+        return f"{op_s}:{int(item['left_n'])}:{int(item['right_n'])}"
+    if "tokens" in item and isinstance(item["tokens"], list):
+        tok_txt = " ".join(str(v) for _, v in item["tokens"] if str(v).strip())
+        return f"tok:{tok_txt}" if tok_txt else None
+    return None
+
+
+def _rebuild_single_item_non_duplicate(
+    page: PageData,
+    item_idx_0: int,
+    cfg: WorksheetConfig,
+    pool: list[Path],
+    rng: random.Random,
+    forbidden_sigs: set[str],
+) -> dict:
+    grade_tag = GRADE_LEVELS.get(cfg.grade_level, GRADE_LEVELS["Kindergarten (Ages 5-6)"])["grade_tag"]
+    low, high = _number_range(cfg, grade_tag)
+    max_sum = 5 if grade_tag == "Pre-K" else (10 if grade_tag == "Kindergarten" else min(25, GRADE_LEVELS[cfg.grade_level]["max_add"]))
+    kind = page.format_kind
+    item_num = item_idx_0 + 1
+    src = pick_unique_sources(1, rng, pool)[0]
+
+    for _ in range(40):
+        if kind in ("add_row", "sub_row", "double_add"):
+            if kind == "sub_row":
+                total = rng.randint(3, max_sum)
+                take = rng.randint(1, max(1, total - 1))
+                cand = {"idx": item_num, "src": src, "op_sym": "-", "left_n": total, "right_n": take, "answer": str(total - take)}
+            elif kind == "double_add":
+                a = rng.randint(1, max(2, max_sum // 2))
+                cand = {"idx": item_num, "src": src, "op_sym": "+", "left_n": a, "right_n": a, "answer": str(a * 2)}
+            else:
+                a = rng.randint(1, max(1, max_sum - 1))
+                b = rng.randint(1, max(1, max_sum - a))
+                cand = {"idx": item_num, "src": src, "op_sym": "+", "left_n": a, "right_n": b, "answer": str(a + b)}
+        elif kind == "compare_sym":
+            ln, rn = rng.randint(low, high), rng.randint(low, high)
+            sym = "=" if (rng.random() < 0.25 and ln == rn) else (">" if ln > rn else ("<" if ln < rn else "="))
+            cand = {"idx": item_num, "left_src": src, "right_src": src, "left_n": ln, "right_n": rn, "answer": sym}
+        elif kind in ("pick_max", "pick_min"):
+            a, b = rng.sample(range(low, max(high, low + 4) + 1), 2)
+            ans = max(a, b) if kind == "pick_max" else min(a, b)
+            cand = {"idx": item_num, "ask_max": kind == "pick_max", "left_src": src, "right_src": src, "left_n": a, "right_n": b, "answer": str(ans)}
+        else:
+            cand = _build_expr_item(kind, item_num, src, low, high, grade_tag, rng)
+
+        sig = _item_signature_in_page(page, cand)
+        if sig is None or sig not in forbidden_sigs:
+            return cand
+
+    return cand
+
+
+def deduplicate_packet_items(
+    pages: list[PageData],
+    cfg: WorksheetConfig,
+    categories_map: dict[str, list[Path]],
+    seed_val: int = 2026,
+) -> tuple[list[PageData], int]:
+    """แก้โจทย์ซ้ำภายในหน้าเดียวกันทั้งหมดให้ไม่ซ้ำกัน แล้วคืนค่าชุดหน้าใหม่ + จำนวนข้อที่เปลี่ยน"""
+    updated = copy.deepcopy(pages)
+    pool = get_pool_for_categories(categories_map, cfg.selected_categories)
+    rng = random.Random(int(seed_val) + 777)
+    replaced_count = 0
+
+    for p in updated:
+        seen_sigs: set[str] = set()
+        for idx, item in enumerate(p.items):
+            sig = _item_signature_in_page(p, item)
+            if sig is None:
+                continue
+            if sig in seen_sigs:
+                new_item = _rebuild_single_item_non_duplicate(p, idx, cfg, pool, rng, seen_sigs)
+                p.items[idx] = new_item
+                new_sig = _item_signature_in_page(p, new_item)
+                if new_sig:
+                    seen_sigs.add(new_sig)
+                replaced_count += 1
+            else:
+                seen_sigs.add(sig)
+
+    return updated, replaced_count
+
+
 def generate_single_page_data(
     page_num: int,
     topic: str,
@@ -706,7 +840,7 @@ def generate_single_page_data(
         srcs = pick_unique_sources(rows * 2, rng, pool)
         for i in range(rows):
             ln, rn = rng.randint(low, high), rng.randint(low, high)
-            for _ in range(12):
+            for _ in range(15):
                 if (ln, rn) not in seen_pairs:
                     break
                 ln, rn = rng.randint(low, high), rng.randint(low, high)
@@ -746,7 +880,7 @@ def generate_single_page_data(
         srcs = pick_unique_sources(rows * 2, rng, pool)
         for i in range(rows):
             a, b = rng.sample(range(low, max(high, low + 4) + 1), 2)
-            for _ in range(12):
+            for _ in range(15):
                 if (a, b) not in seen_pairs and (b, a) not in seen_pairs:
                     break
                 a, b = rng.sample(range(low, max(high, low + 4) + 1), 2)
@@ -772,7 +906,7 @@ def generate_single_page_data(
                 total = rng.randint(3, max_sum)
                 take = rng.randint(1, max(1, total - 1))
                 rem = total - take
-                for _ in range(15):
+                for _ in range(20):
                     if (total, take) not in seen_pairs and (rem not in recent_rems or max_sum < 5):
                         break
                     total = rng.randint(3, max_sum)
@@ -791,7 +925,7 @@ def generate_single_page_data(
             elif kind == "double_add":
                 half_cap = max(2, max_sum // 2)
                 a = rng.randint(1, half_cap)
-                for _ in range(15):
+                for _ in range(20):
                     if (a, a) not in seen_pairs:
                         break
                     a = rng.randint(1, half_cap)
@@ -807,7 +941,7 @@ def generate_single_page_data(
             else:
                 a = rng.randint(1, max(1, max_sum - 1))
                 b = rng.randint(1, max(1, max_sum - a))
-                for _ in range(15):
+                for _ in range(20):
                     if (a, b) not in seen_pairs:
                         break
                     a = rng.randint(1, max(1, max_sum - 1))
@@ -905,7 +1039,7 @@ def generate_single_page_data(
         for i in range(rows):
             item_obj = _build_expr_item(kind, i + 1, srcs[i], low, high, grade_tag, rng)
             tok_key = tuple(v for _, v in item_obj.get("tokens", []))
-            for _ in range(12):
+            for _ in range(18):
                 if tok_key not in seen_pairs:
                     break
                 item_obj = _build_expr_item(kind, i + 1, srcs[i], low, high, grade_tag, rng)
