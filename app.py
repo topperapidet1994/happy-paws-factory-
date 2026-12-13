@@ -1,3 +1,5 @@
+"""Main Streamlit application for Happy Paws Learning Worksheet Factory."""
+
 import inspect
 import json
 import math
@@ -12,25 +14,32 @@ import streamlit as st
 try:
     from clone_engine import (
         ClonedPageTemplate,
+        POPULAR_WORKSHEET_FONTS,
         apply_editable_code_to_template,
         clone_worksheet_exact,
         edit_cloned_element,
+        edit_worksheet_with_gemini_prompt,
         mutate_cloned_pages,
         render_cloned_pdf,
         render_overlay_guide_png,
         template_to_editable_code,
     )
-
     _CLONE_ENGINE_IMPORT_ERROR = ""
 except Exception as _ce_err:
     _CLONE_ENGINE_IMPORT_ERROR = f"{type(_ce_err).__name__}: {_ce_err}"
     ClonedPageTemplate = object  # type: ignore[misc,assignment]
+    POPULAR_WORKSHEET_FONTS = {}
 
     def apply_editable_code_to_template(*args, **kwargs):
         """Fallback when clone_engine is unavailable or missing helper functions."""
         return args[0], f"ไม่สามารถโหลดฟังก์ชันจาก clone_engine.py ได้ ({_CLONE_ENGINE_IMPORT_ERROR})"
 
-    def clone_worksheet_exact(image_bytes: bytes, mime_type: str = "image/png", gemini_api_key: str = "", preferred_model: str = "auto"):
+    def clone_worksheet_exact(
+        image_bytes: bytes,
+        mime_type: str = "image/png",
+        gemini_api_key: str = "",
+        preferred_model: str = "auto",
+    ):
         """Fallback when clone_engine is unavailable so the app still runs and shows the import error."""
         from dataclasses import dataclass, field
         from PIL import Image
@@ -82,6 +91,10 @@ except Exception as _ce_err:
     def edit_cloned_element(*args, **kwargs):
         """Fallback when clone_engine is unavailable."""
         return args[0]
+
+    def edit_worksheet_with_gemini_prompt(*args, **kwargs):
+        """Fallback when clone_engine is unavailable."""
+        return args[0], f"ไม่สามารถเรียก Gemini ได้ ({_CLONE_ENGINE_IMPORT_ERROR})"
 
     def mutate_cloned_pages(*args, **kwargs):
         """Fallback when clone_engine is unavailable."""
@@ -318,8 +331,11 @@ with st.sidebar:
     )
 
     avail_fonts = discover_available_fonts(extra_font_path=custom_font_path)
-    font_names = ["Auto (Default)"] + list(avail_fonts.keys())
-    font_choice = st.selectbox("ฟอนต์ (.ttf)", font_names, index=0)
+    popular_font_names = list(POPULAR_WORKSHEET_FONTS.keys())
+    font_names = ["Auto (Default)"] + popular_font_names + [
+        f for f in avail_fonts.keys() if f not in popular_font_names
+    ]
+    font_choice = st.selectbox("ฟอนต์ใบงาน (กดเปลี่ยนได้ทันที)", font_names, index=0)
 
 
 # ===========================================================================
@@ -343,7 +359,7 @@ if work_mode.startswith("1."):
             """
             **ขั้นตอนการทำงาน:**
             1. กดปุ่ม **"📋 ถอดชิ้นส่วนและโคลนใบงาน"** เพื่อแยกองค์ประกอบออกเป็นชิ้นส่วนที่แก้ไขได้ (ข้อความ ตัวเลข โจทย์ และรูปภาพ)
-            2. ใช้ตัวแก้ไขรายชิ้นด้านล่างเพื่อ **แก้ข้อความ/โจทย์**, **แก้ตัวเลข**, หรือ **เปลี่ยนรูปภาพของแต่ละช่อง** ได้ทันที
+            2. สั่งแก้ด้วย **Prompt ผ่าน Gemini**, แก้ไขแบบแมนนวล หรือแก้โค้ด JSON แล้วดูผลแบบเรียลไทม์
             3. เมื่อพอใจแล้ว ค่อยกดปุ่มสุ่มเปลี่ยนทั้งชุดหรือขยายสร้างเป็น **1–100 หน้า**
             """
         )
@@ -392,30 +408,31 @@ if work_mode.startswith("1."):
         if "cloned_code_text" not in st.session_state:
             st.session_state["cloned_code_text"] = template_to_editable_code(cloned_pages[0])
 
-        with st.expander("💻 โค้ดโครงสร้างใบงาน (แก้โค้ดแล้วกดรันเพื่ออัปเดตหน้าทันที)", expanded=True):
-            st.caption(f"ชื่อรูปในหมวดที่เลือก ({len(img_choices)} รูป): {', '.join(list(img_choices.keys())[:25])}")
-            edited_code_str = st.text_area(
-                "แก้ไขโค้ดโครงสร้างใบงาน (JSON)",
-                value=st.session_state["cloned_code_text"],
-                height=260,
-                key="cloned_code_editor_widget",
+        with st.expander("✨ สั่งแก้ใบงานด้วย Prompt ผ่าน Gemini (พิมพ์สั่งเป็นภาษาไทยหรืออังกฤษ)", expanded=True):
+            st.caption(
+                'ตัวอย่างคำสั่ง: "เปลี่ยนโจทย์บวกทั้งหมดเป็นโจทย์ลบหลักเดียว" • '
+                '"เปลี่ยนสีกรอบเป็น #2563EB" • "ขยับช่องคำตอบไปทางขวาอีก 20"'
             )
-            c_run1, c_run2 = st.columns([2, 1])
-            with c_run1:
-                if st.button("▶️ รันโค้ดและอัปเดตใบงานทันที", type="primary", use_container_width=True):
-                    updated_base, status_msg = apply_editable_code_to_template(
-                        base_tpl,
-                        edited_code_str,
-                        img_choices,
+            ai_edit_prompt = st.text_area(
+                "พิมพ์สิ่งที่ต้องการให้ Gemini แก้ไขบนใบงานนี้",
+                placeholder="เช่น เปลี่ยนโจทย์ทั้งหมดเป็นการลบเลขหลักเดียว หรือ เปลี่ยนหัวข้อเป็น Subtraction Practice",
+                height=85,
+                key="gemini_prompt_editor_input",
+            )
+            if st.button("🪄 ให้ Gemini แก้ไขตามคำสั่งทันที", type="primary", use_container_width=True):
+                with st.spinner("กำลังให้ Gemini ปรับโครงสร้างใบงานตามคำสั่ง..."):
+                    ai_updated_tpl, ai_msg = edit_worksheet_with_gemini_prompt(
+                        page=cloned_pages[0],
+                        instruction_prompt=ai_edit_prompt,
+                        api_key=active_gemini_key,
+                        preferred_model=gemini_model_choice,
+                        available_image_names=list(img_choices.keys()),
                     )
-                    st.session_state["cloned_base_tpl"] = updated_base
-                    st.session_state["cloned_pages"] = [updated_base]
-                    st.session_state["cloned_code_text"] = template_to_editable_code(updated_base)
-                    st.success(status_msg)
-                    st.rerun()
-            with c_run2:
-                if st.button("🔄 ซิงก์โค้ดจากชิ้นส่วนปัจจุบัน", use_container_width=True):
-                    st.session_state["cloned_code_text"] = template_to_editable_code(cloned_pages[0])
+                    st.session_state["cloned_base_tpl"] = ai_updated_tpl
+                    st.session_state["cloned_pages"] = [ai_updated_tpl]
+                    st.session_state["cloned_code_text"] = template_to_editable_code(ai_updated_tpl)
+                    st.session_state["live_edit_sync_ver"] = int(st.session_state.get("live_edit_sync_ver", 0)) + 1
+                    st.info(ai_msg)
                     st.rerun()
 
         sel_pg_num = st.number_input(
@@ -437,9 +454,9 @@ if work_mode.startswith("1."):
 
         sync_ver = int(st.session_state.get("live_edit_sync_ver", 0))
 
-        with st.expander("⚡ แก้ไขแบบเรียลไทม์ (ตำแหน่งพิกัด x,y,w,h + ข้อความ/ตัวเลข + รูปภาพ)", expanded=True):
+        with st.expander("✋ แก้ไขแบบแมนนวลเข้าใจง่าย (เห็นผลทันที)", expanded=True):
             chosen_el_idx = st.selectbox(
-                "เลือกชิ้นส่วนบนหน้า",
+                "เลือกชิ้นส่วนที่ต้องการแก้",
                 el_options,
                 format_func=_fmt_el,
                 key=f"chosen_el_idx_{pg_idx}",
@@ -457,7 +474,11 @@ if work_mode.startswith("1."):
                 st.session_state["rt_el_y"] = float(cur_el.y)
                 st.session_state["rt_el_w"] = float(cur_el.w)
                 st.session_state["rt_el_h"] = float(cur_el.h)
-                cur_k = cur_el.src[0] if (cur_el.src and cur_el.src[0] in img_choices) else next(iter(img_choices.keys()))
+                cur_k = (
+                    cur_el.src[0]
+                    if (cur_el.src and cur_el.src[0] in img_choices)
+                    else next(iter(img_choices.keys()))
+                )
                 st.session_state["rt_el_img"] = cur_k
 
             def _push_live_change():
@@ -484,36 +505,37 @@ if work_mode.startswith("1."):
                     st.session_state["cloned_base_tpl"] = updated_p
                     st.session_state["cloned_code_text"] = template_to_editable_code(updated_p)
 
-            g1, g2, g3, g4 = st.columns(4)
-            with g1:
-                st.number_input("พิกัด X (0-1000)", min_value=0.0, max_value=1000.0, step=2.0, key="rt_el_x", on_change=_push_live_change)
-            with g2:
-                st.number_input("พิกัด Y (0-1000)", min_value=0.0, max_value=1000.0, step=2.0, key="rt_el_y", on_change=_push_live_change)
-            with g3:
-                st.number_input("ความกว้าง W", min_value=4.0, max_value=1000.0, step=2.0, key="rt_el_w", on_change=_push_live_change)
-            with g4:
-                st.number_input("ความสูง H", min_value=4.0, max_value=1000.0, step=2.0, key="rt_el_h", on_change=_push_live_change)
-
             c_ed1, c_ed2, c_ed3 = st.columns(3)
             with c_ed1:
+                st.text_input("ข้อความ / โจทย์ / ตัวเลข", key="rt_el_text", on_change=_push_live_change)
+                st.number_input("ค่าตัวเลข", min_value=-50, max_value=100, key="rt_el_num", on_change=_push_live_change)
+            with c_ed2:
+                st.number_input("ขนาดตัวอักษร", min_value=7.0, max_value=42.0, step=0.5, key="rt_el_fsize", on_change=_push_live_change)
                 st.selectbox(
-                    "ชนิดชิ้นส่วน",
+                    "ประเภทชิ้นส่วน",
                     ["text", "number", "box", "answer_box", "line", "image", "image_group"],
                     key="rt_el_type",
                     on_change=_push_live_change,
                 )
-                st.text_input("ข้อความ / โจทย์ / ตัวเลข", key="rt_el_text", on_change=_push_live_change)
-            with c_ed2:
-                st.number_input("ค่าตัวเลข (Number)", min_value=-50, max_value=100, key="rt_el_num", on_change=_push_live_change)
-                st.number_input("ขนาดฟอนต์", min_value=7.0, max_value=42.0, step=0.5, key="rt_el_fsize", on_change=_push_live_change)
             with c_ed3:
                 st.selectbox(
-                    "รูปภาพ (จากหมวดที่เลือก)",
+                    "เลือกรูปภาพ (จากหมวดที่เลือก)",
                     list(img_choices.keys()),
                     key="rt_el_img",
                     on_change=_push_live_change,
                 )
-                st.number_input("จำนวนรูปในกลุ่ม (Count)", min_value=1, max_value=25, key="rt_el_cnt", on_change=_push_live_change)
+                st.number_input("จำนวนรูปในกลุ่ม", min_value=1, max_value=25, key="rt_el_cnt", on_change=_push_live_change)
+
+            st.caption("ขยับตำแหน่งและขนาดชิ้นส่วน (0–1000)")
+            g1, g2, g3, g4 = st.columns(4)
+            with g1:
+                st.number_input("ซ้าย-ขวา (X)", min_value=0.0, max_value=1000.0, step=5.0, key="rt_el_x", on_change=_push_live_change)
+            with g2:
+                st.number_input("บน-ล่าง (Y)", min_value=0.0, max_value=1000.0, step=5.0, key="rt_el_y", on_change=_push_live_change)
+            with g3:
+                st.number_input("ความกว้าง", min_value=4.0, max_value=1000.0, step=5.0, key="rt_el_w", on_change=_push_live_change)
+            with g4:
+                st.number_input("ความสูง", min_value=4.0, max_value=1000.0, step=5.0, key="rt_el_h", on_change=_push_live_change)
 
             b_add, b_del = st.columns(2)
             with b_add:
@@ -544,6 +566,32 @@ if work_mode.startswith("1."):
                     p_cur.elements.pop(int(chosen_el_idx))
                     st.session_state["cloned_pages"][pg_idx] = p_cur
                     st.session_state["live_edit_sync_ver"] = sync_ver + 1
+                    st.rerun()
+
+        with st.expander("💻 โค้ดโครงสร้างใบงานขั้นสูง (JSON)", expanded=False):
+            st.caption(f"ชื่อรูปในหมวดที่เลือก ({len(img_choices)} รูป): {', '.join(list(img_choices.keys())[:25])}")
+            edited_code_str = st.text_area(
+                "แก้ไขโค้ดโครงสร้างใบงาน (JSON)",
+                value=st.session_state["cloned_code_text"],
+                height=240,
+                key="cloned_code_editor_widget",
+            )
+            c_run1, c_run2 = st.columns([2, 1])
+            with c_run1:
+                if st.button("▶️ รันโค้ดและอัปเดตใบงานทันที", type="primary", use_container_width=True):
+                    updated_base, status_msg = apply_editable_code_to_template(
+                        base_tpl,
+                        edited_code_str,
+                        img_choices,
+                    )
+                    st.session_state["cloned_base_tpl"] = updated_base
+                    st.session_state["cloned_pages"] = [updated_base]
+                    st.session_state["cloned_code_text"] = template_to_editable_code(updated_base)
+                    st.success(status_msg)
+                    st.rerun()
+            with c_run2:
+                if st.button("🔄 ซิงก์โค้ดจากชิ้นส่วนปัจจุบัน", use_container_width=True):
+                    st.session_state["cloned_code_text"] = template_to_editable_code(cloned_pages[0])
                     st.rerun()
 
         first_pdf = render_cloned_pdf(
