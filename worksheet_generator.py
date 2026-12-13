@@ -30,7 +30,7 @@ GRADE_LEVELS = {
 
 
 def _build_30_topics_for_grade(grade_tag: str) -> dict[str, tuple[str, str, str]]:
-    """Return 30 distinct math topics (title, instruction, format_kind) for a given grade."""
+    """Return 30 age-appropriate math topics (title, instruction, format_kind) for a given grade."""
     if grade_tag == "Pre-K":
         specs = [
             ("Count Objects 1–5", "Count the pictures in each box and write the number.", "count_box"),
@@ -46,18 +46,18 @@ def _build_30_topics_for_grade(grade_tag: str) -> dict[str, tuple[str, str, str]
             ("One More Object", "Add 1 to the starting number and write the answer in the box.", "step_one_more"),
             ("One Less Object", "Subtract 1 from the starting number and write the answer in the box.", "step_one_less"),
             ("Same Number Pairs", "Compare both sides and write = when equal or > / <.", "compare_sym"),
-            ("Number Line Hop +1", "Start at the shown number and hop forward by the given step.", "num_step_add"),
-            ("Number Line Hop -1", "Start at the shown number and hop backward by the given step.", "num_step_sub"),
+            ("Count & Add 1 More", "Add 1 to the number and write the answer in the box.", "step_one_more"),
+            ("Count & Take 1 Away", "Subtract 1 from the number and write the answer in the box.", "step_one_less"),
             ("Picture Value Key (1–3)", "Use the picture values at the top to solve each box.", "value_grid"),
-            ("Missing Number Before", "Write the missing number that comes before in the box.", "missing_before"),
-            ("Missing Number After", "Write the missing number that comes after in the box.", "missing_after"),
+            ("Missing Number Before", "Write the number that comes right before in the box.", "missing_before"),
+            ("Missing Number After", "Write the number that comes right after in the box.", "missing_after"),
             ("Shape & Picture Pairs", "Match each picture group on the left to its matching set on the right.", "match_pair"),
             ("Sort More vs. Less", "Compare Left and Right sets and write > or <.", "compare_sym"),
             ("Count & Circle Next", "Follow the repeating picture order and circle A, B, or C.", "pattern_abc"),
             ("Put Together Sets", "Add the two small picture groups and write the total.", "add_row"),
             ("Left Over Objects", "Subtract the second group from the first and write what remains.", "sub_row"),
             ("Double the Small Group", "Add the picture group to itself and write the total.", "double_add"),
-            ("Compare to 3 Benchmark", "Compare Left and Right groups and write >, <, or =.", "compare_sym"),
+            ("Compare Small Groups", "Compare Left and Right groups and write >, <, or =.", "compare_sym"),
             ("Complete the Sequence", "Look at the pattern and circle the picture choice (A, B, or C).", "pattern_abc"),
             ("Count by 1s Grid", "Count the pictures in each grid box and write the count.", "count_box"),
             ("Match Quantities", "Draw a line from each left picture set to its matching number.", "match_num"),
@@ -77,14 +77,14 @@ def _build_30_topics_for_grade(grade_tag: str) -> dict[str, tuple[str, str, str]
             ("Picture Value Grid", "Use the picture values at the top to solve each box.", "value_grid"),
             ("Make 5 / Make 10 Sums", "Add both picture groups together and write the sum.", "add_row"),
             ("Take Apart Within 10", "Start with the first group, take away the second, and write what is left.", "sub_row"),
-            ("Number Before & After", "Write the missing number that comes after in the box.", "missing_after"),
-            ("Number Before Check", "Write the missing number that comes before in the box.", "missing_before"),
+            ("Number After Check", "Write the number that comes right after in the box.", "missing_after"),
+            ("Number Before Check", "Write the number that comes right before in the box.", "missing_before"),
             ("Count & Compare Sets", "Compare Left and Right groups and write >, <, or =.", "compare_sym"),
-            ("Forward Hop Addition", "Start at the first number and add the second number.", "num_step_add"),
-            ("Backward Hop Subtraction", "Start at the first number and subtract the second number.", "num_step_sub"),
+            ("Simple Addition Within 10", "Add the two numbers and write the sum in the box.", "num_step_add"),
+            ("Simple Subtraction Within 10", "Subtract the second number from the first and write the answer in the box.", "num_step_sub"),
             ("Doubles Within 10", "Add the picture group to itself and write the sum.", "double_add"),
-            ("1 More Than Group", "Add 1 to the number and write the answer in the box.", "step_one_more"),
-            ("1 Less Than Group", "Subtract 1 from the number and write the answer in the box.", "step_one_less"),
+            ("1 More Than Number", "Add 1 to the number and write the answer in the box.", "step_one_more"),
+            ("1 Less Than Number", "Subtract 1 from the number and write the answer in the box.", "step_one_less"),
             ("Matching Sets to Digits", "Draw a line from each group on the left to its matching number.", "match_num"),
             ("Which Group Has More?", "Compare the two groups and write the greater number.", "pick_max"),
             ("Which Group Has Fewer?", "Compare the two groups and write the smaller number.", "pick_min"),
@@ -111,12 +111,12 @@ def _build_30_topics_for_grade(grade_tag: str) -> dict[str, tuple[str, str, str]
             ("Missing Addend", "Write the missing number in the box needed to complete the sum.", "missing_add_part"),
             ("Missing Subtrahend", "Write the missing number in the box subtracted to get the result.", "missing_sub_part"),
             ("Doubles & Near Doubles", "Add the two groups together and write the sum.", "double_add"),
-            ("Add 3 Numbers (2 Steps)", "Add the three numbers together and write the total in the box.", "triple_add"),
-            ("Number Before", "Write the missing number that comes before in the box.", "missing_before"),
-            ("Number After", "Write the missing number that comes after in the box.", "missing_after"),
+            ("Add 3 Numbers", "Add the three numbers together and write the total in the box.", "triple_add"),
+            ("Number Before", "Write the number that comes right before in the box.", "missing_before"),
+            ("Number After", "Write the number that comes right after in the box.", "missing_after"),
             ("Compare Sums vs. Counts", "Compare both sides and write >, <, or =.", "compare_sym"),
             ("Take Away & Compare", "Start with the first group, take away the second, and write what is left.", "sub_row"),
-            ("Skip Count by 2s Step", "Count by 2s and write the missing number in the box.", "skip_count_2"),
+            ("Skip Count by 2s", "Count by 2s and write the missing number in the box.", "skip_count_2"),
             ("Even or Odd Check", "Write EVEN or ODD in the box for each number.", "even_odd"),
             ("Fact Family Addition", "Add both picture groups together and write the sum.", "add_row"),
             ("Fact Family Subtraction", "Start with the first group, take away the second, and write what is left.", "sub_row"),
@@ -127,7 +127,7 @@ def _build_30_topics_for_grade(grade_tag: str) -> dict[str, tuple[str, str, str]
             ("Add Within 15 Grid", "Add both picture groups together and write the sum.", "add_row"),
             ("Subtract Within 15 Grid", "Start with the first group, take away the second, and write what is left.", "sub_row"),
             ("Match Quantities to Values", "Draw a line from each group on the left to its matching number.", "match_num"),
-            ("Number Step +2 / -2", "Solve the step problem and write the answer in the box.", "num_step_add"),
+            ("Addition Facts Within 15", "Add the two numbers and write the sum in the box.", "num_step_add"),
             ("Grade 1 Math Mixed Practice", "Count the pictures in each box and write the number.", "count_box"),
         ]
     elif grade_tag == "Grade 2":
@@ -148,8 +148,8 @@ def _build_30_topics_for_grade(grade_tag: str) -> dict[str, tuple[str, str, str]
             ("Skip Counting by 5s", "Complete the skip-counting by 5s in the box.", "skip_count_5"),
             ("Even & Odd Numbers", "Write EVEN or ODD in the box for each number.", "even_odd"),
             ("Two-Step Add & Subtract", "Add the first two numbers, subtract the third, and write the answer.", "add_sub_mix"),
-            ("Number Before", "Write the missing number that comes before in the box.", "missing_before"),
-            ("Number After", "Write the missing number that comes after in the box.", "missing_after"),
+            ("Number Before", "Write the number that comes right before in the box.", "missing_before"),
+            ("Number After", "Write the number that comes right after in the box.", "missing_after"),
             ("Doubles Facts Within 20", "Add the group to itself and write the sum.", "double_add"),
             ("Greater of Two Sets", "Compare both groups and write the greater number.", "pick_max"),
             ("Smaller of Two Sets", "Compare both groups and write the smaller number.", "pick_min"),
@@ -159,7 +159,7 @@ def _build_30_topics_for_grade(grade_tag: str) -> dict[str, tuple[str, str, str]
             ("Picture Value Algebra", "Use the picture values at the top to solve each box.", "value_grid"),
             ("Three-Number Addition", "Add the three numbers together and write the sum in the box.", "triple_add"),
             ("Match Sets to Totals", "Draw a line from each left group to its matching number.", "match_num"),
-            ("Mental Math +5 / -5", "Solve the problem and write the answer in the box.", "num_step_add"),
+            ("Addition & Subtraction Within 20", "Solve the problem and write the answer in the box.", "num_step_add"),
             ("Subtraction Practice to 20", "Start with the first group, take away the second, and write what is left.", "sub_row"),
             ("Grade 2 Math Mixed Review", "Count the pictures in each box and write the number.", "count_box"),
         ]
@@ -175,7 +175,7 @@ def _build_30_topics_for_grade(grade_tag: str) -> dict[str, tuple[str, str, str]
             ("Pattern Rules (A, B, C)", "Look at the pattern and circle the picture choice (A, B, or C) that comes next.", "pattern_abc"),
             ("Picture Value Grid", "Use the picture values at the top to solve each box.", "value_grid"),
             ("Equal Groups Multiplication", "Multiply the equal groups and write the total in the box.", "mul_groups"),
-            ("Missing Factor / Addend", "Write the missing number in the box to complete the equation.", "missing_add_part"),
+            ("Missing Addend", "Write the missing number in the box to complete the addition.", "missing_add_part"),
             ("Missing Number Subtraction", "Write the missing number in the box for the subtraction problem.", "missing_sub_part"),
             ("Skip Count by 2s", "Write the next number in the skip-by-2s sequence in the box.", "skip_count_2"),
             ("Skip Count by 5s", "Write the next number in the skip-by-5s sequence in the box.", "skip_count_5"),
@@ -183,13 +183,13 @@ def _build_30_topics_for_grade(grade_tag: str) -> dict[str, tuple[str, str, str]
             ("Even or Odd Numbers", "Write EVEN or ODD in the box for each number.", "even_odd"),
             ("Two-Step Operations (+ / -)", "Add the first two numbers, subtract the third, and write the answer.", "add_sub_mix"),
             ("Three-Term Addition", "Add all three numbers and write the total sum in the box.", "triple_add"),
-            ("Doubles & Halves Check", "Add the group to itself and write the total.", "double_add"),
+            ("Doubles Check", "Add the group to itself and write the total.", "double_add"),
             ("Greater Number Challenge", "Compare both sides and write the greater number.", "pick_max"),
             ("Smaller Number Challenge", "Compare both sides and write the smaller number.", "pick_min"),
             ("Compare Values (>, <, =)", "Compare both sides and write >, <, or =.", "compare_sym"),
-            ("Array & Group Counts", "Multiply the equal groups and write the total in the box.", "mul_groups"),
-            ("Number Before", "Write the missing number that comes before in the box.", "missing_before"),
-            ("Number After", "Write the missing number that comes after in the box.", "missing_after"),
+            ("Array Multiplication", "Multiply the equal groups and write the total in the box.", "mul_groups"),
+            ("Number Before", "Write the number that comes right before in the box.", "missing_before"),
+            ("Number After", "Write the number that comes right after in the box.", "missing_after"),
             ("Picture Value Challenge", "Use the picture values at the top to solve each box.", "value_grid"),
             ("Pattern Choices (A, B, C)", "Follow the visual sequence and circle A, B, or C.", "pattern_abc"),
             ("Match Quantities to Counts", "Draw a line from each left group to its matching number.", "match_num"),
@@ -456,31 +456,33 @@ def pick_unique_sources(
     return selected
 
 
-def _number_range(cfg: WorksheetConfig) -> tuple[int, int]:
-    g = GRADE_LEVELS.get(cfg.grade_level, GRADE_LEVELS["Kindergarten (Ages 5-6)"])
+def _number_range(cfg: WorksheetConfig, grade_tag: str) -> tuple[int, int]:
+    if grade_tag == "Pre-K":
+        return (1, 5)
+    if grade_tag == "Kindergarten":
+        return (1, 10)
+    g = GRADE_LEVELS.get(cfg.grade_level, GRADE_LEVELS["Grade 1 (Ages 6-7)"])
     d = DIFFICULTY_PROFILES.get(cfg.difficulty, DIFFICULTY_PROFILES["Medium"])
     low = g["min_n"]
-    if cfg.difficulty == "Easy":
-        high = max(low + 2, int(round(g["max_n"] * d["scale"])))
-    elif cfg.difficulty == "Challenge":
-        high = max(low + 4, int(round(g["max_n"] * d["scale"])))
-    else:
-        high = max(low + 3, int(round(g["max_n"] * d["scale"])))
+    high = max(low + 4, int(round(g["max_n"] * d["scale"])))
     return low, min(25, high)
 
 
 def _row_count_for_grade_and_diff(
     cfg: WorksheetConfig,
+    grade_tag: str,
     default_even: int = 4,
     default_odd: int = 5,
     variant_index: int = 0,
     rng: random.Random | None = None,
 ) -> int:
-    grade_tag = GRADE_LEVELS.get(cfg.grade_level, GRADE_LEVELS["Kindergarten (Ages 5-6)"])["grade_tag"]
     jitter = rng.choice([-1, 0, 1]) if rng is not None else 0
     if grade_tag == "Pre-K" or cfg.difficulty == "Easy":
         base = 3 if (variant_index % 2 == 0) else 4
-        return max(3, min(5, base + jitter))
+        return max(3, min(4, base + jitter))
+    if grade_tag == "Kindergarten":
+        base = 4 if (variant_index % 2 == 0) else 5
+        return max(4, min(5, base + jitter))
     if cfg.difficulty == "Challenge" or grade_tag in ("Grade 2", "Grade 3"):
         base = 5 if (variant_index % 2 == 0) else 6
         return max(4, min(6, base + jitter))
@@ -498,43 +500,68 @@ def _build_expr_item(
     src: tuple[str, str | None],
     low: int,
     high: int,
+    grade_tag: str,
     rng: random.Random,
 ) -> dict:
-    """Build structured tokens using real drawn blank boxes (never '?')."""
-    n1 = rng.randint(low, max(low + 2, high))
-    n2 = rng.randint(1, max(2, min(8, high // 2)))
-    n3 = rng.randint(1, 4)
+    """Build age-appropriate expression items with real drawn blank boxes (never '?' and no multiplication for Pre-K/K)."""
+    cap_hi = min(10, high) if grade_tag in ("Pre-K", "Kindergarten") else high
+    n1 = rng.randint(low, max(low + 2, cap_hi))
+    n2 = rng.randint(1, max(2, min(5, cap_hi // 2)))
+    n3 = rng.randint(1, 3)
 
     if kind == "step_one_more":
-        tokens = [("txt", f"{n1} + 1 ="), ("box", "ans")]
-        ans = str(n1 + 1)
+        base_v = min(cap_hi - 1, n1) if grade_tag in ("Pre-K", "Kindergarten") else n1
+        base_v = max(1, base_v)
+        tokens = [("txt", f"{base_v} + 1 ="), ("box", "ans")]
+        ans = str(base_v + 1)
     elif kind == "step_one_less":
-        base_v = max(2, n1)
+        base_v = max(2, min(cap_hi, n1))
         tokens = [("txt", f"{base_v} - 1 ="), ("box", "ans")]
         ans = str(base_v - 1)
     elif kind == "missing_before":
-        target_n = max(2, n1)
+        target_n = max(2, min(cap_hi, n1))
         tokens = [("box", "blank"), ("txt", f",  {target_n}")]
         ans = str(target_n - 1)
     elif kind == "missing_after":
-        tokens = [("txt", f"{n1} ,"), ("box", "blank")]
-        ans = str(n1 + 1)
+        start_n = max(1, min(cap_hi - 1, n1))
+        tokens = [("txt", f"{start_n} ,"), ("box", "blank")]
+        ans = str(start_n + 1)
     elif kind == "num_step_add":
-        tokens = [("txt", f"{n1} + {n2} ="), ("box", "ans")]
-        ans = str(n1 + n2)
+        if grade_tag in ("Pre-K", "Kindergarten"):
+            a_v = rng.randint(1, 5)
+            b_v = rng.randint(1, 5)
+        else:
+            a_v, b_v = n1, n2
+        tokens = [("txt", f"{a_v} + {b_v} ="), ("box", "ans")]
+        ans = str(a_v + b_v)
     elif kind == "num_step_sub":
-        hi_v = max(n1, n2 + 1)
-        tokens = [("txt", f"{hi_v} - {n2} ="), ("box", "ans")]
-        ans = str(hi_v - n2)
+        if grade_tag in ("Pre-K", "Kindergarten"):
+            hi_v = rng.randint(3, 10)
+            sub_v = rng.randint(1, hi_v - 1)
+        else:
+            hi_v = max(n1, n2 + 1)
+            sub_v = n2
+        tokens = [("txt", f"{hi_v} - {sub_v} ="), ("box", "ans")]
+        ans = str(hi_v - sub_v)
     elif kind == "missing_add_part":
-        total_v = n1 + n2
-        tokens = [("txt", f"{n1} +"), ("box", "blank"), ("txt", f"= {total_v}")]
-        ans = str(n2)
+        if grade_tag in ("Pre-K", "Kindergarten"):
+            part_a = rng.randint(1, 7)
+            part_b = rng.randint(1, 10 - part_a)
+        else:
+            part_a, part_b = n1, n2
+        total_v = part_a + part_b
+        tokens = [("txt", f"{part_a} +"), ("box", "blank"), ("txt", f"= {total_v}")]
+        ans = str(part_b)
     elif kind == "missing_sub_part":
-        hi_v = max(n1 + n2, n2 + 2)
-        rem_v = hi_v - n2
+        if grade_tag in ("Pre-K", "Kindergarten"):
+            hi_v = rng.randint(3, 10)
+            sub_v = rng.randint(1, hi_v - 1)
+        else:
+            hi_v = max(n1 + n2, n2 + 2)
+            sub_v = n2
+        rem_v = hi_v - sub_v
         tokens = [("txt", f"{hi_v} -"), ("box", "blank"), ("txt", f"= {rem_v}")]
-        ans = str(n2)
+        ans = str(sub_v)
     elif kind == "triple_add":
         tokens = [("txt", f"{n1} + {n2} + {n3} ="), ("box", "ans")]
         ans = str(n1 + n2 + n3)
@@ -593,7 +620,7 @@ def generate_single_page_data(
 
     accent, tint = PALETTES[rng.randrange(len(PALETTES))]
     badge = pick_unique_sources(1, rng, pool)[0]
-    low, high = _number_range(cfg)
+    low, high = _number_range(cfg, grade_tag)
     layout_id = rng.randint(0, 9999)
 
     title_variants = [
@@ -617,12 +644,12 @@ def generate_single_page_data(
     )
 
     if kind == "count_box":
-        if cfg.difficulty == "Easy":
-            grid_shapes = [(2, 2), (2, 3), (1, 4)]
-        elif cfg.difficulty == "Challenge":
-            grid_shapes = [(3, 3), (3, 4), (4, 3)]
-        else:
+        if grade_tag == "Pre-K" or cfg.difficulty == "Easy":
+            grid_shapes = [(2, 2), (1, 4)]
+        elif grade_tag == "Kindergarten":
             grid_shapes = [(2, 2), (2, 3), (3, 2)]
+        else:
+            grid_shapes = [(2, 3), (3, 3), (3, 4)]
         rows, cols = rng.choice(grid_shapes)
         n = rows * cols
         srcs = pick_unique_sources(n, rng, pool)
@@ -638,7 +665,7 @@ def generate_single_page_data(
             page.items.append({"idx": i + 1, "src": srcs[i], "count": cnt, "answer": str(cnt)})
 
     elif kind == "compare_sym":
-        rows = _row_count_for_grade_and_diff(cfg, default_even=4, default_odd=5, variant_index=variant_index, rng=rng)
+        rows = _row_count_for_grade_and_diff(cfg, grade_tag, default_even=4, default_odd=5, variant_index=variant_index, rng=rng)
         srcs = pick_unique_sources(rows * 2, rng, pool)
         for i in range(rows):
             ln = rng.randint(low, high)
@@ -656,9 +683,9 @@ def generate_single_page_data(
             })
 
     elif kind == "match_num":
-        rows = _row_count_for_grade_and_diff(cfg, default_even=4, default_odd=5, variant_index=variant_index, rng=rng)
+        rows = _row_count_for_grade_and_diff(cfg, grade_tag, default_even=4, default_odd=5, variant_index=variant_index, rng=rng)
         srcs = pick_unique_sources(rows, rng, pool)
-        pool_nums = list(range(low, max(high, low + rows + 3) + 1))
+        pool_nums = list(range(low, max(high, low + rows + 2) + 1))
         true_nums = rng.sample(pool_nums, min(rows, len(pool_nums)))
         right_nums = list(true_nums)
         while len(right_nums) > 1 and right_nums == true_nums:
@@ -673,15 +700,14 @@ def generate_single_page_data(
             })
 
     elif kind in ("pick_max", "pick_min"):
-        rows = _row_count_for_grade_and_diff(cfg, default_even=4, default_odd=5, variant_index=variant_index, rng=rng)
+        rows = _row_count_for_grade_and_diff(cfg, grade_tag, default_even=4, default_odd=5, variant_index=variant_index, rng=rng)
         srcs = pick_unique_sources(rows * 2, rng, pool)
         for i in range(rows):
-            a, b = rng.sample(range(low, max(high, low + 5) + 1), 2)
-            row_ask_max = (kind == "pick_max") if rng.random() < 0.65 else (kind != "pick_max")
-            ans = max(a, b) if row_ask_max else min(a, b)
+            a, b = rng.sample(range(low, max(high, low + 4) + 1), 2)
+            ans = max(a, b) if kind == "pick_max" else min(a, b)
             page.items.append({
                 "idx": i + 1,
-                "ask_max": row_ask_max,
+                "ask_max": kind == "pick_max",
                 "left_src": srcs[2 * i],
                 "right_src": srcs[2 * i + 1],
                 "left_n": a,
@@ -690,20 +716,12 @@ def generate_single_page_data(
             })
 
     elif kind in ("add_row", "sub_row", "double_add"):
-        g = GRADE_LEVELS.get(cfg.grade_level, GRADE_LEVELS["Kindergarten (Ages 5-6)"])
-        d = DIFFICULTY_PROFILES.get(cfg.difficulty, DIFFICULTY_PROFILES["Medium"])
-        max_sum = min(25, max(4, int(round(g["max_add"] * d["scale"]))))
-        rows = _row_count_for_grade_and_diff(cfg, default_even=4, default_odd=5, variant_index=variant_index, rng=rng)
+        max_sum = 5 if grade_tag == "Pre-K" else (10 if grade_tag == "Kindergarten" else min(25, GRADE_LEVELS[cfg.grade_level]["max_add"]))
+        rows = _row_count_for_grade_and_diff(cfg, grade_tag, default_even=4, default_odd=5, variant_index=variant_index, rng=rng)
         srcs = pick_unique_sources(rows * 2, rng, pool)
         for i in range(rows):
-            row_kind = kind
-            if secondary_topics and rng.random() < 0.35:
-                cand_k = TOPICS[rng.choice(secondary_topics)][2]
-                if cand_k in ("add_row", "sub_row", "double_add"):
-                    row_kind = cand_k
-
-            if row_kind == "sub_row":
-                total = rng.randint(max(3, low + 1), max(4, high))
+            if kind == "sub_row":
+                total = rng.randint(2, max_sum)
                 take = rng.randint(1, max(1, total - 1))
                 page.items.append({
                     "idx": i + 1,
@@ -715,8 +733,8 @@ def generate_single_page_data(
                     "right_n": take,
                     "answer": str(total - take),
                 })
-            elif row_kind == "double_add":
-                half_cap = max(2, min(12, high // 2))
+            elif kind == "double_add":
+                half_cap = max(2, max_sum // 2)
                 a = rng.randint(1, half_cap)
                 page.items.append({
                     "idx": i + 1,
@@ -729,8 +747,8 @@ def generate_single_page_data(
                     "answer": str(a * 2),
                 })
             else:
-                a = rng.randint(1, max(2, max_sum // 2))
-                b = rng.randint(1, max(2, max_sum - a))
+                a = rng.randint(1, max(1, max_sum - 1))
+                b = rng.randint(1, max(1, max_sum - a))
                 page.items.append({
                     "idx": i + 1,
                     "op_sym": "+",
@@ -743,12 +761,12 @@ def generate_single_page_data(
                 })
 
     elif kind == "pattern_abc":
-        rows = _row_count_for_grade_and_diff(cfg, default_even=4, default_odd=5, variant_index=variant_index, rng=rng)
+        rows = _row_count_for_grade_and_diff(cfg, grade_tag, default_even=4, default_odd=5, variant_index=variant_index, rng=rng)
         srcs = pick_unique_sources(rows * 3, rng, pool)
         labels = ["A", "B", "C"]
         for i in range(rows):
             a, b, c_dist = srcs[3 * i], srcs[3 * i + 1], srcs[3 * i + 2]
-            ptype = rng.randrange(3) if cfg.difficulty != "Easy" else rng.randrange(2)
+            ptype = rng.randrange(3) if grade_tag not in ("Pre-K", "Kindergarten") else rng.randrange(2)
             if ptype == 0:
                 seq, correct = [a, b, a, b], a
             elif ptype == 1:
@@ -768,14 +786,14 @@ def generate_single_page_data(
 
     elif kind == "value_grid":
         srcs = pick_unique_sources(3, rng, pool)
-        max_val = 5 if cfg.difficulty == "Easy" else (10 if cfg.difficulty == "Challenge" else 7)
+        max_val = 3 if grade_tag == "Pre-K" else (6 if grade_tag == "Kindergarten" else 9)
         vals = rng.sample(range(1, max(4, max_val + 1)), 3)
         legend = [{"src": srcs[k], "val": vals[k]} for k in range(3)]
         page.extra = {"legend": legend}
-        num_q = 4 if cfg.difficulty == "Easy" else 6
+        num_q = 4 if grade_tag == "Pre-K" else 6
         for idx in range(num_q):
             l1, l2 = rng.sample(legend, 2)
-            is_add = True if cfg.difficulty == "Easy" else rng.choice([True, False])
+            is_add = True if grade_tag == "Pre-K" else rng.choice([True, False])
             if not is_add and l1["val"] < l2["val"]:
                 l1, l2 = l2, l1
             ans = (l1["val"] + l2["val"]) if is_add else (l1["val"] - l2["val"])
@@ -788,7 +806,7 @@ def generate_single_page_data(
             })
 
     elif kind == "match_pair":
-        rows = _row_count_for_grade_and_diff(cfg, default_even=4, default_odd=5, variant_index=variant_index, rng=rng)
+        rows = _row_count_for_grade_and_diff(cfg, grade_tag, default_even=4, default_odd=5, variant_index=variant_index, rng=rng)
         left_srcs = pick_unique_sources(rows, rng, pool)
         right_srcs = list(left_srcs)
         while len(right_srcs) > 1 and right_srcs == left_srcs:
@@ -804,17 +822,10 @@ def generate_single_page_data(
             })
 
     else:
-        rows = 8 if cfg.difficulty == "Challenge" else 6
+        rows = 6
         srcs = pick_unique_sources(rows, rng, pool)
-        expr_pool = [kind]
-        if secondary_topics:
-            for st_key in secondary_topics:
-                st_kind = TOPICS[st_key][2]
-                if st_kind not in ("count_box", "compare_sym", "match_num", "pick_max", "pick_min", "pattern_abc", "value_grid", "match_pair"):
-                    expr_pool.append(st_kind)
         for i in range(rows):
-            row_kind = rng.choice(expr_pool) if len(expr_pool) > 1 else kind
-            page.items.append(_build_expr_item(row_kind, i + 1, srcs[i], low, high, rng))
+            page.items.append(_build_expr_item(kind, i + 1, srcs[i], low, high, grade_tag, rng))
 
     return page
 
@@ -893,13 +904,8 @@ def rebind_page_to_categories(
         labels = ["A", "B", "C"]
         for idx, it in enumerate(updated.items):
             a, b, c_dist = srcs[3 * idx], srcs[3 * idx + 1], srcs[3 * idx + 2]
-            ptype = idx % 3
-            if ptype == 0:
-                seq, correct = [a, b, a, b], a
-            elif ptype == 1:
-                seq, correct = [a, a, b, a], a
-            else:
-                seq, correct = [a, b, b, a], b
+            ptype = idx % 2
+            seq, correct = ([a, b, a, b], a) if ptype == 0 else ([a, a, b, a], a)
             choices = [a, b, c_dist]
             rng.shuffle(choices)
             c_idx = choices.index(correct)
@@ -1067,8 +1073,8 @@ def draw_animal_image(c: canvas.Canvas, src: tuple[str, str | None], x: float, y
         if iw <= 0 or ih <= 0:
             draw_fallback_animal(c, x, y, w, h)
             return
-        pad_x = max(1.0, w * 0.03)
-        pad_y = max(1.0, h * 0.03)
+        pad_x = max(1.0, w * 0.04)
+        pad_y = max(1.0, h * 0.04)
         avail_w = max(2.0, w - 2 * pad_x)
         avail_h = max(2.0, h - 2 * pad_y)
         scale = min(avail_w / iw, avail_h / ih)
@@ -1339,9 +1345,9 @@ def render_page_items(
             draw_animal_cluster(
                 c,
                 item["src"],
-                cx + 5,
+                cx + 6,
                 img_bot,
-                cw - 10,
+                cw - 12,
                 img_h,
                 item["count"],
                 jitter_seed=page.layout_id + idx,
@@ -1360,17 +1366,17 @@ def render_page_items(
             c.setLineWidth(1.3)
             c.roundRect(x, ry, w, rh, radius=9, stroke=1, fill=1)
 
-            box_sz = min(40.0, rh * 0.40)
+            box_sz = min(38.0, rh * 0.38)
             mid_x = x + w / 2.0 - box_sz / 2.0
             mid_y = ry + (rh - box_sz) / 2.0 - 2.0
             draw_answer_box(c, mid_x, mid_y, box_sz, box_sz, accent, "> / < / =", overlay_answer=item["answer"] if is_answer_overlay else None)
 
-            left_x = x + 6
-            left_w = max(24.0, (mid_x - 6) - left_x)
-            right_x = mid_x + box_sz + 6
-            right_w = max(24.0, (x + w - 6) - right_x)
-            inner_y = ry + 4
-            inner_h = max(18.0, rh - 8)
+            left_x = x + 8
+            left_w = max(24.0, (mid_x - 8) - left_x)
+            right_x = mid_x + box_sz + 8
+            right_w = max(24.0, (x + w - 8) - right_x)
+            inner_y = ry + 6
+            inner_h = max(18.0, rh - 12)
             draw_animal_cluster(c, item["left_src"], left_x, inner_y, left_w, inner_h, item["left_n"], jitter_seed=page.layout_id + idx * 2)
             draw_animal_cluster(c, item["right_src"], right_x, inner_y, right_w, inner_h, item["right_n"], jitter_seed=page.layout_id + idx * 2 + 1)
             c.restoreState()
@@ -1390,7 +1396,7 @@ def render_page_items(
             c.setFillColor(colors.white if idx % 2 == 0 else tint)
             c.setLineWidth(1.2)
             c.roundRect(x, ry, left_w, rh, radius=8, stroke=1, fill=1)
-            draw_animal_cluster(c, item["src"], x + 5, ry + 4, left_w - 10, max(18.0, rh - 8), item["count"], jitter_seed=page.layout_id + idx)
+            draw_animal_cluster(c, item["src"], x + 6, ry + 5, left_w - 12, max(18.0, rh - 10), item["count"], jitter_seed=page.layout_id + idx)
 
             rx = x + w - right_w
             ny = ry + (rh - num_box_h) / 2.0
@@ -1438,14 +1444,14 @@ def render_page_items(
             draw_answer_box(c, ans_bx, ans_by, ans_bw, ans_bh, accent, "Answer", overlay_answer=item["answer"] if is_answer_overlay else None)
 
             prompt_h = 13.0
-            img_bot = ry + prompt_h + 3.0
-            img_top = ry + rh - 4.0
+            img_bot = ry + prompt_h + 4.0
+            img_top = ry + rh - 5.0
             img_h = max(16.0, img_top - img_bot)
-            groups_w = max(40.0, (ans_bx - 10) - (x + 8))
-            half_w = (groups_w - 10) / 2.0
+            groups_w = max(40.0, (ans_bx - 12) - (x + 8))
+            half_w = (groups_w - 12) / 2.0
 
             draw_animal_cluster(c, item["left_src"], x + 8, img_bot, half_w, img_h, item["left_n"], jitter_seed=page.layout_id + idx * 2)
-            draw_animal_cluster(c, item["right_src"], x + 8 + half_w + 10, img_bot, half_w, img_h, item["right_n"], jitter_seed=page.layout_id + idx * 2 + 1)
+            draw_animal_cluster(c, item["right_src"], x + 8 + half_w + 12, img_bot, half_w, img_h, item["right_n"], jitter_seed=page.layout_id + idx * 2 + 1)
 
             ask_max = item.get("ask_max", page.extra.get("ask_max", kind == "pick_max"))
             c.setFillColor(accent)
@@ -1483,12 +1489,12 @@ def render_page_items(
             c.drawCentredString(ans_x - 13, ry + rh / 2.0 - 6, "=")
 
             usable_w = max(40.0, (ans_x - 24) - (x + 8))
-            part_w = max(18.0, (usable_w - 20) / 2.0)
-            inner_y = ry + 4
-            inner_h = max(18.0, rh - 8)
+            part_w = max(18.0, (usable_w - 22) / 2.0)
+            inner_y = ry + 6
+            inner_h = max(18.0, rh - 12)
             draw_animal_cluster(c, item["left_src"], x + 8, inner_y, part_w, inner_h, item["left_n"], jitter_seed=page.layout_id + idx * 2)
-            c.drawCentredString(x + 8 + part_w + 10, ry + rh / 2.0 - 6, op_sym)
-            draw_animal_cluster(c, item["right_src"], x + 8 + part_w + 20, inner_y, part_w, inner_h, item["right_n"], jitter_seed=page.layout_id + idx * 2 + 1)
+            c.drawCentredString(x + 8 + part_w + 11, ry + rh / 2.0 - 6, op_sym)
+            draw_animal_cluster(c, item["right_src"], x + 8 + part_w + 22, inner_y, part_w, inner_h, item["right_n"], jitter_seed=page.layout_id + idx * 2 + 1)
             c.restoreState()
 
     elif kind == "pattern_abc":
@@ -1601,11 +1607,11 @@ def render_page_items(
             c.setFillColor(colors.white if idx % 2 == 0 else tint)
             c.setLineWidth(1.2)
             c.roundRect(x, ry, side_w, rh, radius=8, stroke=1, fill=1)
-            draw_animal_image(c, item["src"], x + 5, ry + 4, side_w - 10, max(18.0, rh - 8))
+            draw_animal_image(c, item["src"], x + 6, ry + 5, side_w - 12, max(18.0, rh - 10))
 
             rx = x + w - side_w
             c.roundRect(rx, ry, side_w, rh, radius=8, stroke=1, fill=1)
-            draw_animal_image(c, right_srcs[idx], rx + 5, ry + 4, side_w - 10, max(18.0, rh - 8))
+            draw_animal_image(c, right_srcs[idx], rx + 6, ry + 5, side_w - 12, max(18.0, rh - 10))
 
             left_dot_x = x + side_w + 13
             left_dot_y = ry + rh / 2.0
@@ -1650,17 +1656,17 @@ def render_page_items(
             c.roundRect(cx, cy, cw, ch, radius=9, stroke=1, fill=1)
 
             c.setFillColor(accent)
-            c.setFont("Helvetica-Bold", 10.0)
-            c.drawString(cx + 8, cy + ch - 14, f"{item['idx']}.")
+            c.setFont("Helvetica-Bold", 10.5)
+            c.drawString(cx + 8, cy + ch - 15, f"{item['idx']}.")
 
-            icon_sz = min(ch - 14.0, cw * 0.23)
+            icon_sz = min(ch - 16.0, cw * 0.22)
             icon_x = cx + 10
-            icon_y = cy + (ch - icon_sz) / 2.0 - 2.0
+            icon_y = cy + (ch - icon_sz) / 2.0 - 3.0
             draw_animal_image(c, item["src"], icon_x, icon_y, icon_sz, icon_sz)
 
             cur_x = icon_x + icon_sz + 10
             mid_y = cy + ch / 2.0 - 2.0
-            txt_font_sz = 13.5 if row_kind != "even_odd" else 11.5
+            txt_font_sz = 14.0 if row_kind != "even_odd" else 11.5
             c.setFont("Helvetica-Bold", txt_font_sz)
 
             for t_type, t_val in tokens:
@@ -1669,8 +1675,8 @@ def render_page_items(
                     c.drawString(cur_x, mid_y - txt_font_sz * 0.35, t_val)
                     cur_x += c.stringWidth(t_val, "Helvetica-Bold", txt_font_sz) + 7.0
                 else:
-                    box_w = 58.0 if row_kind == "even_odd" else 38.0
-                    box_h = min(30.0, max(22.0, ch * 0.38))
+                    box_w = 58.0 if row_kind == "even_odd" else 40.0
+                    box_h = min(32.0, max(24.0, ch * 0.40))
                     by = mid_y - box_h / 2.0
                     draw_answer_box(
                         c,
