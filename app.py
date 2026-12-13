@@ -257,7 +257,7 @@ if work_mode.startswith("1."):
         )
 
     if clone_btn and sample_file is not None:
-        with st.spinner("กำลังถอดองค์ประกอบและสร้างชิ้นส่วนที่แก้ไขได้..."):
+        with st.spinner("กำลังเรียก Gemini ถอดองค์ประกอบจากภาพต้นฉบับ..."):
             base_tpl = clone_worksheet_exact(
                 image_bytes=sample_file.getvalue(),
                 mime_type=sample_file.type or "image/png",
@@ -271,7 +271,13 @@ if work_mode.startswith("1."):
     cloned_pages: list[ClonedPageTemplate] | None = st.session_state.get("cloned_pages")
 
     if base_tpl is not None and cloned_pages:
-        st.success(f"สถานะ: **{base_tpl.analysis_source}** • แยกชิ้นส่วนได้ **{len(base_tpl.elements)} ชิ้น**")
+        if "Gemini Vision" in base_tpl.analysis_source:
+            st.success(f"สถานะ: **{base_tpl.analysis_source}** • แยกชิ้นส่วนได้ **{len(base_tpl.elements)} ชิ้น**")
+        else:
+            st.warning(
+                f"สถานะ: **{base_tpl.analysis_source}** • แยกชิ้นส่วนได้ **{len(base_tpl.elements)} ชิ้น**\n\n"
+                f"รายละเอียด Gemini: `{base_tpl.diagnostic_msg}`"
+            )
 
         sel_pg_num = st.number_input(
             "เลือกหน้าที่ต้องการแก้ไข",
