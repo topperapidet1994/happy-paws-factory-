@@ -501,6 +501,56 @@ def render_overlay_guide_png(
     merged.save(out, format="PNG")
     return out.getvalue()
 
+
+def template_to_editable_code(page: ClonedPageTemplate) -> str:
+    """Serialize a ClonedPageTemplate into a clean editable JSON code string."""
+    payload = {
+        "title": page.title,
+        "border_stroke_hex": page.border_stroke_hex,
+        "elements": [
+            {
+                "el_type": el.el_type,
+                "x": round(float(el.x), 1),
+                "y": round(float(el.y), 1),
+                "w": round(float(el.w), 1),
+                "h": round(float(el.h), 1),
+                "text": el.text,
+                "num_val": el.num_val,
+                "count": int(el.count),
+                "font_size": float(el.font_size),
+                "bold": bool(el.bold),
+                "align": el.align,
+                "stroke_hex": el.stroke_hex,
+                "fill_hex": el.fill_hex,
+                "dashed": bool(el.dashed),
+                "image_name": el.src[0] if el.src else "bear",
+            }
+            for el in page.elements
+        ],
+    }
+    return json.dumps(payload, ensure_ascii=False, indent=2)
+
+
+def apply_editable_code_to_template(
+    base_tpl: ClonedPageTemplate,
+    code_str: str,
+    image_lookup: dict[str, tuple[str, str | None]],
+) -> tuple[ClonedPageTemplate, str]:
+    """Parse user-edited JSON code string and update a ClonedPageTemplate safely."""
+    parsed = _parse_json_loose(code_str)
+    if not isinstance(parsed, dict):
+        return copy.deepcopy(base_tpl), "รูปแบบโค้ดไม่ถูกต้อง (ต้องเป็น JSON Object)"
+
+    raw_els = parsed.get("elements")
+    if not isinstance(raw_els, list):
+        return copy.deepcopy(base_tpl), "ไม่พบรายการ elements ในโค้ด"
+
+    new_tpl = copy.deepcopy(base_tpl)
+    if parsed.get("title"):
+        new_tpl.title = str(parsed["title"]).strip()
+    if parsed.get("border_stroke_hex"):
+        new_tpl.border_stroke_hex = str(parsed["border_stroke_hex"]).strip()
+
     rebuilt: list[CloneElement] = []
     for idx_e, item in enumerate(raw_els):
         if not isinstance(item, dict):
