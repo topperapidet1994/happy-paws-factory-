@@ -8,7 +8,7 @@ import streamlit as st
 import worksheet_generator as wg
 
 st.set_page_config(
-    page_title="Happy Paws Worksheet & TpT Studio",
+    page_title="Happy Paws Math Worksheet & TpT Studio",
     page_icon="🐾",
     layout="wide",
 )
@@ -162,9 +162,9 @@ def rebuild_exports_from_pages(pages, cfg: wg.WorksheetConfig, merged_cats: dict
 
 def main():
     ensure_session_state()
-    st.title("🐾 Happy Paws Worksheet & TpT Studio")
+    st.title("🐾 Happy Paws Math Worksheet & TpT Studio")
     st.caption(
-        "No Prep Printable 8.5\" × 11\" Worksheets • Step-by-Step Grade → Subject → Topic Dropdowns • "
+        "Math Only (30 Skill Topics per Grade • Pre-K to Grade 3) • 8.5\" × 11\" No Prep Printable • "
         "Real-Time Frame, Font & Image Category Controls • Overlaid Answer Key"
     )
 
@@ -184,7 +184,7 @@ def main():
         else:
             st.warning("ยังไม่ได้ตั้ง `[github] token` ใน Secrets")
 
-        st.header("สร้างชุดใบงานตามลำดับ")
+        st.header("สร้างชุดใบงานคณิตศาสตร์ (30 หัวข้อ/ระดับ)")
         # ๑. เลือกช่วงชั้น
         grade_level = st.selectbox(
             "๑. เลือกช่วงชั้น (Pre-K – Grade 3)",
@@ -192,35 +192,27 @@ def main():
             index=1,
         )
 
-        # ๒. เลือกวิชา
-        subject_options = ["All Subjects (Mix & Match)"] + list(wg.SUBJECT_TOPICS.keys())
-        subject_choice = st.selectbox(
-            "๒. เลือกวิชา",
-            subject_options,
-            index=0,
-        )
-
-        # ๓. เลือกหัวข้อ (ดรอปดาวน์) — รองรับมิกซ์ทุกหัวข้อในวิชา หรือเลือกเจาะจงทีละหัวข้อ
-        subj_topic_map = wg.get_topics_for_subject(subject_choice)
-        topic_dropdown_keys = ["ALL_IN_SUBJECT"] + list(subj_topic_map.keys())
+        # ๒. เลือกหัวข้อคณิตศาสตร์ตามระดับ (30 หัวข้อ/ระดับ)
+        grade_topic_map = wg.get_topics_for_grade(grade_level)
+        topic_dropdown_keys = ["ALL_IN_GRADE"] + list(grade_topic_map.keys())
         topic_choice = st.selectbox(
-            "๓. เลือกหัวข้อ (มิกซ์รวมได้ หรือเลือกหัวข้อเดียว)",
+            "๒. เลือกหัวข้อคณิตศาสตร์ (30 รูปแบบตามระดับ)",
             options=topic_dropdown_keys,
             index=0,
             format_func=lambda k: (
-                f"มิกซ์ทุกหัวข้อใน {subject_choice} (Mix All)"
-                if k == "ALL_IN_SUBJECT"
-                else subj_topic_map[k][0]
+                f"มิกซ์ครบทั้ง 30 หัวข้อของ {grade_level} (Mix All 30)"
+                if k == "ALL_IN_GRADE"
+                else grade_topic_map[k][0]
             ),
         )
 
-        if topic_choice == "ALL_IN_SUBJECT":
-            active_topics_list = list(subj_topic_map.keys())
+        if topic_choice == "ALL_IN_GRADE":
+            active_topics_list = list(grade_topic_map.keys())
             mix_extra = st.multiselect(
-                "ปรับแต่งหัวข้อที่มิกซ์รวมกันเพิ่มเติม (เลือกได้ตามต้องการ)",
+                "ปรับแต่งหัวข้อคณิตที่มิกซ์รวมกัน (เลือกได้ตามต้องการ)",
                 options=active_topics_list,
                 default=active_topics_list,
-                format_func=lambda k: subj_topic_map[k][0],
+                format_func=lambda k: grade_topic_map[k][0],
             )
             selected_topics = mix_extra or active_topics_list
         else:
@@ -279,11 +271,11 @@ def main():
                 for line in st.session_state["last_upload_report"]:
                     st.write(line)
 
-        generate_clicked = st.button("🚀 สร้างใบงานชุดใหม่ทั้งหมด", type="primary", use_container_width=True)
+        generate_clicked = st.button("🚀 สร้างใบงานคณิตชุดใหม่ทั้งหมด", type="primary", use_container_width=True)
 
     cfg = wg.WorksheetConfig(
         grade_level=grade_level,
-        subject=subject_choice,
+        subject="Math",
         topic_choice=topic_choice,
         difficulty=difficulty,
         selected_topics=selected_topics,
@@ -297,7 +289,7 @@ def main():
     )
 
     if "pages_data" not in st.session_state or generate_clicked:
-        with st.spinner("กำลังสร้างใบงาน 8.5×11 นิ้ว หน้าปก No Prep Printable และชุด 4-Page Preview..."):
+        with st.spinner("กำลังสร้างใบงานคณิตศาสตร์ 8.5×11 นิ้ว หน้าปก No Prep Printable และชุด 4-Page Preview..."):
             merged = get_merged_categories()
             pages = wg.generate_packet_data(cfg, merged)
             rebuild_exports_from_pages(pages, cfg, merged)
@@ -376,7 +368,7 @@ def main():
         st.download_button(
             "📥 ดาวน์โหลดใบงานเต็ม (8.5×11 PDF)",
             data=b["full_pdf"],
-            file_name=f"no_prep_printable_worksheet_8.5x11_seed_{seed}.pdf",
+            file_name=f"no_prep_printable_math_worksheet_8.5x11_seed_{seed}.pdf",
             mime="application/pdf",
             type="primary",
             use_container_width=True,
@@ -393,7 +385,7 @@ def main():
         st.download_button(
             "📦 ดาวน์โหลดครบชุด (ZIP: PDF + 4 PNG + Cover + TpT Info)",
             data=b["zip_bytes"],
-            file_name=f"tpt_packet_seed_{seed}.zip",
+            file_name=f"tpt_math_packet_seed_{seed}.zip",
             mime="application/zip",
             use_container_width=True,
         )
