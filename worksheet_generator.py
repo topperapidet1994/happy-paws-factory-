@@ -508,8 +508,7 @@ def _build_expr_item(
     n3 = rng.randint(1, 3)
 
     if kind == "step_one_more":
-        base_v = min(cap_hi - 1, n1) if grade_tag in ("Pre-K", "Kindergarten") else n1
-        base_v = max(1, base_v)
+        base_v = max(1, min(cap_hi - 1, n1))
         tokens = [("txt", f"{base_v} + 1 ="), ("box", "ans")]
         ans = str(base_v + 1)
     elif kind == "step_one_less":
@@ -721,12 +720,13 @@ def generate_single_page_data(
             if kind == "sub_row":
                 total = rng.randint(2, max_sum)
                 take = rng.randint(1, max(1, total - 1))
+                same_critter = srcs[2 * i]
                 page.items.append({
                     "idx": i + 1,
                     "op_sym": "-",
                     "box_hint": "Left",
-                    "left_src": srcs[2 * i],
-                    "right_src": srcs[2 * i + 1],
+                    "left_src": same_critter,
+                    "right_src": same_critter,
                     "left_n": total,
                     "right_n": take,
                     "answer": str(total - take),
@@ -734,12 +734,13 @@ def generate_single_page_data(
             elif kind == "double_add":
                 half_cap = max(2, max_sum // 2)
                 a = rng.randint(1, half_cap)
+                same_critter = srcs[2 * i]
                 page.items.append({
                     "idx": i + 1,
                     "op_sym": "+",
                     "box_hint": "Sum",
-                    "left_src": srcs[2 * i],
-                    "right_src": srcs[2 * i + 1],
+                    "left_src": same_critter,
+                    "right_src": same_critter,
                     "left_n": a,
                     "right_n": a,
                     "answer": str(a * 2),
@@ -892,7 +893,12 @@ def rebind_page_to_categories(
         srcs = pick_unique_sources(len(updated.items), rng, pool)
         for idx, it in enumerate(updated.items):
             it["src"] = srcs[idx]
-    elif kind in ("compare_sym", "pick_max", "pick_min", "add_row", "sub_row", "double_add"):
+    elif kind == "sub_row":
+        srcs = pick_unique_sources(len(updated.items), rng, pool)
+        for idx, it in enumerate(updated.items):
+            it["left_src"] = srcs[idx]
+            it["right_src"] = srcs[idx]
+    elif kind in ("compare_sym", "pick_max", "pick_min", "add_row", "double_add"):
         srcs = pick_unique_sources(len(updated.items) * 2, rng, pool)
         for idx, it in enumerate(updated.items):
             it["left_src"] = srcs[2 * idx]
@@ -982,10 +988,14 @@ def apply_real_patch_to_pages(
         new_srcs = pick_unique_sources(3, rng, pool)
         if "src" in item:
             item["src"] = new_srcs[0]
-        if "left_src" in item:
+        if kind == "sub_row":
             item["left_src"] = new_srcs[0]
-        if "right_src" in item:
-            item["right_src"] = new_srcs[1]
+            item["right_src"] = new_srcs[0]
+        else:
+            if "left_src" in item:
+                item["left_src"] = new_srcs[0]
+            if "right_src" in item:
+                item["right_src"] = new_srcs[1]
         if kind == "pattern_abc":
             a, b, c_dist = new_srcs[0], new_srcs[1], new_srcs[2]
             item["seq"] = [a, b, a, b]
@@ -1163,24 +1173,26 @@ def draw_answer_box(
     overlay_answer: str | None = None,
 ):
     c.saveState()
-    c.setStrokeColor(accent if overlay_answer is None else colors.HexColor("#DC2626"))
-    c.setFillColor(colors.white if overlay_answer is None else colors.HexColor("#FEF2F2"))
-    c.setLineWidth(1.6 if overlay_answer is None else 2.2)
-    if overlay_answer is None:
+    is_ans = overlay_answer is not None
+    c.setStrokeColor(colors.HexColor("#DC2626") if is_ans else accent)
+    c.setFillColor(colors.HexColor("#FEF2F2") if is_ans else colors.white)
+    c.setLineWidth(2.2 if is_ans else 1.6)
+    if not is_ans:
         c.setDash([4, 2.5])
     c.roundRect(bx, by, bw, bh, radius=6, stroke=1, fill=1)
     c.setDash([])
 
-    if hint and overlay_answer is None:
+    if hint and not is_ans:
         c.setFillColor(colors.HexColor("#475569"))
         c.setFont("Helvetica-Bold", 7.0)
         c.drawCentredString(bx + bw / 2.0, by + bh + 2.0, hint)
 
-    if overlay_answer is not None:
+    if is_ans:
         c.setFillColor(colors.HexColor("#DC2626"))
-        font_sz = 14.0 if len(overlay_answer) <= 2 else (10.5 if len(overlay_answer) <= 6 else 8.0)
+        ans_text = str(overlay_answer)
+        font_sz = 14.0 if len(ans_text) <= 2 else (10.5 if len(ans_text) <= 6 else 8.0)
         c.setFont("Helvetica-Bold", font_sz)
-        c.drawCentredString(bx + bw / 2.0, by + bh / 2.0 - font_sz * 0.35, overlay_answer)
+        c.drawCentredString(bx + bw / 2.0, by + bh / 2.0 - font_sz * 0.35, ans_text)
     c.restoreState()
 
 
@@ -1243,10 +1255,10 @@ def draw_page_chrome(
 
     if is_answer_overlay:
         display_title = f"[ANSWER KEY — Page {page.page_num}] {page.title}"
-        title_font_sz = 13.0 if len(display_title) > 54 else 14.5
+        title_font_sz = 12.5 if len(display_title) > 54 else 14.0
     else:
         display_title = page.title
-        title_font_sz = 15.0 if len(display_title) > 42 else 17.0
+        title_font_sz = 14.5 if len(display_title) > 42 else 16.5
 
     c.setFillColor(accent)
     c.setFont(font_name, title_font_sz)
@@ -1325,8 +1337,8 @@ def render_page_items(
             c.setFont("Helvetica-Bold", 10.5)
             c.drawString(cx + 8, cy + ch - 14, f"{item['idx']}.")
 
-            bw = min(64.0, cw * 0.44)
-            bh = min(26.0, ch * 0.16)
+            bw = min(68.0, cw * 0.46)
+            bh = min(28.0, max(20.0, ch * 0.17))
             bx = cx + (cw - bw) / 2.0
             ans_reserve = bh + 12.0
             if box_flip and (idx % 2 == 1):
@@ -1593,7 +1605,7 @@ def render_page_items(
             c.setFont("Helvetica-Bold", 9.5)
             c.drawString(cx + 8, cy + ch - 13, f"{item['idx']}.")
 
-            bw = 46.0
+            bw = 48.0
             bh = min(26.0, max(20.0, ch * 0.34))
             bx = cx + cw - bw - 10.0
             by = cy + (ch - bh) / 2.0 - 2.0
@@ -1684,31 +1696,34 @@ def render_page_items(
             c.setFont("Helvetica-Bold", 10.5)
             c.drawString(cx + 9, cy + ch - 15, f"{item['idx']}.")
 
-            icon_sz = min(ch - 24.0, cw * 0.14, 34.0)
+            icon_sz = min(ch - 24.0, cw * 0.13, 30.0)
             icon_sz = max(18.0, icon_sz)
-            icon_x = cx + 10.0
+            icon_x = cx + 9.0
             icon_y = cy + (ch - icon_sz) / 2.0 - 4.0
             draw_animal_image(c, item["src"], icon_x, icon_y, icon_sz, icon_sz)
 
-            txt_font_sz = 12.0 if row_kind != "even_odd" else 10.0
-            box_w = 54.0 if row_kind == "even_odd" else 38.0
+            txt_font_sz = 11.5 if row_kind != "even_odd" else 9.5
+            box_w = 54.0 if row_kind == "even_odd" else 40.0
             box_h = min(28.0, max(20.0, ch * 0.34))
-
-            total_tok_w = 0.0
-            for t_type, t_val in tokens:
-                if t_type == "txt":
-                    total_tok_w += c.stringWidth(t_val, "Helvetica-Bold", txt_font_sz) + 6.0
-                else:
-                    total_tok_w += box_w + 6.0
 
             avail_start = icon_x + icon_sz + 8.0
             avail_end = cx + cw - 10.0
             avail_w = max(40.0, avail_end - avail_start)
-            if total_tok_w > avail_w and txt_font_sz > 9.5:
-                txt_font_sz = 10.0
+
+            total_tok_w = sum(
+                (c.stringWidth(t_val, "Helvetica-Bold", txt_font_sz) + 6.0)
+                if t_type == "txt"
+                else (box_w + 6.0)
+                for t_type, t_val in tokens
+            )
+            if total_tok_w > avail_w:
+                txt_font_sz = 9.5
+                box_w = 48.0 if row_kind == "even_odd" else 34.0
                 total_tok_w = sum(
-                    (c.stringWidth(tv, "Helvetica-Bold", txt_font_sz) + 5.0) if tt == "txt" else (box_w + 5.0)
-                    for tt, tv in tokens
+                    (c.stringWidth(t_val, "Helvetica-Bold", txt_font_sz) + 4.0)
+                    if t_type == "txt"
+                    else (box_w + 4.0)
+                    for t_type, t_val in tokens
                 )
 
             cur_x = avail_start + max(0.0, (avail_w - total_tok_w) / 2.0)
@@ -1719,7 +1734,7 @@ def render_page_items(
                     c.setFillColor(colors.HexColor("#0F172A"))
                     c.setFont("Helvetica-Bold", txt_font_sz)
                     c.drawString(cur_x, mid_y - txt_font_sz * 0.35, t_val)
-                    cur_x += c.stringWidth(t_val, "Helvetica-Bold", txt_font_sz) + 5.0
+                    cur_x += c.stringWidth(t_val, "Helvetica-Bold", txt_font_sz) + 4.0
                 else:
                     by = mid_y - box_h / 2.0
                     draw_answer_box(
@@ -1732,7 +1747,7 @@ def render_page_items(
                         "",
                         overlay_answer=ans_str if is_answer_overlay else None,
                     )
-                    cur_x += box_w + 5.0
+                    cur_x += box_w + 4.0
 
             c.restoreState()
 
