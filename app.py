@@ -204,7 +204,11 @@ def main():
 
         st.divider()
         st.header("2. คลังภาพตามหมวดหมู่ (GitHub)")
-        selected_categories = st.multiselect("เลือกหมวดหมู่ภาพที่ใช้", options=all_cat_names, default=all_cat_names)
+        selected_categories = st.multiselect(
+            "เลือกหมวดหมู่ภาพที่ใช้",
+            options=all_cat_names,
+            default=all_cat_names,
+        )
         target_cat_input = st.text_input("ชื่อหมวดหมู่", value="Animals")
         uploaded_imgs = st.file_uploader(
             "เลือกไฟล์ภาพ (PNG/JPG/WEBP)",
@@ -266,9 +270,6 @@ def main():
 
     pages = st.session_state["pages_data"]
 
-    # ==========================================================================
-    # REAL LIVE EDITOR (Edits Exact Page & Exact Item Immediately)
-    # ==========================================================================
     with st.expander("✏️ แก้ไขเฉพาะหน้า / เฉพาะข้อ (แก้ไขได้จริงทันทีโดยไม่กระทบหน้าอื่น)", expanded=True):
         ec1, ec2, ec3 = st.columns([1.0, 1.0, 2.2])
         with ec1:
@@ -294,7 +295,11 @@ def main():
                 ],
             )
 
-        st.caption(f"หน้า {edit_page} ปัจจุบันคือเรื่อง: **{cur_p_obj.title}** | ข้อ {edit_item} คำตอบปัจจุบัน: `{cur_p_obj.items[int(edit_item) - 1].get('answer', '-')}`")
+        cur_ans = cur_p_obj.items[int(edit_item) - 1].get("answer", "-")
+        st.caption(
+            f"หน้า {edit_page} ปัจจุบันคือเรื่อง: **{cur_p_obj.title}** | "
+            f"ข้อ {edit_item} คำตอบปัจจุบัน: `{cur_ans}`"
+        )
 
         ec4, ec5, ec6 = st.columns([1.0, 1.0, 2.2])
         with ec4:
@@ -302,7 +307,10 @@ def main():
         with ec5:
             new_num_b = st.number_input("ตัวเลขฝั่งขวา (ถ้ามี)", min_value=1, max_value=20, value=3)
         with ec6:
-            new_text_val = st.text_input("ข้อความใหม่ (กรณีเปลี่ยนหัวข้อ หรือ คำสั่งหน้านี้)", placeholder="พิมพ์หัวข้อหรือคำสั่งใหม่...")
+            new_text_val = st.text_input(
+                "ข้อความใหม่ (กรณีเปลี่ยนหัวข้อ หรือ คำสั่งหน้านี้)",
+                placeholder="พิมพ์หัวข้อหรือคำสั่งใหม่...",
+            )
 
         if st.button("✅ บันทึกการแก้ไขจุดนี้ทันที", type="primary"):
             with st.spinner(f"กำลังอัปเดตหน้า {edit_page} ข้อ {edit_item}..."):
@@ -328,7 +336,6 @@ def main():
     b = st.session_state["bundle"]
     pages = st.session_state["pages_data"]
 
-    # Download Bar
     d1, d2, d3 = st.columns(3)
     with d1:
         st.download_button(
