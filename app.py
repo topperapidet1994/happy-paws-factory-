@@ -7,13 +7,16 @@ import streamlit as st
 from worksheet_generator import (
     APP_DIR,
     DIFFICULTY_PROFILES,
+    FRAME_OPTIONS,
     GRADE_LEVELS,
     TOPICS,
     WorksheetConfig,
     apply_real_patch_to_pages,
     build_tpt_listing_kit,
     build_zip_bundle,
+    discover_available_fonts,
     generate_packet_data,
+    rebind_page_to_categories,
     render_pdf_from_pages,
     render_square_cover_png,
     scan_categorized_images,
@@ -99,6 +102,12 @@ def ensure_session_state():
         st.session_state["last_upload_report"] = []
     if "patch_feedback" not in st.session_state:
         st.session_state["patch_feedback"] = ""
+    if "live_frame_style" not in st.session_state:
+        st.session_state["live_frame_style"] = "Auto (Varied)"
+    if "live_font_choice" not in st.session_state:
+        st.session_state["live_font_choice"] = "Auto (Default)"
+    if "live_page_categories" not in st.session_state:
+        st.session_state["live_page_categories"] = []
 
 
 def get_merged_categories() -> dict[str, list[Path]]:
@@ -154,6 +163,7 @@ def rebuild_exports_from_pages(pages, cfg: WorksheetConfig, merged_cats: dict[st
     )
 
     st.session_state["pages_data"] = pages
+    st.session_state["active_cfg"] = cfg
     st.session_state["bundle"] = {
         "full_pdf": full_pdf,
         "full_pngs": full_pngs,
@@ -168,15 +178,20 @@ def rebuild_exports_from_pages(pages, cfg: WorksheetConfig, merged_cats: dict[st
 
 def main():
     ensure_session_state()
-    st.title("🐾 Happy Paws Math Worksheet & TpT Studio")
+    st.title("🐾 Happy Paws Worksheet & TpT Studio")
     st.caption(
-        "8.5\" × 11\" US Letter Worksheets • Real Live Page & Item Editor • "
-        "1:1 Square Cover • 4-Page TpT Preview • Teacher Answer Key"
+        "8.5\" × 11\" US Letter Worksheets • Real-Time Frame, Font & Image Category Controls • "
+        "Pre-K to Grade 3 Multi-Subject • Overlaid Answer Key"
     )
 
     gh_token, gh_repo, gh_branch = get_github_secrets()
     cats_map = get_merged_categories()
     all_cat_names = sorted(cats_map.keys()) if cats_map else ["Animals"]
+    if not st.session_state["live_page_categories"]:
+        st.session_state["live_page_categories"] = list(all_cat_names)
+
+    available_fonts = discover_available_fonts(extra_font_path=get_active_font_path())
+    font_options = ["Auto (Default)"] + list(available_fonts.keys())
 
     with st.sidebar:
         st.header("🔗 สถานะ GitHub Storage")
@@ -185,15 +200,15 @@ def main():
         else:
             st.warning("ยังไม่ได้ตั้ง `[github] token` ใน Secrets")
 
-        st.header("1. ตั้งค่าใบงาน")
-        grade_level = st.selectbox("ช่วงชั้น (Grade Level)", list(GRADE_LEVELS.keys()), index=0)
-        difficulty = st.selectbox("ความยากง่าย (Difficulty)", list(DIFFICULTY_PROFILES.keys()), index=1)
+        st.header("1. ช่วงชั้น, วิชา และหัวข้อ (Pre-K – Grade 3)")
+        grade_level = st.selectbox("ช่วงชั้น (Pre-K – Grade 3)", list(GRADE_LEVELS.keys()), index=1)
+        difficulty = st.selectbox("ระดับความยาก", list(DIFFICULTY_PROFILES.keys()), index=1)
         topic_order_mode = st.selectbox("การเรียงลำดับหน้า", ["Grouped by Topic", "Mixed"], index=0)
-        include_answer_key = st.checkbox("แนบหน้าเฉลย (Teacher Answer Key) ท้ายเล่ม", value=True)
+        include_answer_key = st.checkbox("แนบหน้าเฉลยทับบนหน้าโจทย์ (Answer Key)", value=True)
 
         topic_keys = list(TOPICS.keys())
         selected_topics = st.multiselect(
-            "หัวข้อที่ออกข้อสอบ",
+            "เลือกหัวข้อ (คณิตศาสตร์ / วิทยาศาสตร์ / ทักษะชีวิต)",
             options=topic_keys,
             default=topic_keys,
             format_func=lambda k: TOPICS[k][0],
@@ -205,11 +220,11 @@ def main():
         st.divider()
         st.header("2. คลังภาพตามหมวดหมู่ (GitHub)")
         selected_categories = st.multiselect(
-            "เลือกหมวดหมู่ภาพที่ใช้",
+            "หมวดหมู่ภาพเริ่มต้น",
             options=all_cat_names,
-            default=all_cat_names,
+            default=[c for c in st.session_state["live_page_categories"] if c in all_cat_names] or all_cat_names,
         )
-        target_cat_input = st.text_input("ชื่อหมวดหมู่", value="Animals")
+        target_cat_input = st.text_input("ชื่อหมวดหมู่ใหม่", value="Animals")
         uploaded_imgs = st.file_uploader(
             "เลือกไฟล์ภาพ (PNG/JPG/WEBP)",
             type=["png", "jpg", "jpeg", "webp"],
@@ -227,6 +242,8 @@ def main():
                 ok, msg = push_file_to_github(f"assets/{clean_cat}/{safe_name}", raw)
                 reports.append(f"{'✅' if ok else '⚠️'} {safe_name}: {msg}")
             st.session_state["session_cat_dirs"][clean_cat] = str(target_dir)
+            if clean_cat not in st.session_state["live_page_categories"]:
+                st.session_state["live_page_categories"].append(clean_cat)
             st.session_state["last_upload_report"] = reports
             st.rerun()
 
@@ -259,6 +276,8 @@ def main():
         seed=int(seed),
         topic_order_mode=topic_order_mode,
         include_answer_key=include_answer_key,
+        frame_style=st.session_state["live_frame_style"],
+        font_choice=st.session_state["live_font_choice"],
     )
 
     if "pages_data" not in st.session_state or generate_clicked:
@@ -270,7 +289,10 @@ def main():
 
     pages = st.session_state["pages_data"]
 
-    with st.expander("✏️ แก้ไขเฉพาะหน้า / เฉพาะข้อ (แก้ไขได้จริงทันทีโดยไม่กระทบหน้าอื่น)", expanded=True):
+    # ==========================================================================
+    # REAL LIVE EDITOR (Edits Exact Page & Exact Item Immediately)
+    # ==========================================================================
+    with st.expander("✏️ แก้ไขเฉพาะหน้า / เฉพาะข้อ (แก้ไขได้จริงทันทีโดยไม่กระทบหน้าอื่น)", expanded=False):
         ec1, ec2, ec3 = st.columns([1.0, 1.0, 2.2])
         with ec1:
             edit_page = st.number_input("เลือกหน้าที่", min_value=1, max_value=len(pages), value=1)
@@ -303,9 +325,9 @@ def main():
 
         ec4, ec5, ec6 = st.columns([1.0, 1.0, 2.2])
         with ec4:
-            new_num_a = st.number_input("ตัวเลขหลัก / ฝั่งซ้าย", min_value=1, max_value=20, value=5)
+            new_num_a = st.number_input("ตัวเลขหลัก / ฝั่งซ้าย", min_value=1, max_value=25, value=5)
         with ec5:
-            new_num_b = st.number_input("ตัวเลขฝั่งขวา (ถ้ามี)", min_value=1, max_value=20, value=3)
+            new_num_b = st.number_input("ตัวเลขฝั่งขวา (ถ้ามี)", min_value=1, max_value=25, value=3)
         with ec6:
             new_text_val = st.text_input(
                 "ข้อความใหม่ (กรณีเปลี่ยนหัวข้อ หรือ คำสั่งหน้านี้)",
@@ -373,13 +395,77 @@ def main():
     ])
 
     with tab1:
+        # Real-time top toolbar on the worksheet panel (Font, Frame, Image Categories)
+        rt1, rt2, rt3 = st.columns([1.3, 1.3, 1.8])
+        with rt1:
+            chosen_font_live = st.selectbox(
+                "🔤 เปลี่ยนฟอนต์ (เรียลไทม์)",
+                options=font_options,
+                index=font_options.index(st.session_state["live_font_choice"])
+                if st.session_state["live_font_choice"] in font_options
+                else 0,
+            )
+        with rt2:
+            frame_keys = list(FRAME_OPTIONS.keys())
+            chosen_frame_live = st.selectbox(
+                "🖼️ เปลี่ยนกรอบ (เรียลไทม์)",
+                options=frame_keys,
+                index=frame_keys.index(st.session_state["live_frame_style"])
+                if st.session_state["live_frame_style"] in frame_keys
+                else 0,
+            )
+        with rt3:
+            valid_live_cats = [c for c in st.session_state["live_page_categories"] if c in all_cat_names] or all_cat_names
+            chosen_cats_live = st.multiselect(
+                "🐾 หมวดหมู่ภาพที่ใช้ (เรียลไทม์)",
+                options=all_cat_names,
+                default=valid_live_cats,
+            )
+
+        realtime_changed = (
+            chosen_font_live != st.session_state["live_font_choice"]
+            or chosen_frame_live != st.session_state["live_frame_style"]
+            or chosen_cats_live != valid_live_cats
+        )
+        if realtime_changed:
+            cats_changed = chosen_cats_live != valid_live_cats
+            st.session_state["live_font_choice"] = chosen_font_live
+            st.session_state["live_frame_style"] = chosen_frame_live
+            st.session_state["live_page_categories"] = list(chosen_cats_live or all_cat_names)
+
+            updated_cfg = copy.copy(cfg)
+            updated_cfg.font_choice = chosen_font_live
+            updated_cfg.frame_style = chosen_frame_live
+            updated_cfg.selected_categories = list(st.session_state["live_page_categories"])
+
+            merged = get_merged_categories()
+            working_pages = (
+                [
+                    rebind_page_to_categories(
+                        p,
+                        merged,
+                        updated_cfg.selected_categories,
+                        seed_salt=updated_cfg.seed,
+                    )
+                    for p in pages
+                ]
+                if cats_changed
+                else pages
+            )
+            rebuild_exports_from_pages(working_pages, updated_cfg, merged)
+            st.rerun()
+
+        b = st.session_state["bundle"]
+        pages = st.session_state["pages_data"]
+
         total_rendered = max(len(pages), len(b["full_pngs"]))
-        p_sel = st.slider("เลือกดูหน้า (รวมหน้าเฉลยท้ายเล่ม)", min_value=1, max_value=total_rendered, value=1)
+        p_sel = st.slider("เลือกดูหน้า (ใบงานจริง + หน้าเฉลยทับบนหน้าโจทย์)", min_value=1, max_value=total_rendered, value=1)
         if p_sel <= len(pages):
             cur = pages[p_sel - 1]
-            st.markdown(f"**Page {cur.page_num}/{len(pages)}** • `{cur.title}` • {cur.instruction}")
+            st.markdown(f"**Worksheet Page {cur.page_num}/{len(pages)}** • `{cur.title}` • {cur.instruction}")
         else:
-            st.markdown(f"**Teacher Answer Key (หน้า {p_sel} ของไฟล์ PDF)**")
+            ak_target = p_sel - len(pages)
+            st.markdown(f"**ANSWER KEY — เฉลยทับบนรูปแบบหน้าโจทย์ที่ {ak_target}**")
         if p_sel - 1 < len(b["full_pngs"]):
             st.image(b["full_pngs"][p_sel - 1], use_container_width=True)
 
