@@ -716,17 +716,27 @@ def generate_single_page_data(
         max_sum = 5 if grade_tag == "Pre-K" else (10 if grade_tag == "Kindergarten" else min(25, GRADE_LEVELS[cfg.grade_level]["max_add"]))
         num_q = 10
         srcs = pick_unique_sources(num_q, rng, pool)
+        recent_rems: list[int] = []
         for i in range(num_q):
             if kind == "sub_row":
-                total = rng.randint(2, max_sum)
+                total = rng.randint(3, max_sum)
                 take = rng.randint(1, max(1, total - 1))
+                rem = total - take
+                if rem in recent_rems and max_sum >= 5:
+                    for _ in range(6):
+                        t_try = rng.randint(3, max_sum)
+                        k_try = rng.randint(1, max(1, t_try - 1))
+                        if (t_try - k_try) not in recent_rems:
+                            total, take, rem = t_try, k_try, t_try - k_try
+                            break
+                recent_rems = (recent_rems + [rem])[-3:]
                 page.items.append({
                     "idx": i + 1,
                     "src": srcs[i],
                     "op_sym": "-",
                     "left_n": total,
                     "right_n": take,
-                    "answer": str(total - take),
+                    "answer": str(rem),
                 })
             elif kind == "double_add":
                 half_cap = max(2, max_sum // 2)
@@ -1222,7 +1232,7 @@ def draw_page_chrome(
     tint = colors.HexColor("#FEF2F2") if is_answer_overlay else colors.HexColor(page.tint_hex)
     margin_x = 0.36 * inch
     margin_top = 0.30 * inch
-    margin_bottom = 0.38 * inch
+    margin_bottom = 0.40 * inch
     content_w = page_w - 2 * margin_x
 
     c.saveState()
@@ -1443,7 +1453,7 @@ def render_page_items(
 
     elif kind in ("pick_max", "pick_min"):
         rows = len(page.items)
-        gap = 4.5
+        gap = 5.5
         rh = (h - gap * max(0, rows - 1)) / max(1, rows)
         for idx, item in enumerate(page.items):
             ry = top_y - (idx + 1) * rh - idx * gap
@@ -1453,31 +1463,40 @@ def render_page_items(
             c.setLineWidth(1.3)
             c.roundRect(x, ry, w, rh, radius=8, stroke=1, fill=1)
 
-            ans_bw = 60.0
-            ans_bh = min(26.0, max(18.0, rh * 0.24))
-            ans_bx = x + w - ans_bw - 8
-            ans_by = ry + (rh - ans_bh) / 2.0 - 1.0
-            draw_answer_box(c, ans_bx, ans_by, ans_bw, ans_bh, accent, "Answer", overlay_answer=item["answer"] if is_answer_overlay else None)
+            ans_bw = 62.0
+            ans_bh = min(26.0, max(18.0, rh * 0.23))
+            ans_bx = x + w - ans_bw - 10.0
+            ans_by = ry + (rh - ans_bh) / 2.0
+            draw_answer_box(
+                c,
+                ans_bx,
+                ans_by,
+                ans_bw,
+                ans_bh,
+                accent,
+                "Answer",
+                overlay_answer=item["answer"] if is_answer_overlay else None,
+            )
 
-            prompt_h = 12.0
-            img_bot = ry + prompt_h + 4.0
-            img_top = ry + rh - 4.0
+            prompt_h = 14.0
+            img_bot = ry + prompt_h + 5.0
+            img_top = ry + rh - 5.0
             img_h = max(14.0, img_top - img_bot)
-            groups_w = max(40.0, (ans_bx - 12) - (x + 8))
-            half_w = (groups_w - 12) / 2.0
+            groups_w = max(44.0, (ans_bx - 14.0) - (x + 10.0))
+            half_w = max(18.0, (groups_w - 14.0) / 2.0)
 
-            draw_animal_cluster(c, item["left_src"], x + 8, img_bot, half_w, img_h, item["left_n"], jitter_seed=page.layout_id + idx * 2)
-            draw_animal_cluster(c, item["right_src"], x + 8 + half_w + 12, img_bot, half_w, img_h, item["right_n"], jitter_seed=page.layout_id + idx * 2 + 1)
+            draw_animal_cluster(c, item["left_src"], x + 10.0, img_bot, half_w, img_h, item["left_n"], jitter_seed=page.layout_id + idx * 2)
+            draw_animal_cluster(c, item["right_src"], x + 10.0 + half_w + 14.0, img_bot, half_w, img_h, item["right_n"], jitter_seed=page.layout_id + idx * 2 + 1)
 
             ask_max = item.get("ask_max", page.extra.get("ask_max", kind == "pick_max"))
             c.setFillColor(accent)
-            c.setFont("Helvetica-Bold", 8.0)
+            c.setFont("Helvetica-Bold", 8.5)
             prompt_txt = (
-                f"Write GREATER number ({item['left_n']} or {item['right_n']}):"
+                f"{item['idx']}. Write GREATER number ({item['left_n']} or {item['right_n']}):"
                 if ask_max
-                else f"Write LESS number ({item['left_n']} or {item['right_n']}):"
+                else f"{item['idx']}. Write LESS number ({item['left_n']} or {item['right_n']}):"
             )
-            c.drawString(x + 8, ry + 4.0, prompt_txt)
+            c.drawString(x + 10.0, ry + 4.5, prompt_txt)
             c.restoreState()
 
     elif kind in ("add_row", "sub_row", "double_add"):
@@ -1587,7 +1606,7 @@ def render_page_items(
 
     elif kind == "value_grid":
         legend = page.extra.get("legend", [])
-        legend_h = 70.0
+        legend_h = 54.0
         legend_y = top_y - legend_h
         c.saveState()
         c.setStrokeColor(accent)
@@ -1595,31 +1614,33 @@ def render_page_items(
         c.setLineWidth(1.3)
         c.roundRect(x, legend_y, w, legend_h, radius=8, stroke=1, fill=1)
         c.setFillColor(accent)
-        c.setFont("Helvetica-Bold", 9.0)
-        c.drawString(x + 12, legend_y + legend_h - 13, "Picture Value Key:")
+        c.setFont("Helvetica-Bold", 8.5)
+        c.drawString(x + 12, legend_y + legend_h - 12, "Picture Value Key:")
 
         n_leg = max(1, len(legend))
         inner_leg_w = w - 24.0
         col_w = inner_leg_w / n_leg
         for idx, l_item in enumerate(legend):
             lx = x + 12.0 + idx * col_w
-            pic_box_sz = 34.0
-            pic_y = legend_y + 7.0
-            draw_animal_image(c, l_item["src"], lx + 6.0, pic_y, pic_box_sz, pic_box_sz)
+            pic_box_sz = 26.0
+            pic_y = legend_y + 5.0
+            draw_animal_image(c, l_item["src"], lx + 4.0, pic_y, pic_box_sz, pic_box_sz)
             c.setFillColor(colors.HexColor("#0F172A"))
-            c.setFont("Helvetica-Bold", 13.0)
-            c.drawString(lx + pic_box_sz + 14.0, pic_y + 11.0, f"= {l_item['val']}")
+            c.setFont("Helvetica-Bold", 12.0)
+            c.drawString(lx + pic_box_sz + 10.0, pic_y + 8.0, f"= {l_item['val']}")
         c.restoreState()
 
-        grid_top = legend_y - 8.0
-        grid_h = max(90.0, grid_top - (top_y - h))
+        grid_top = legend_y - 7.0
+        grid_bot = top_y - h
+        grid_h = max(72.0, grid_top - grid_bot)
         n_q = len(page.items)
         cols = 2
         rows = max(1, math.ceil(n_q / cols))
         gap_x = 12.0
-        gap_y = 8.0
+        gap_y = 6.5
         cw = (w - gap_x * (cols - 1)) / cols
         ch = (grid_h - gap_y * (rows - 1)) / rows
+
         for idx, item in enumerate(page.items):
             r, col = divmod(idx, cols)
             cx = x + col * (cw + gap_x)
@@ -1631,32 +1652,41 @@ def render_page_items(
             c.roundRect(cx, cy, cw, ch, radius=8, stroke=1, fill=1)
 
             c.setFillColor(accent)
-            c.setFont("Helvetica-Bold", 9.5)
-            c.drawString(cx + 8, cy + ch - 13, f"{item['idx']}.")
+            c.setFont("Helvetica-Bold", 9.0)
+            c.drawString(cx + 8, cy + ch - 12, f"{item['idx']}.")
 
-            bw = 48.0
-            bh = min(26.0, max(20.0, ch * 0.34))
-            bx = cx + cw - bw - 10.0
+            bw = 46.0
+            bh = min(24.0, max(18.0, ch * 0.34))
+            bx = cx + cw - bw - 8.0
             by = cy + (ch - bh) / 2.0 - 2.0
-            draw_answer_box(c, bx, by, bw, bh, accent, "Value", overlay_answer=item["answer"] if is_answer_overlay else None)
+            draw_answer_box(
+                c,
+                bx,
+                by,
+                bw,
+                bh,
+                accent,
+                "Value",
+                overlay_answer=item["answer"] if is_answer_overlay else None,
+            )
 
-            eq_x = bx - 14.0
+            eq_x = bx - 12.0
             c.setFillColor(accent)
-            c.setFont("Helvetica-Bold", 13)
-            c.drawCentredString(eq_x, cy + ch / 2.0 - 5, "=")
+            c.setFont("Helvetica-Bold", 12.0)
+            c.drawCentredString(eq_x, cy + ch / 2.0 - 6, "=")
 
-            left_bound = cx + 24.0
-            right_bound = eq_x - 10.0
+            left_bound = cx + 22.0
+            right_bound = eq_x - 8.0
             avail_eq_w = max(36.0, right_bound - left_bound)
-            op_w = 18.0
-            pic_w = max(16.0, (avail_eq_w - op_w) / 2.0)
-            pic_h = max(20.0, ch - 24.0)
+            op_w = 16.0
+            pic_w = max(14.0, (avail_eq_w - op_w) / 2.0)
+            pic_h = max(18.0, min(ch - 20.0, 32.0))
             pic_y = cy + (ch - pic_h) / 2.0 - 2.0
 
             draw_animal_image(c, item["left_src"], left_bound, pic_y, pic_w, pic_h)
             c.setFillColor(accent)
-            c.setFont("Helvetica-Bold", 13)
-            c.drawCentredString(left_bound + pic_w + op_w / 2.0, cy + ch / 2.0 - 5, item["op"])
+            c.setFont("Helvetica-Bold", 12.0)
+            c.drawCentredString(left_bound + pic_w + op_w / 2.0, cy + ch / 2.0 - 6, item["op"])
             draw_animal_image(c, item["right_src"], left_bound + pic_w + op_w, pic_y, pic_w, pic_h)
             c.restoreState()
 
@@ -1699,7 +1729,6 @@ def render_page_items(
             c.restoreState()
 
     else:
-        # Number-only layout with large font & large answer box (no picture in item)
         n_items = len(page.items)
         cols = 2
         rows = max(1, math.ceil(n_items / cols))
