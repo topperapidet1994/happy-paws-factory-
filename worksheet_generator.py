@@ -16,7 +16,6 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas
 
-
 APP_DIR = Path(__file__).resolve().parent
 SDCARD_DIR = Path("/sdcard/worksheet_factory")
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"}
@@ -1333,15 +1332,7 @@ def draw_animal_image(c: canvas.Canvas, src: tuple[str, str | None], x: float, y
         dh = max(2.0, ih * scale)
         dx = x + (w - dw) / 2.0
         dy = y + (h - dh) / 2.0
-        c.drawImage(
-            reader,
-            dx,
-            dy,
-            width=dw,
-            height=dh,
-            mask="auto",
-            preserveAspectRatio=True,
-        )
+        c.drawImage(reader, dx, dy, width=dw, height=dh, mask="auto", preserveAspectRatio=True)
     except Exception:
         draw_fallback_animal(c, x, y, w, h)
 
