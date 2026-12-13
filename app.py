@@ -52,11 +52,11 @@ UPLOAD_TEMP_DIR.mkdir(parents=True, exist_ok=True)
 
 def _github_raw_url(repo: str, branch: str, rel_path: str) -> str:
     clean_rel = rel_path.lstrip("/").replace("\\", "/")
-    return f"[https://raw.githubusercontent.com/](https://raw.githubusercontent.com/){repo}/{branch}/{clean_rel}"
+    return f"https://raw.githubusercontent.com/{repo}/{branch}/{clean_rel}"
 
 
 def _sync_github_assets_to_temp(repo: str, branch: str, token: str | None) -> tuple[int, int]:
-    api_url = f"[https://api.github.com/repos/](https://api.github.com/repos/){repo}/git/trees/{branch}?recursive=1"
+    api_url = f"https://api.github.com/repos/{repo}/git/trees/{branch}?recursive=1"
     headers = {"User-Agent": "HappyPawsStreamlitApp"}
     if token:
         headers["Authorization"] = f"Bearer {token}"
@@ -245,7 +245,6 @@ with st.sidebar:
     )
     active_gemini_key = (user_gemini_key or secret_gemini_key).strip()
 
-    # เชื่อมอัตโนมัติครั้งแรกเมื่อมีคีย์และยังไม่เคยเชื่อมคีย์นี้
     conn_state = st.session_state["gemini_conn_state"]
     if active_gemini_key and (not conn_state["connected"] or conn_state["api_key"] != active_gemini_key):
         ok, mdl, msg = test_and_cache_gemini_connection(active_gemini_key)
@@ -398,7 +397,6 @@ if "std_pages_data" not in st.session_state or st.session_state.get("std_last_cf
 
 pages_data = st.session_state["std_pages_data"]
 
-# สร้างแผนปกและรายละเอียดเริ่มต้น (และให้ Gemini อัปเดตเมื่อกดปุ่ม)
 grade_short = GRADE_LEVELS.get(cfg.grade_level, {}).get("grade_tag", cfg.grade_level)
 fallback_listing_raw = build_tpt_listing_kit(cfg, pages_data)
 
@@ -424,7 +422,6 @@ cover_plan: CoverDesignPlan = st.session_state["cover_plan"]
 listing_plan: ListingDesignPlan = st.session_state["listing_plan"]
 
 
-# แถบเครื่องมือแก้ไขแบบเรียลไทม์ & ให้ Gemini ช่วยออกแบบ
 col_a1, col_a2, col_a3 = st.columns([1.1, 1.1, 2.2])
 with col_a1:
     if st.button("🎲 สร้างชุดโจทย์ใหม่ทั้งหมด", use_container_width=True):
@@ -472,7 +469,11 @@ with col_a3:
             ],
             key="rt_action",
         )
-        txt_in = st.text_input("ข้อความหัวข้อหรือคำสั่งใหม่", value=current_pg.title if "หัวข้อ" in act_choice else current_pg.instruction, key="rt_txt")
+        txt_in = st.text_input(
+            "ข้อความหัวข้อหรือคำสั่งใหม่",
+            value=current_pg.title if "หัวข้อ" in act_choice else current_pg.instruction,
+            key="rt_txt",
+        )
         n1_in = st.number_input("ตัวเลข A / จำนวน", min_value=1, max_value=25, value=5, key="rt_n1")
         n2_in = st.number_input("ตัวเลข B / ตัวลบ", min_value=1, max_value=25, value=2, key="rt_n2")
         if st.button("ใช้การแก้ไขทันที", key="rt_apply_btn"):
@@ -493,7 +494,6 @@ with col_a3:
             st.rerun()
 
 
-# ระบบตรวจสอบความถูกต้องของชุดใบงาน
 qa_report = verify_worksheet_packet(pages_data)
 if qa_report.passed and not qa_report.warnings:
     st.success(
@@ -512,7 +512,6 @@ else:
     )
 
 
-# แคชการเรนเดอร์ PDF / ปก / ZIP เพื่อไม่ให้ช้าตอนคลิกดูหน้า
 art_cache_key = (
     cfg_key,
     cfg.frame_style,
@@ -557,13 +556,37 @@ zip_bytes = art["zip_bytes"]
 st.subheader(f"📥 ดาวน์โหลดไฟล์ทั้งหมด ({len(pages_data)} หน้าใบงาน)")
 d1, d2, d3, d4 = st.columns(4)
 with d1:
-    st.download_button("📄 ดาวน์โหลด PDF ทั้งชุด", data=full_pdf, file_name=f"math_worksheet_seed_{seed}.pdf", mime="application/pdf", use_container_width=True)
+    st.download_button(
+        "📄 ดาวน์โหลด PDF ทั้งชุด",
+        data=full_pdf,
+        file_name=f"math_worksheet_seed_{seed}.pdf",
+        mime="application/pdf",
+        use_container_width=True,
+    )
 with d2:
-    st.download_button("👀 พรีวิว TpT 4 หน้า (PDF)", data=preview_pdf, file_name=f"tpt_4_page_preview_seed_{seed}.pdf", mime="application/pdf", use_container_width=True)
+    st.download_button(
+        "👀 พรีวิว TpT 4 หน้า (PDF)",
+        data=preview_pdf,
+        file_name=f"tpt_4_page_preview_seed_{seed}.pdf",
+        mime="application/pdf",
+        use_container_width=True,
+    )
 with d3:
-    st.download_button("🖼️ ดาวน์โหลดปก 1:1 (PNG)", data=cover_png, file_name="cover_1x1_square.png", mime="image/png", use_container_width=True)
+    st.download_button(
+        "🖼️ ดาวน์โหลดปก 1:1 (PNG)",
+        data=cover_png,
+        file_name="cover_1x1_square.png",
+        mime="image/png",
+        use_container_width=True,
+    )
 with d4:
-    st.download_button("📦 ดาวน์โหลด ZIP แพ็กเกจ TpT", data=zip_bytes, file_name=f"happy_paws_bundle_seed_{seed}.zip", mime="application/zip", use_container_width=True)
+    st.download_button(
+        "📦 ดาวน์โหลด ZIP แพ็กเกจ TpT",
+        data=zip_bytes,
+        file_name=f"happy_paws_bundle_seed_{seed}.zip",
+        mime="application/zip",
+        use_container_width=True,
+    )
 
 
 tab1, tab2, tab3, tab4 = st.tabs(
@@ -642,7 +665,7 @@ with tab2:
     rendered_batch = _render_pdf_to_png_bytes_list(
         full_pdf,
         zoom=1.15,
-        page_indices=list(range(batch_idx * per_batch, min(total_pdf_pages, (b_idx + 1) * per_batch))),
+        page_indices=list(range(batch_idx * per_batch, min(total_pdf_pages, (batch_idx + 1) * per_batch))),
     )
     if rendered_batch:
         view_cols = st.columns(3)
