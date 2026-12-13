@@ -73,10 +73,12 @@ def _infer_topic_from_text_and_shape(
         if "less" in t or "fewer" in t:
             return ("kindergarten_t05", "Less Number Box", grade, diff)
         return ("kindergarten_t02", "Comparing Groups (>, <, =)", grade, diff)
-    if "-" in t or any(k in t for k in ["subtract", "subtraction", "take away", "minus", "left"]):
+    if any(k in t for k in ["subtract", "subtraction", "take away", "minus", "left over"]):
         return ("kindergarten_t07", "Subtraction from 10", grade, diff)
     if "+" in t or any(k in t for k in ["add", "addition", "sum", "plus", "make 10"]):
         return ("kindergarten_t06", "Addition to 10", grade, diff)
+    if re.search(r"\d+\s*-\s*\d+", t):
+        return ("kindergarten_t07", "Subtraction from 10", grade, diff)
 
     if rows >= 5 and cols == 1:
         return ("kindergarten_t02", "Comparing Groups (>, <, =)", grade, diff)
