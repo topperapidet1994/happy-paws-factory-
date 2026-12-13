@@ -1,523 +1,248 @@
-import base64
 import copy
 from pathlib import Path
-
-import requests
 import streamlit as st
 
-import worksheet_generator as wg
-
-st.set_page_config(
-    page_title="Happy Paws Worksheet & TpT Studio",
-    page_icon="🐾",
-    layout="wide",
+from worksheet_generator import (
+    DIFFICULTY_PROFILES,
+    FRAME_OPTIONS,
+    GRADE_LEVELS,
+    LAYOUT_MODES,
+    TOPICS,
+    WorksheetConfig,
+    apply_real_patch_to_pages,
+    build_tpt_listing_kit,
+    build_zip_bundle,
+    discover_available_fonts,
+    generate_packet_data,
+    get_topics_for_subject,
+    rebind_page_to_categories,
+    render_pdf_from_pages,
+    render_square_cover_png,
+    scan_categorized_images,
+    select_4_preview_pages,
 )
 
+st.set_page_config(page_title="Happy Paws Worksheet Studio", layout="wide")
 
-def render_pdf_to_pngs(pdf_bytes: bytes, dpi: int = 140) -> list[bytes]:
-    out: list[bytes] = []
+
+@st.cache_data(show_spinner=False)
+def _pdf_to_pngs(pdf_bytes: bytes, scale: float = 1.35) -> list[bytes]:
     try:
-        import fitz  # type: ignore
-
+        import fitz  # PyMuPDF
         doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+        out: list[bytes] = []
+        mat = fitz.Matrix(scale, scale)
         for page in doc:
-            pix = page.get_pixmap(dpi=dpi)
+            pix = page.get_pixmap(matrix=mat, alpha=False)
             out.append(pix.tobytes("png"))
-        doc.close()
+        return out
     except Exception:
-        pass
-    return out
+        return []
 
 
-def get_github_secrets() -> tuple[str, str, str]:
-    gh_cfg = {}
-    if hasattr(st, "secrets"):
-        if "github" in st.secrets:
-            gh_cfg = dict(st.secrets["github"])
-        elif "GITHUB" in st.secrets:
-            gh_cfg = dict(st.secrets["GITHUB"])
-    token = str(gh_cfg.get("token", "")).strip()
-    repo = str(gh_cfg.get("repo", "topperapidet1994/happy-paws-factory-")).strip()
-    branch = str(gh_cfg.get("branch", "main")).strip() or "main"
-    return token, repo, branch
-
-
-def push_file_to_github(repo_rel_path: str, file_bytes: bytes) -> tuple[bool, str]:
-    token, repo, branch = get_github_secrets()
-    if not token or not repo:
-        return False, "ยังไม่ได้ตั้งค่า [github] token ใน Streamlit Secrets"
-
-    clean_path = repo_rel_path.lstrip("/")
-    api_url = f"https://api.github.com/repos/{repo}/contents/{clean_path}"
-    headers = {
-        "Authorization": f"Bearer {token}",
-        "Accept": "application/vnd.github+json",
-    }
-
-    sha = None
-    try:
-        get_res = requests.get(api_url, headers=headers, params={"ref": branch}, timeout=15)
-        if get_res.status_code == 200:
-            sha = get_res.json().get("sha")
-    except Exception as exc:
-        return False, f"เชื่อมต่อ GitHub ไม่สำเร็จ: {exc}"
-
-    payload = {
-        "message": f"Upload asset via web app: {clean_path}",
-        "content": base64.b64encode(file_bytes).decode("utf-8"),
-        "branch": branch,
-    }
-    if sha:
-        payload["sha"] = sha
-
-    try:
-        put_res = requests.put(api_url, headers=headers, json=payload, timeout=25)
-        if put_res.status_code in (200, 201):
-            return True, f"บันทึกถาวรลง GitHub ({repo}) ที่ `{clean_path}` แล้ว"
-        return False, f"GitHub ตอบกลับ {put_res.status_code}: {put_res.text[:150]}"
-    except Exception as exc:
-        return False, f"อัปโหลดขึ้น GitHub ล้มเหลว: {exc}"
-
-
-def ensure_session_state():
-    if "session_cat_dirs" not in st.session_state:
-        st.session_state["session_cat_dirs"] = {}
-    if "last_upload_report" not in st.session_state:
-        st.session_state["last_upload_report"] = []
-    if "patch_feedback" not in st.session_state:
-        st.session_state["patch_feedback"] = ""
-    if "live_frame_style" not in st.session_state:
-        st.session_state["live_frame_style"] = "Auto (Varied)"
-    if "live_font_choice" not in st.session_state:
-        st.session_state["live_font_choice"] = "Auto (Default)"
-    if "live_page_categories" not in st.session_state:
-        st.session_state["live_page_categories"] = []
-
-
-def get_merged_categories() -> dict[str, list[Path]]:
-    ensure_session_state()
-    session_store_root = wg.APP_DIR / "_session_assets"
-    cat_dirs: dict[str, Path] = {}
-    for cat_name, dir_str in st.session_state["session_cat_dirs"].items():
-        p = Path(dir_str)
-        if not p.exists():
-            p = session_store_root / cat_name
-        if p.exists():
-            cat_dirs[cat_name] = p
-    return wg.scan_categorized_images(extra_category_dirs=cat_dirs)
-
-
-def get_active_font_path() -> Path | None:
-    session_font = wg.APP_DIR / "_session_fonts" / "uploaded_display_font.ttf"
-    return session_font if session_font.exists() else None
-
-
-def rebuild_exports_from_pages(pages, cfg: wg.WorksheetConfig, merged_cats: dict[str, list[Path]]):
-    font_path = get_active_font_path()
-    full_pdf = wg.render_pdf_from_pages(
-        pages,
-        cfg,
-        custom_font_path=font_path,
-        include_answer_key=cfg.include_answer_key,
-    )
-    full_pngs = render_pdf_to_pngs(full_pdf, dpi=135)
-    cover_png = wg.render_square_cover_png(cfg, pages, full_pngs, merged_cats, size_px=1200)
-
-    preview_page_nums = wg.select_4_preview_pages(pages)
-    preview_pdf = wg.render_pdf_from_pages(
-        pages,
-        cfg,
-        custom_font_path=font_path,
-        page_subset=preview_page_nums,
-        include_answer_key=False,
-    )
-    preview_png_list = render_pdf_to_pngs(preview_pdf, dpi=150)
-    preview_png_pairs = [
-        (preview_page_nums[i], preview_png_list[i])
-        for i in range(min(len(preview_page_nums), len(preview_png_list)))
-    ]
-    listing_kit = wg.build_tpt_listing_kit(cfg, pages)
-    zip_bytes = wg.build_zip_bundle(
-        full_pdf=full_pdf,
-        preview_pdf=preview_pdf,
-        cover_png=cover_png,
-        preview_pngs=preview_png_pairs,
-        listing_kit=listing_kit,
-        seed=cfg.seed,
-    )
-
-    st.session_state["pages_data"] = pages
-    st.session_state["active_cfg"] = cfg
-    st.session_state["bundle"] = {
-        "full_pdf": full_pdf,
-        "full_pngs": full_pngs,
-        "cover_png": cover_png,
-        "preview_page_nums": preview_page_nums,
-        "preview_pdf": preview_pdf,
-        "preview_png_pairs": preview_png_pairs,
-        "listing_kit": listing_kit,
-        "zip_bytes": zip_bytes,
-    }
+def _save_uploaded_files(uploaded_files, target_dir: Path) -> list[Path]:
+    target_dir.mkdir(parents=True, exist_ok=True)
+    saved: list[Path] = []
+    for uf in uploaded_files or []:
+        dest = target_dir / Path(uf.name).name
+        dest.write_bytes(uf.getbuffer())
+        saved.append(dest)
+    return saved
 
 
 def main():
-    ensure_session_state()
-    st.title("🐾 Happy Paws Worksheet & TpT Studio")
-    st.caption(
-        "No Prep Printable 8.5\" × 11\" Worksheets • Step-by-Step Grade → Subject → Topic Dropdowns • "
-        "Real-Time Frame, Font & Image Category Controls • Overlaid Answer Key"
-    )
+    st.title("Happy Paws Worksheet Studio")
 
-    gh_token, gh_repo, gh_branch = get_github_secrets()
-    cats_map = get_merged_categories()
-    all_cat_names = sorted(cats_map.keys()) if cats_map else ["Animals"]
-    if not st.session_state["live_page_categories"]:
-        st.session_state["live_page_categories"] = list(all_cat_names)
+    if "pages" not in st.session_state:
+        st.session_state.pages = None
+    if "active_cfg" not in st.session_state:
+        st.session_state.active_cfg = None
+    if "patch_status" not in st.session_state:
+        st.session_state.patch_status = ""
 
-    available_fonts = wg.discover_available_fonts(extra_font_path=get_active_font_path())
-    font_options = ["Auto (Default)"] + list(available_fonts.keys())
+    upload_root = Path("/tmp/worksheet_studio_uploads")
+    custom_cat_dirs: dict[str, Path] = {}
 
     with st.sidebar:
-        st.header("🔗 สถานะ GitHub Storage")
-        if gh_token and gh_repo:
-            st.success(f"เชื่อมต่อ GitHub ถาวร: `{gh_repo}` ({gh_branch})")
-        else:
-            st.warning("ยังไม่ได้ตั้ง `[github] token` ใน Secrets")
-
-        st.header("สร้างชุดใบงานตามลำดับ")
-        # ๑. เลือกช่วงชั้น
-        grade_level = st.selectbox(
-            "๑. เลือกช่วงชั้น (Pre-K – Grade 3)",
-            list(wg.GRADE_LEVELS.keys()),
-            index=1,
-        )
-
-        # ๒. เลือกวิชา
-        subject_options = ["All Subjects (Mix & Match)"] + list(wg.SUBJECT_TOPICS.keys())
-        subject_choice = st.selectbox(
-            "๒. เลือกวิชา",
-            subject_options,
+        st.header("ตั้งค่าใบงาน")
+        grade_level = st.selectbox("ระดับชั้น", list(GRADE_LEVELS.keys()), index=1)
+        subject = st.selectbox(
+            "หมวดวิชา",
+            ["All Subjects (Mix & Match)", "Math", "Science", "SEL & Life Skills"],
             index=0,
         )
-
-        # ๓. เลือกหัวข้อ (ดรอปดาวน์) — รองรับมิกซ์ทุกหัวข้อในวิชา หรือเลือกเจาะจงทีละหัวข้อ
-        subj_topic_map = wg.get_topics_for_subject(subject_choice)
-        topic_dropdown_keys = ["ALL_IN_SUBJECT"] + list(subj_topic_map.keys())
-        topic_choice = st.selectbox(
-            "๓. เลือกหัวข้อ (มิกซ์รวมได้ หรือเลือกหัวข้อเดียว)",
-            options=topic_dropdown_keys,
-            index=0,
-            format_func=lambda k: (
-                f"มิกซ์ทุกหัวข้อใน {subject_choice} (Mix All)"
-                if k == "ALL_IN_SUBJECT"
-                else subj_topic_map[k][0]
-            ),
+        subj_topics = get_topics_for_subject(subject)
+        topic_keys = list(subj_topics.keys())
+        selected_topics = st.multiselect(
+            "หัวข้อใบงาน (เลือกได้หลายหัวข้อ)",
+            options=topic_keys,
+            default=topic_keys,
+            format_func=lambda k: subj_topics[k][0],
         )
 
-        if topic_choice == "ALL_IN_SUBJECT":
-            active_topics_list = list(subj_topic_map.keys())
-            mix_extra = st.multiselect(
-                "ปรับแต่งหัวข้อที่มิกซ์รวมกันเพิ่มเติม (เลือกได้ตามต้องการ)",
-                options=list(wg.TOPICS.keys()),
-                default=active_topics_list,
-                format_func=lambda k: wg.TOPICS[k][0],
-            )
-            selected_topics = mix_extra or active_topics_list
-        else:
-            selected_topics = [topic_choice]
-
-        difficulty = st.selectbox("ระดับความยาก", list(wg.DIFFICULTY_PROFILES.keys()), index=1)
+        difficulty = st.selectbox("ระดับความยาก", list(DIFFICULTY_PROFILES.keys()), index=1)
+        total_pages = st.slider("จำนวนหน้าใบงาน (ก่อนเฉลย)", min_value=4, max_value=40, value=10, step=1)
+        seed = st.number_input("Seed", min_value=1, max_value=999999, value=2026, step=1)
         topic_order_mode = st.selectbox("การเรียงลำดับหน้า", ["Varied Every Page", "Grouped by Topic"], index=0)
-        include_answer_key = st.checkbox("แนบหน้าเฉลยทับบนหน้าโจทย์ (Answer Key)", value=True)
+        layout_mode = st.selectbox("รูปแบบการจัดหน้า", LAYOUT_MODES, index=0)
+        frame_style = st.selectbox("รูปแบบกรอบหน้า", list(FRAME_OPTIONS.keys()), index=0)
 
-        total_pages = st.slider("จำนวนหน้าใบงาน (8.5×11 in)", min_value=5, max_value=30, value=25, step=1)
-        seed = st.number_input("Seed (เปลี่ยนเลขเพื่อสุ่มชุดใหม่)", min_value=1, max_value=9999999, value=2026)
+        font_map = discover_available_fonts()
+        uploaded_font = st.file_uploader("อัปโหลดฟอนต์ (.ttf)", type=["ttf"])
+        custom_font_path: Path | None = None
+        if uploaded_font is not None:
+            saved_fonts = _save_uploaded_files([uploaded_font], upload_root / "fonts")
+            if saved_fonts:
+                custom_font_path = saved_fonts[0]
+                font_map[custom_font_path.stem] = str(custom_font_path)
+        font_choice = st.selectbox("ฟอนต์หัวข้อ", ["Auto (Default)"] + list(font_map.keys()), index=0)
+
+        include_answer_key = st.checkbox("แนบหน้าเฉลยทับบนหน้าโจทย์", value=True)
 
         st.divider()
-        st.header("คลังภาพและฟอนต์ (GitHub)")
-        selected_categories = st.multiselect(
-            "หมวดหมู่ภาพเริ่มต้น",
-            options=all_cat_names,
-            default=[c for c in st.session_state["live_page_categories"] if c in all_cat_names] or all_cat_names,
-        )
-        target_cat_input = st.text_input("ชื่อหมวดหมู่ใหม่", value="Animals")
+        st.subheader("หมวดหมู่รูปภาพ & อัปโหลด")
         uploaded_imgs = st.file_uploader(
-            "เลือกไฟล์ภาพ (PNG/JPG/WEBP)",
+            "อัปโหลดรูปภาพเพิ่มเติม",
             type=["png", "jpg", "jpeg", "webp"],
             accept_multiple_files=True,
         )
-        if uploaded_imgs and st.button("💾 บันทึกภาพ & ส่งขึ้น GitHub", use_container_width=True):
-            clean_cat = target_cat_input.strip().replace("/", "_").replace("\\", "_") or "Animals"
-            target_dir = wg.APP_DIR / "_session_assets" / clean_cat
-            target_dir.mkdir(parents=True, exist_ok=True)
-            reports = []
-            for idx, up in enumerate(uploaded_imgs):
-                safe_name = Path(up.name).name or f"img_{idx}.png"
-                raw = up.getbuffer().tobytes()
-                (target_dir / safe_name).write_bytes(raw)
-                ok, msg = push_file_to_github(f"assets/{clean_cat}/{safe_name}", raw)
-                reports.append(f"{'✅' if ok else '⚠️'} {safe_name}: {msg}")
-            st.session_state["session_cat_dirs"][clean_cat] = str(target_dir)
-            if clean_cat not in st.session_state["live_page_categories"]:
-                st.session_state["live_page_categories"].append(clean_cat)
-            st.session_state["last_upload_report"] = reports
-            st.rerun()
+        if uploaded_imgs:
+            saved_imgs = _save_uploaded_files(uploaded_imgs, upload_root / "custom_images")
+            if saved_imgs:
+                custom_cat_dirs["Uploaded Custom"] = upload_root / "custom_images"
 
-        uploaded_font = st.file_uploader("เลือกไฟล์ฟอนต์ (.ttf)", type=["ttf"], accept_multiple_files=False)
-        if uploaded_font is not None and st.button("🔤 บันทึกฟอนต์ & ส่งขึ้น GitHub", use_container_width=True):
-            font_dir = wg.APP_DIR / "_session_fonts"
-            font_dir.mkdir(parents=True, exist_ok=True)
-            raw_font = uploaded_font.getbuffer().tobytes()
-            (font_dir / "uploaded_display_font.ttf").write_bytes(raw_font)
-            orig_name = Path(uploaded_font.name).name or "CustomFont.ttf"
-            ok, msg = push_file_to_github(f"fonts/{orig_name}", raw_font)
-            st.session_state["last_upload_report"] = [f"{'✅' if ok else '⚠️'} {orig_name}: {msg}"]
-            st.rerun()
+        categories_map = scan_categorized_images(extra_category_dirs=custom_cat_dirs)
+        all_cats = list(categories_map.keys())
+        default_cats = ["Uploaded Custom"] if "Uploaded Custom" in all_cats else all_cats
+        selected_categories = st.multiselect("เลือกหมวดหมู่รูปภาพ", options=all_cats, default=default_cats)
 
-        if st.session_state["last_upload_report"]:
-            with st.expander("ผลลัพธ์การอัปโหลดล่าสุด", expanded=True):
-                for line in st.session_state["last_upload_report"]:
-                    st.write(line)
+        st.divider()
+        st.subheader("ปรับแต่งหน้าปก (1:1)")
+        cover_badge_text = st.text_input("ข้อความป้ายมุมซ้าย", value="No Prep")
+        cover_title_override = st.text_input("หัวข้อหลักหน้าปก (เว้นว่าง = อัตโนมัติ)", value="")
+        cover_subtitle_override = st.text_input("หัวข้อรองหน้าปก (เว้นว่าง = อัตโนมัติ)", value="")
 
-        generate_clicked = st.button("🚀 สร้างใบงานชุดใหม่ทั้งหมด", type="primary", use_container_width=True)
+        generate_clicked = st.button("สร้างใบงาน", type="primary", use_container_width=True)
 
-    cfg = wg.WorksheetConfig(
+    cfg = WorksheetConfig(
         grade_level=grade_level,
-        subject=subject_choice,
-        topic_choice=topic_choice,
+        subject=subject,
+        topic_choice="ALL",
         difficulty=difficulty,
-        selected_topics=selected_topics,
+        selected_topics=selected_topics or list(TOPICS.keys()),
         selected_categories=selected_categories,
-        total_pages=int(total_pages),
+        total_pages=total_pages,
         seed=int(seed),
         topic_order_mode=topic_order_mode,
         include_answer_key=include_answer_key,
-        frame_style=st.session_state["live_frame_style"],
-        font_choice=st.session_state["live_font_choice"],
+        frame_style=frame_style,
+        font_choice=font_choice,
+        layout_mode=layout_mode,
+        cover_title_override=cover_title_override,
+        cover_subtitle_override=cover_subtitle_override,
+        cover_badge_text=cover_badge_text,
     )
 
-    if "pages_data" not in st.session_state or generate_clicked:
-        with st.spinner("กำลังสร้างใบงาน 8.5×11 นิ้ว หน้าปก No Prep Printable และชุด 4-Page Preview..."):
-            merged = get_merged_categories()
-            pages = wg.generate_packet_data(cfg, merged)
-            rebuild_exports_from_pages(pages, cfg, merged)
-            st.session_state["patch_feedback"] = ""
+    if generate_clicked:
+        st.session_state.pages = generate_packet_data(cfg, categories_map)
+        st.session_state.active_cfg = copy.deepcopy(cfg)
+        st.session_state.patch_status = f"สร้างใบงาน {len(st.session_state.pages)} หน้าเรียบร้อยแล้ว"
 
-    pages = st.session_state["pages_data"]
+    if st.session_state.pages is None:
+        st.info("ยังไม่ได้สร้างใบงาน — ตั้งค่าที่แถบด้านซ้ายแล้วกดปุ่ม **สร้างใบงาน** เพื่อสร้างชุดใบงาน หน้าเฉลย และหน้าปก")
+        return
 
-    with st.expander("✏️ แก้ไขเฉพาะหน้า / เฉพาะข้อ (แก้ไขได้จริงทันทีโดยไม่กระทบหน้าอื่น)", expanded=False):
-        ec1, ec2, ec3 = st.columns([1.0, 1.0, 2.2])
-        with ec1:
-            edit_page = st.number_input("เลือกหน้าที่", min_value=1, max_value=len(pages), value=1)
-        cur_p_obj = pages[int(edit_page) - 1]
-        max_items_in_page = max(1, len(cur_p_obj.items))
-        with ec2:
-            edit_item = st.number_input(
-                f"ข้อที่ (หน้านี้มี {max_items_in_page} ข้อ)",
-                min_value=1,
-                max_value=max_items_in_page,
-                value=1,
-            )
-        with ec3:
+    pages = st.session_state.pages
+    active_cfg = st.session_state.active_cfg or cfg
+    active_cfg.frame_style = cfg.frame_style
+    active_cfg.font_choice = cfg.font_choice
+    active_cfg.include_answer_key = cfg.include_answer_key
+    active_cfg.layout_mode = cfg.layout_mode
+    active_cfg.cover_title_override = cfg.cover_title_override
+    active_cfg.cover_subtitle_override = cfg.cover_subtitle_override
+    active_cfg.cover_badge_text = cfg.cover_badge_text
+    active_cfg.selected_categories = cfg.selected_categories
+
+    if st.session_state.patch_status:
+        st.success(st.session_state.patch_status)
+
+    with st.expander("แก้ไขเฉพาะจุด / ผูกหมวดหมู่รูปภาพใหม่", expanded=False):
+        c1, c2, c3 = st.columns(3)
+        with c1:
+            p_num = st.number_input("หน้า", min_value=1, max_value=len(pages), value=1, step=1)
+            item_num = st.number_input("ข้อ", min_value=1, max_value=20, value=1, step=1)
+        with c2:
             action_type = st.selectbox(
-                "เลือกสิ่งที่ต้องการแก้ไข",
+                "การแก้ไข",
                 [
-                    "เปลี่ยนตัวเลขในข้อนี้ (Change Numbers)",
-                    "สุ่มรูปภาพข้อนี้ใหม่ (Change Picture)",
                     "สุ่มหน้านี้ใหม่ทั้งหมด (Regenerate Page)",
+                    "สุ่มรูปภาพข้อนี้ใหม่ (Change Picture)",
                     "เปลี่ยนหัวข้อหน้านี้ (Title)",
                     "เปลี่ยนคำสั่งหน้านี้ (Instruction)",
+                    "แก้จำนวน/ตัวเลขข้อนี้",
                 ],
             )
+            custom_text = st.text_input("ข้อความใหม่ (สำหรับหัวข้อ/คำสั่ง)", value="")
+        with c3:
+            num_a = st.number_input("ตัวเลขที่ 1", min_value=1, max_value=25, value=5, step=1)
+            num_b = st.number_input("ตัวเลขที่ 2", min_value=1, max_value=25, value=3, step=1)
 
-        cur_ans = cur_p_obj.items[int(edit_item) - 1].get("answer", "-")
-        st.caption(
-            f"หน้า {edit_page} ปัจจุบันคือเรื่อง: **{cur_p_obj.title}** | "
-            f"ข้อ {edit_item} คำตอบปัจจุบัน: `{cur_ans}`"
-        )
-
-        ec4, ec5, ec6 = st.columns([1.0, 1.0, 2.2])
-        with ec4:
-            new_num_a = st.number_input("ตัวเลขหลัก / ฝั่งซ้าย", min_value=1, max_value=25, value=5)
-        with ec5:
-            new_num_b = st.number_input("ตัวเลขฝั่งขวา (ถ้ามี)", min_value=1, max_value=25, value=3)
-        with ec6:
-            new_text_val = st.text_input(
-                "ข้อความใหม่ (กรณีเปลี่ยนหัวข้อ หรือ คำสั่งหน้านี้)",
-                placeholder="พิมพ์หัวข้อหรือคำสั่งใหม่...",
+        b_col1, b_col2 = st.columns(2)
+        if b_col1.button("ใช้การแก้ไขนี้"):
+            st.session_state.pages, msg = apply_real_patch_to_pages(
+                st.session_state.pages, int(p_num), int(item_num), action_type, custom_text, int(num_a), int(num_b), active_cfg, categories_map
             )
-
-        if st.button("✅ บันทึกการแก้ไขจุดนี้ทันที", type="primary"):
-            with st.spinner(f"กำลังอัปเดตหน้า {edit_page} ข้อ {edit_item}..."):
-                merged = get_merged_categories()
-                new_pages, msg = wg.apply_real_patch_to_pages(
-                    pages=pages,
-                    page_num=int(edit_page),
-                    item_num=int(edit_item),
-                    action_type=action_type,
-                    custom_text=new_text_val,
-                    num_a=int(new_num_a),
-                    num_b=int(new_num_b),
-                    cfg=cfg,
-                    categories_map=merged,
-                )
-                rebuild_exports_from_pages(new_pages, cfg, merged)
-                st.session_state["patch_feedback"] = msg
-                st.rerun()
-
-        if st.session_state["patch_feedback"]:
-            st.success(st.session_state["patch_feedback"])
-
-    b = st.session_state["bundle"]
-    pages = st.session_state["pages_data"]
-
-    d1, d2, d3 = st.columns(3)
-    with d1:
-        st.download_button(
-            "📥 ดาวน์โหลดใบงานเต็ม (8.5×11 PDF)",
-            data=b["full_pdf"],
-            file_name=f"no_prep_printable_worksheet_8.5x11_seed_{seed}.pdf",
-            mime="application/pdf",
-            type="primary",
-            use_container_width=True,
-        )
-    with d2:
-        st.download_button(
-            "📄 ดาวน์โหลด 4-Page TpT Preview (PDF)",
-            data=b["preview_pdf"],
-            file_name=f"tpt_4_page_preview_seed_{seed}.pdf",
-            mime="application/pdf",
-            use_container_width=True,
-        )
-    with d3:
-        st.download_button(
-            "📦 ดาวน์โหลดครบชุด (ZIP: PDF + 4 PNG + Cover + TpT Info)",
-            data=b["zip_bytes"],
-            file_name=f"tpt_packet_seed_{seed}.zip",
-            mime="application/zip",
-            use_container_width=True,
-        )
-
-    st.divider()
-
-    tab1, tab2, tab3, tab4 = st.tabs([
-        "📘 หน้าใบงานจริง & เฉลย (8.5×11 in)",
-        "🖼️ หน้าปก 1:1 (No Prep Printable)",
-        "⭐ 4-Page TpT Preview (PDF & PNG)",
-        "🏷️ ข้อมูลโพสขาย TpT",
-    ])
-
-    with tab1:
-        rt1, rt2, rt3 = st.columns([1.3, 1.3, 1.8])
-        with rt1:
-            chosen_font_live = st.selectbox(
-                "🔤 เปลี่ยนฟอนต์ (เรียลไทม์)",
-                options=font_options,
-                index=font_options.index(st.session_state["live_font_choice"])
-                if st.session_state["live_font_choice"] in font_options
-                else 0,
-            )
-        with rt2:
-            frame_keys = list(wg.FRAME_OPTIONS.keys())
-            chosen_frame_live = st.selectbox(
-                "🖼️ เปลี่ยนกรอบ (เรียลไทม์)",
-                options=frame_keys,
-                index=frame_keys.index(st.session_state["live_frame_style"])
-                if st.session_state["live_frame_style"] in frame_keys
-                else 0,
-            )
-        with rt3:
-            valid_live_cats = [c for c in st.session_state["live_page_categories"] if c in all_cat_names] or all_cat_names
-            chosen_cats_live = st.multiselect(
-                "🐾 หมวดหมู่ภาพที่ใช้ (เรียลไทม์)",
-                options=all_cat_names,
-                default=valid_live_cats,
-            )
-
-        realtime_changed = (
-            chosen_font_live != st.session_state["live_font_choice"]
-            or chosen_frame_live != st.session_state["live_frame_style"]
-            or chosen_cats_live != valid_live_cats
-        )
-        if realtime_changed:
-            cats_changed = chosen_cats_live != valid_live_cats
-            st.session_state["live_font_choice"] = chosen_font_live
-            st.session_state["live_frame_style"] = chosen_frame_live
-            st.session_state["live_page_categories"] = list(chosen_cats_live or all_cat_names)
-
-            updated_cfg = copy.copy(cfg)
-            updated_cfg.font_choice = chosen_font_live
-            updated_cfg.frame_style = chosen_frame_live
-            updated_cfg.selected_categories = list(st.session_state["live_page_categories"])
-
-            merged = get_merged_categories()
-            working_pages = (
-                [
-                    wg.rebind_page_to_categories(
-                        p,
-                        merged,
-                        updated_cfg.selected_categories,
-                        seed_salt=updated_cfg.seed,
-                    )
-                    for p in pages
-                ]
-                if cats_changed
-                else pages
-            )
-            rebuild_exports_from_pages(working_pages, updated_cfg, merged)
+            st.session_state.patch_status = msg
             st.rerun()
 
-        b = st.session_state["bundle"]
-        pages = st.session_state["pages_data"]
+        if b_col2.button("ผูกหมวดหมู่รูปภาพใหม่ทั้งชุด"):
+            st.session_state.pages = [
+                rebind_page_to_categories(p, categories_map, active_cfg.selected_categories, seed_salt=idx + 1)
+                for idx, p in enumerate(st.session_state.pages)
+            ]
+            st.session_state.patch_status = "ผูกหมวดหมู่รูปภาพใหม่ทั้งชุดเรียบร้อยแล้ว"
+            st.rerun()
 
-        total_rendered = max(len(pages), len(b["full_pngs"]))
-        p_sel = st.slider("เลือกดูหน้า (ใบงานจริง + หน้าเฉลยทับบนหน้าโจทย์)", min_value=1, max_value=total_rendered, value=1)
-        if p_sel <= len(pages):
-            cur = pages[p_sel - 1]
-            st.markdown(f"**Worksheet Page {cur.page_num}/{len(pages)}** • `{cur.title}` • {cur.instruction}")
-        else:
-            ak_target = p_sel - len(pages)
-            st.markdown(f"**ANSWER KEY — เฉลยทับบนรูปแบบหน้าโจทย์ที่ {ak_target}**")
-        if p_sel - 1 < len(b["full_pngs"]):
-            st.image(b["full_pngs"][p_sel - 1], use_container_width=True)
+    pages = st.session_state.pages
+    full_pdf = render_pdf_from_pages(
+        pages, active_cfg, custom_font_path=custom_font_path, include_answer_key=active_cfg.include_answer_key
+    )
+    preview_nums = select_4_preview_pages(pages)
+    preview_pdf = render_pdf_from_pages(
+        pages, active_cfg, custom_font_path=custom_font_path, page_subset=preview_nums, include_answer_key=False
+    )
 
+    ws_pngs = _pdf_to_pngs(render_pdf_from_pages(pages, active_cfg, custom_font_path=custom_font_path, include_answer_key=False), scale=1.1)
+    ak_pngs = (
+        _pdf_to_pngs(render_pdf_from_pages(pages, active_cfg, custom_font_path=custom_font_path, include_answer_key=True), scale=1.1)[len(pages):]
+        if active_cfg.include_answer_key
+        else []
+    )
+    cover_png = render_square_cover_png(active_cfg, pages, ws_pngs + ak_pngs, categories_map, size_px=1200)
+    preview_png_pairs = [(num, ws_pngs[num - 1]) for num in preview_nums if 1 <= num <= len(ws_pngs)]
+    listing_kit = build_tpt_listing_kit(active_cfg, pages)
+    zip_bytes = build_zip_bundle(full_pdf, preview_pdf, cover_png, preview_png_pairs, listing_kit, int(active_cfg.seed))
+
+    st.download_button(
+        "ดาวน์โหลด ZIP ทั้งชุด (PDF + Preview + Cover + Listing)",
+        data=zip_bytes,
+        file_name=f"happy_paws_bundle_seed_{active_cfg.seed}.zip",
+        mime="application/zip",
+        type="primary",
+    )
+
+    tab1, tab2, tab3 = st.tabs(["หน้าปก 1:1", "ตัวอย่างใบงาน", "รายละเอียดขาย TpT"])
+    with tab1:
+        st.image(cover_png, caption="หน้าปก 1:1", use_container_width=True)
+        st.download_button("ดาวน์โหลดหน้าปก PNG", data=cover_png, file_name="cover_1x1.png", mime="image/png")
     with tab2:
-        c_img, c_btn = st.columns([2, 1])
-        with c_img:
-            st.image(b["cover_png"], caption="1:1 Square Cover — No Prep Printable (1200×1200 px)", use_container_width=True)
-        with c_btn:
-            st.download_button(
-                "🖼️ ดาวน์โหลดหน้าปก 1:1 (PNG)",
-                data=b["cover_png"],
-                file_name=f"cover_1x1_no_prep_printable_seed_{seed}.png",
-                mime="image/png",
-                type="primary",
-                use_container_width=True,
-            )
-
+        all_rendered = _pdf_to_pngs(full_pdf, scale=1.35)
+        for idx, img_b in enumerate(all_rendered, start=1):
+            st.image(img_b, caption=f"หน้าที่ {idx}", use_container_width=True)
     with tab3:
-        st.markdown(f"**4 หน้าตัวอย่างสำหรับอัปโหลดขึ้น TpT** (คัดเลือกจากหน้า: `{b['preview_page_nums']}`)")
-        cols_prev = st.columns(2)
-        for idx, (p_num, png_bytes) in enumerate(b["preview_png_pairs"]):
-            with cols_prev[idx % 2]:
-                st.image(png_bytes, caption=f"Preview Page {p_num}", use_container_width=True)
-                st.download_button(
-                    f"⬇️ ดาวน์โหลด PNG หน้า {p_num}",
-                    data=png_bytes,
-                    file_name=f"tpt_preview_page_{p_num}.png",
-                    mime="image/png",
-                    key=f"dl_prev_png_{p_num}",
-                    use_container_width=True,
-                )
-
-    with tab4:
-        kit = b["listing_kit"]
-        st.markdown("### ชื่อสินค้าแนะนำสำหรับ TpT (Title)")
-        st.code(kit["title"], language="text")
-        st.markdown("### แท็ก / คำค้นหา (Tags)")
-        st.code(kit["tags"], language="text")
-        st.markdown("### รายละเอียดสินค้า (Product Description)")
-        st.text_area("คัดลอกไปวางในหน้า Listing ของ Teachers Pay Teachers", value=kit["description"], height=320)
+        st.text_input("Title", value=listing_kit["title"])
+        st.text_area("Tags", value=listing_kit["tags"], height=90)
+        st.text_area("Description", value=listing_kit["description"], height=240)
 
 
 if __name__ == "__main__":
