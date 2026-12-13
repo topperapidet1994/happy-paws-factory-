@@ -1,4 +1,4 @@
-"""Engine for cloning worksheet layouts into editable elements and rendering PDFs."""
+"""Engine for cloning worksheet layouts, generating creative packets, and rendering PDFs."""
 
 from __future__ import annotations
 
@@ -133,7 +133,7 @@ def _clamp(val: float, low: float = 0.0, high: float = 1000.0) -> float:
         num = float(val)
     except Exception:
         num = low
-    if num != num:  # NaN check
+    if num != num:
         return low
     return max(low, min(high, num))
 
@@ -162,15 +162,14 @@ def enforce_non_overlapping_layout(
     max_x = 1000.0 - margin
     max_y = 1000.0 - margin
 
-    # 1. Clamp dimensions and positions inside page margins first.
+    # Clamp all elements inside safe printable bounds first.
     for el in out:
         el.w = _clamp(el.w, 16.0, max_x - margin)
         el.h = _clamp(el.h, 14.0, max_y - margin)
         el.x = _clamp(el.x, margin, max_x - el.w)
         el.y = _clamp(el.y, margin, max_y - el.h)
 
-    # 2. Separate non-box elements (text, number, answer_box, line, image, image_group)
-    #    in reading order (top-to-bottom, left-to-right) so none overlap.
+    # Place non-box foreground items in reading order without collisions.
     placed_non_boxes: list[CloneElement] = []
     ordered_indices = sorted(
         range(len(out)),
@@ -182,7 +181,6 @@ def enforce_non_overlapping_layout(
         if el.el_type == "box":
             continue
 
-        # Shift down/right if colliding with already-placed foreground elements.
         guard = 0
         while guard < 120:
             guard += 1
@@ -190,7 +188,6 @@ def enforce_non_overlapping_layout(
             for prev in placed_non_boxes:
                 if _boxes_overlap(el, prev, pad=gap):
                     collided = True
-                    # Try pushing below prev first; if out of vertical space, push to next row/right.
                     cand_y = prev.y + prev.h + gap
                     if cand_y + el.h <= max_y:
                         el.y = cand_y
@@ -205,7 +202,7 @@ def enforce_non_overlapping_layout(
 
         placed_non_boxes.append(el)
 
-    # 3. Expand outer container boxes so they wrap any non-box elements that started inside them.
+    # Expand container boxes if needed so child items stay comfortably inside.
     for el in out:
         if el.el_type != "box":
             continue
