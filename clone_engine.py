@@ -1,29 +1,28 @@
+"""Engine for cloning worksheet layouts into editable elements and rendering PDFs."""
+
+from __future__ import annotations
+
 import base64
 import copy
 import io
 import json
+import os
 import random
 import re
+import tempfile
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from PIL import Image, ImageDraw, ImageStat
+from PIL import Image, ImageDraw
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import letter
 from reportlab.lib.utils import ImageReader
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas
-
-from worksheet_generator import (
-    PALETTES,
-    draw_animal_cluster,
-    draw_animal_image,
-    get_pool_for_categories,
-    pick_unique_sources,
-    register_display_font,
-)
 
 try:
     from google import genai
@@ -35,19 +34,20 @@ except Exception:
 
 @dataclass
 class CloneElement:
-    """Represents a single editable layout element on a cloned worksheet page."""
+    """Single editable element on a cloned worksheet page using 0..1000 coordinates."""
 
-    el_type: str  # "box", "answer_box", "line", "text", "number", "image", "image_group"
-    x: float  # 0..1000 normalized left position
-    y: float  # 0..1000 normalized top position
-    w: float  # 0..1000 normalized width
-    h: float  # 0..1000 normalized height
+    el_type: str = "text"  # "box", "answer_box", "line", "text", "number", "image", "image_group"
+    x: float = 50.0
+    y: float = 50.0
+    w: float = 120.0
+    h: float = 40.0
     text: str = ""
     num_val: int | None = None
     count: int = 1
     font_size: float = 12.0
     bold: bool = False
     align: str = "center"  # "left", "center", "right"
+    font_name: str = ""
     stroke_hex: str = "#0F172A"
     fill_hex: str = ""
     dashed: bool = False
@@ -57,46 +57,218 @@ class CloneElement:
 
 @dataclass
 class ClonedPageTemplate:
-    """Holds all elements and metadata for a single cloned worksheet page."""
+    """Editable page template extracted from an uploaded worksheet image."""
 
-    width_px: int
-    height_px: int
-    title: str
-    border_stroke_hex: str
+    width_px: int = 800
+    height_px: int = 1000
+    title: str = "Cloned Worksheet"
+    border_stroke_hex: str = "#0F172A"
     elements: list[CloneElement] = field(default_factory=list)
-    analysis_source: str = "Local Fallback"
+    analysis_source: str = "Local Grid Fallback"
     diagnostic_msg: str = ""
 
 
-def _clamp_norm(v: Any, default: float = 0.0) -> float:
-    """Clamp numeric coordinates/dimensions into the 0..1000 normalized space."""
-    try:
-        f = float(v)
-        return max(0.0, min(1000.0, f))
-    except Exception:
-        return default
+POPULAR_WORKSHEET_FONTS: dict[str, list[str]] = {
+    "Fredoka (ยอดฮิตใบงานเด็ก กลมน่ารัก)": [
+        "https://github.com/google/fonts/raw/main/ofl/fredoka/Fredoka%5Bwdth%2Cwght%5D.ttf",
+        "https://github.com/google/fonts/raw/main/ofl/fredoka/static/Fredoka-Regular.ttf",
+    ],
+    "Nunito (ยอดฮิตอ่านง่าย สบายตา)": [
+        "https://github.com/google/fonts/raw/main/ofl/nunito/Nunito%5Bwght%5D.ttf",
+        "https://github.com/google/fonts/raw/main/ofl/nunito/static/Nunito-Regular.ttf",
+    ],
+    "Baloo 2 (หัวข้อใบงานน่ารัก เด่นชัด)": [
+        "https://github.com/google/fonts/raw/main/ofl/baloo2/Baloo2%5Bwght%5D.ttf",
+        "https://github.com/google/fonts/raw/main/ofl/baloo2/static/Baloo2-Regular.ttf",
+    ],
+    "Comic Neue (สไตล์ลายเส้นการ์ตูน/ใบงาน)": [
+        "https://github.com/google/fonts/raw/main/ofl/comicneue/ComicNeue-Regular.ttf",
+    ],
+    "Patrick Hand (สไตล์เขียนด้วยมือ/โจทย์เด็ก)": [
+        "https://github.com/google/fonts/raw/main/ofl/patrickhand/PatrickHand-Regular.ttf",
+    ],
+    "Quicksand (ทรงกลมโมเดิร์น ใช้บ่อย)": [
+        "https://github.com/google/fonts/raw/main/ofl/quicksand/Quicksand%5Bwght%5D.ttf",
+        "https://github.com/google/fonts/raw/main/ofl/quicksand/static/Quicksand-Regular.ttf",
+    ],
+    "Noto Sans Thai (ภาษาไทยอ่านง่าย มาตรฐาน)": [
+        "https://github.com/google/fonts/raw/main/ofl/notosansthai/NotoSansThai%5Bwdth%2Cwght%5D.ttf",
+        "https://github.com/google/fonts/raw/main/ofl/notosansthai/static/NotoSansThai-Regular.ttf",
+    ],
+    "Sarabun (ภาษาไทยสุภาพ ใบงาน/แบบฝึกหัด)": [
+        "https://github.com/google/fonts/raw/main/ofl/sarabun/Sarabun-Regular.ttf",
+    ],
+}
 
 
-def _parse_json_loose(raw_txt: str) -> dict[str, Any] | None:
-    """Extract and parse a JSON object from model output even with markdown fences or extra text."""
-    if not raw_txt:
+def ensure_popular_font(font_label: str) -> Path | None:
+    """Download and cache a popular worksheet TTF font if available."""
+    urls = POPULAR_WORKSHEET_FONTS.get(font_label)
+    if not urls:
         return None
-    s = raw_txt.strip()
-    if s.startswith("```"):
-        s = re.sub(r"^```(?:json)?\s*", "", s, flags=re.IGNORECASE)
-        s = re.sub(r"\s*```$", "", s)
-    try:
-        obj = json.loads(s)
-        return obj if isinstance(obj, dict) else None
-    except Exception:
-        match = re.search(r"\{.*\}", s, flags=re.DOTALL)
-        if match:
-            try:
-                obj = json.loads(match.group(0))
-                return obj if isinstance(obj, dict) else None
-            except Exception:
-                return None
+    cache_dir = Path(tempfile.gettempdir()) / "happy_paws_popular_fonts"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    safe_slug = re.sub(r"[^A-Za-z0-9_-]", "_", font_label.split("(")[0].strip())
+    target_path = cache_dir / f"{safe_slug}.ttf"
+    if target_path.exists() and target_path.stat().st_size > 4096:
+        return target_path
+
+    for u in urls:
+        try:
+            req = urllib.request.Request(u, headers={"User-Agent": "HappyPawsFontFetcher/1.0"})
+            with urllib.request.urlopen(req, timeout=12) as resp:
+                data = resp.read()
+                if data and len(data) > 4096:
+                    target_path.write_bytes(data)
+                    return target_path
+        except Exception:
+            continue
     return None
+
+
+def _clamp(val: float, low: float = 0.0, high: float = 1000.0) -> float:
+    """Clamp numeric value safely into [low, high]."""
+    try:
+        num = float(val)
+    except Exception:
+        num = low
+    if num != num:  # NaN check
+        return low
+    return max(low, min(high, num))
+
+
+def _hex_to_rl_color(hex_str: str | None, fallback: colors.Color = colors.HexColor("#0F172A")) -> colors.Color:
+    """Convert a hex color string to a ReportLab Color safely."""
+    if not hex_str:
+        return fallback
+    s = str(hex_str).strip()
+    if not s.startswith("#"):
+        s = "#" + s
+    if re.fullmatch(r"#[0-9A-Fa-f]{6}", s):
+        try:
+            return colors.HexColor(s)
+        except Exception:
+            return fallback
+    return fallback
+
+
+def _parse_json_loose(raw_text: str) -> dict[str, Any] | None:
+    """Extract and parse JSON object from LLM text even if wrapped in markdown fences."""
+    if not raw_text:
+        return None
+    cleaned = raw_text.strip()
+    cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\s*```$", "", cleaned)
+    try:
+        obj = json.loads(cleaned)
+        if isinstance(obj, dict):
+            return obj
+    except Exception:
+        pass
+
+    start = cleaned.find("{")
+    end = cleaned.rfind("}")
+    if start != -1 and end != -1 and end > start:
+        snippet = cleaned[start : end + 1]
+        try:
+            obj = json.loads(snippet)
+            if isinstance(obj, dict):
+                return obj
+        except Exception:
+            pass
+    return None
+
+
+def _call_gemini_text_or_vision(
+    prompt: str,
+    api_key: str,
+    preferred_model: str = "auto",
+    image_bytes: bytes | None = None,
+    mime_type: str = "image/png",
+) -> tuple[str | None, str]:
+    """Call Gemini with optional image and return raw text response and status message."""
+    if not api_key or not api_key.strip():
+        return None, "ยังไม่ได้ใส่ GEMINI_API_KEY"
+
+    candidate_models = (
+        ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-4-hydrogen"]
+        if not preferred_model or preferred_model == "auto"
+        else [preferred_model, "gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3.6-flash"]
+    )
+    seen_models: list[str] = []
+    for m_id in candidate_models:
+        if m_id and m_id not in seen_models:
+            seen_models.append(m_id)
+
+    errors: list[str] = []
+    key_clean = api_key.strip()
+
+    for model_id in seen_models:
+        if genai is not None and genai_types is not None:
+            try:
+                client = genai.Client(api_key=key_clean)
+                contents: list[Any] = []
+                if image_bytes:
+                    contents.append(genai_types.Part.from_bytes(data=image_bytes, mime_type=mime_type or "image/png"))
+                contents.append(prompt)
+                resp = client.models.generate_content(
+                    model=model_id,
+                    contents=contents,
+                    config=genai_types.GenerateContentConfig(
+                        response_mime_type="application/json",
+                        temperature=0.2,
+                    ),
+                )
+                raw_txt = getattr(resp, "text", "") or ""
+                if raw_txt.strip():
+                    return raw_txt, f"OK ({model_id})"
+                errors.append(f"{model_id}: empty response")
+            except Exception as exc:
+                errors.append(f"{model_id}: {str(exc)[:100]}")
+
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_id}:generateContent?key={key_clean}"
+        parts_payload: list[dict[str, Any]] = []
+        if image_bytes:
+            parts_payload.append(
+                {
+                    "inline_data": {
+                        "mime_type": mime_type or "image/png",
+                        "data": base64.b64encode(image_bytes).decode("utf-8"),
+                    }
+                }
+            )
+        parts_payload.append({"text": prompt})
+        payload = {
+            "contents": [{"parts": parts_payload}],
+            "generationConfig": {"responseMimeType": "application/json", "temperature": 0.2},
+        }
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=40) as resp:
+                res_json = json.loads(resp.read().decode("utf-8"))
+            cands = res_json.get("candidates") or []
+            if cands:
+                parts = (cands[0].get("content") or {}).get("parts") or []
+                txt = "".join(p.get("text", "") for p in parts if isinstance(p, dict))
+                if txt.strip():
+                    return txt, f"OK ({model_id})"
+            errors.append(f"{model_id}: empty candidates")
+        except urllib.error.HTTPError as http_err:
+            body_err = ""
+            try:
+                body_err = http_err.read().decode("utf-8", errors="ignore")[:100]
+            except Exception:
+                pass
+            errors.append(f"{model_id} HTTP {http_err.code}: {body_err or http_err.reason}")
+        except Exception as exc:
+            errors.append(f"{model_id}: {str(exc)[:100]}")
+
+    return None, " | ".join(errors[-3:]) if errors else "Gemini unavailable"
 
 
 def _extract_gemini_layout(
@@ -132,200 +304,112 @@ Return ONLY valid JSON:
 }
 Include header labels, outer grid/boxes, math equations/numbers, answer boxes, and any illustrations in back-to-front order."""
 
-    candidate_models = (
-        ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-4-hydrogen"]
-        if not preferred_model or preferred_model == "auto"
-        else [preferred_model, "gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3.6-flash"]
+    raw_txt, status_msg = _call_gemini_text_or_vision(
+        prompt=prompt,
+        api_key=api_key,
+        preferred_model=preferred_model,
+        image_bytes=image_bytes,
+        mime_type=mime_type,
     )
-    # Deduplicate while preserving order
-    seen_models: list[str] = []
-    for m_id in candidate_models:
-        if m_id and m_id not in seen_models:
-            seen_models.append(m_id)
+    if not raw_txt:
+        return None, status_msg
+    parsed = _parse_json_loose(raw_txt)
+    if isinstance(parsed, dict) and parsed.get("elements"):
+        return parsed, status_msg
+    return None, f"{status_msg} (JSON parse failed)"
 
-    errors: list[str] = []
 
-    for model_id in seen_models:
-        if genai is not None and genai_types is not None:
-            try:
-                client = genai.Client(api_key=api_key)
-                resp = client.models.generate_content(
-                    model=model_id,
-                    contents=[
-                        genai_types.Part.from_bytes(data=image_bytes, mime_type=mime_type or "image/png"),
-                        prompt,
-                    ],
-                    config=genai_types.GenerateContentConfig(
-                        response_mime_type="application/json",
-                        temperature=0.1,
-                    ),
+def _build_local_fallback_template(iw: int, ih: int) -> ClonedPageTemplate:
+    """Build a clean local grid template when Gemini is unavailable."""
+    elements: list[CloneElement] = [
+        CloneElement(
+            el_type="text",
+            x=60.0,
+            y=38.0,
+            w=880.0,
+            h=38.0,
+            text="Math Practice Worksheet",
+            font_size=18.0,
+            bold=True,
+            align="center",
+            stroke_hex="#0F172A",
+            fill_hex="#EFF6FF",
+        )
+    ]
+    cols = 2
+    rows = 4
+    margin_x = 60.0
+    gap_x = 30.0
+    start_y = 95.0
+    gap_y = 24.0
+    box_w = (1000.0 - 2 * margin_x - (cols - 1) * gap_x) / cols
+    box_h = (940.0 - start_y - (rows - 1) * gap_y) / rows
+
+    q_num = 1
+    for r in range(rows):
+        for c in range(cols):
+            bx = margin_x + c * (box_w + gap_x)
+            by = start_y + r * (box_h + gap_y)
+            elements.append(
+                CloneElement(
+                    el_type="box",
+                    x=bx,
+                    y=by,
+                    w=box_w,
+                    h=box_h,
+                    stroke_hex="#334155",
+                    fill_hex="#FFFFFF",
                 )
-                parsed = _parse_json_loose(getattr(resp, "text", "") or "")
-                if isinstance(parsed, dict) and parsed.get("elements"):
-                    return parsed, f"OK (google-genai {model_id})"
-                errors.append(f"{model_id} [sdk]: empty elements")
-            except Exception as exc:
-                errors.append(f"{model_id} [sdk]: {str(exc)[:110]}")
-
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_id}:generateContent?key={api_key}"
-        payload = {
-            "contents": [
-                {
-                    "parts": [
-                        {
-                            "inline_data": {
-                                "mime_type": mime_type or "image/png",
-                                "data": base64.b64encode(image_bytes).decode("utf-8"),
-                            }
-                        },
-                        {"text": prompt},
-                    ]
-                }
-            ],
-            "generationConfig": {"responseMimeType": "application/json", "temperature": 0.1},
-        }
-        req = urllib.request.Request(
-            url,
-            data=json.dumps(payload).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
-            method="POST",
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=40) as resp:
-                res_json = json.loads(resp.read().decode("utf-8"))
-            cands = res_json.get("candidates") or []
-            if not cands:
-                errors.append(f"{model_id} [rest]: no candidates")
-                continue
-            parts = (cands[0].get("content") or {}).get("parts") or []
-            txt = "".join(p.get("text", "") for p in parts if isinstance(p, dict))
-            parsed = _parse_json_loose(txt)
-            if isinstance(parsed, dict) and parsed.get("elements"):
-                return parsed, f"OK (REST {model_id})"
-            errors.append(f"{model_id} [rest]: JSON parse failed")
-        except urllib.error.HTTPError as http_err:
-            body_err = ""
-            try:
-                body_err = http_err.read().decode("utf-8", errors="ignore")[:120]
-            except Exception:
-                pass
-            errors.append(f"{model_id} HTTP {http_err.code}: {body_err or http_err.reason}")
-        except Exception as exc:
-            errors.append(f"{model_id} [rest]: {str(exc)[:110]}")
-
-    return None, " | ".join(errors[-4:]) if errors else "Unknown error"
-
-
-def _build_two_col_table_fallback() -> tuple[str, list[CloneElement]]:
-    """Build an editable 2-column x 8-row worksheet fallback layout."""
-    els: list[CloneElement] = [
-        CloneElement(
-            el_type="text",
-            x=80,
-            y=55,
-            w=360,
-            h=30,
-            text="NAME : ___________________",
-            font_size=10.5,
-            bold=True,
-            align="left",
-        ),
-        CloneElement(
-            el_type="text",
-            x=540,
-            y=55,
-            w=380,
-            h=30,
-            text="DATE : ___________________",
-            font_size=10.5,
-            bold=True,
-            align="left",
-        ),
-        CloneElement(
-            el_type="box",
-            x=70,
-            y=105,
-            w=860,
-            h=830,
-            stroke_hex="#1E293B",
-            fill_hex="#FFFFFF",
-        ),
-        CloneElement(
-            el_type="line",
-            x=500,
-            y=105,
-            w=2,
-            h=830,
-            stroke_hex="#1E293B",
-        ),
-    ]
-    sample_pairs = [
-        ("4 + 5 =", "1 + 5 ="),
-        ("3 + 2 =", "4 + 3 ="),
-        ("6 + 1 =", "1 + 8 ="),
-        ("3 + 0 =", "8 + 2 ="),
-        ("1 + 2 =", "9 + 1 ="),
-        ("6 + 2 =", "0 + 0 ="),
-        ("8 + 2 =", "3 + 6 ="),
-        ("2 + 5 =", "4 + 5 ="),
-    ]
-    row_h = 830.0 / 8.0
-    for r_i, (left_eq, right_eq) in enumerate(sample_pairs):
-        ry = 105.0 + r_i * row_h
-        if r_i > 0:
-            els.append(CloneElement(el_type="line", x=70, y=ry, w=860, h=1.5, stroke_hex="#1E293B"))
-        els.append(
-            CloneElement(
-                el_type="text",
-                x=90,
-                y=ry + 18,
-                w=240,
-                h=row_h - 36,
-                text=left_eq,
-                font_size=17.0,
-                bold=True,
-                align="left",
             )
-        )
-        els.append(
-            CloneElement(
-                el_type="answer_box",
-                x=350,
-                y=ry + 20,
-                w=115,
-                h=row_h - 40,
-                stroke_hex="#1E293B",
-                fill_hex="#FFFFFF",
-                dashed=False,
+            elements.append(
+                CloneElement(
+                    el_type="text",
+                    x=bx + 12.0,
+                    y=by + 8.0,
+                    w=45.0,
+                    h=24.0,
+                    text=str(q_num),
+                    font_size=11.0,
+                    bold=True,
+                    align="left",
+                    stroke_hex="#475569",
+                )
             )
-        )
-        els.append(
-            CloneElement(
-                el_type="text",
-                x=520,
-                y=ry + 18,
-                w=240,
-                h=row_h - 36,
-                text=right_eq,
-                font_size=17.0,
-                bold=True,
-                align="left",
+            elements.append(
+                CloneElement(
+                    el_type="image_group",
+                    x=bx + 24.0,
+                    y=by + 34.0,
+                    w=box_w - 48.0,
+                    h=box_h * 0.52,
+                    count=min(8, q_num + 1),
+                    src=("bear", None),
+                )
             )
-        )
-        els.append(
-            CloneElement(
-                el_type="answer_box",
-                x=780,
-                y=ry + 20,
-                w=115,
-                h=row_h - 40,
-                stroke_hex="#1E293B",
-                fill_hex="#FFFFFF",
-                dashed=False,
+            elements.append(
+                CloneElement(
+                    el_type="answer_box",
+                    x=bx + box_w * 0.36,
+                    y=by + box_h - 46.0,
+                    w=box_w * 0.28,
+                    h=34.0,
+                    text="",
+                    stroke_hex="#475569",
+                    fill_hex="#F8FAFC",
+                    dashed=True,
+                )
             )
-        )
+            q_num += 1
 
-    return "Addition Worksheet", els
+    return ClonedPageTemplate(
+        width_px=iw,
+        height_px=ih,
+        title="Math Practice Worksheet",
+        border_stroke_hex="#0F172A",
+        elements=elements,
+        analysis_source="Local Grid Fallback",
+        diagnostic_msg="",
+    )
 
 
 def clone_worksheet_exact(
@@ -334,176 +418,96 @@ def clone_worksheet_exact(
     gemini_api_key: str = "",
     preferred_model: str = "auto",
 ) -> ClonedPageTemplate:
-    """Extract editable elements from a sample worksheet image using Gemini with fallback."""
-    img = Image.open(io.BytesIO(image_bytes)).convert("RGBA")
-    w, h = img.size
+    """Clone an uploaded worksheet image into editable CloneElement objects."""
+    try:
+        pil_im = Image.open(io.BytesIO(image_bytes))
+        iw, ih = pil_im.size
+    except Exception:
+        iw, ih = 800, 1000
 
-    parsed = None
-    diag_msg = "GEMINI_API_KEY not provided"
-    source_lbl = "Local Grid Fallback"
+    parsed, diag_msg = _extract_gemini_layout(
+        image_bytes=image_bytes,
+        mime_type=mime_type,
+        api_key=gemini_api_key,
+        preferred_model=preferred_model,
+    )
+    if not parsed or not isinstance(parsed.get("elements"), list):
+        fb = _build_local_fallback_template(iw, ih)
+        fb.diagnostic_msg = diag_msg
+        return fb
 
-    if gemini_api_key and gemini_api_key.strip():
-        parsed, diag_msg = _extract_gemini_layout(
-            image_bytes,
-            mime_type,
-            gemini_api_key.strip(),
-            preferred_model=preferred_model,
-        )
-        if isinstance(parsed, dict) and parsed.get("elements"):
-            source_lbl = "Gemini Vision Editable Elements"
-        else:
-            source_lbl = "Local Grid Fallback (Gemini unavailable)"
-
+    valid_types = {"box", "answer_box", "line", "text", "number", "image", "image_group"}
     elements: list[CloneElement] = []
-    title = "Cloned Worksheet"
-    border_hex = "#0F172A"
+    for raw_el in parsed["elements"]:
+        if not isinstance(raw_el, dict):
+            continue
+        el_type = str(raw_el.get("el_type", "text")).strip().lower()
+        if el_type not in valid_types:
+            el_type = "text"
 
-    if isinstance(parsed, dict) and parsed.get("elements"):
-        title = str(parsed.get("title") or "Cloned Worksheet").strip()
-        border_hex = str(parsed.get("border_stroke_hex") or "#0F172A").strip()
-        for idx_el, raw_el in enumerate(parsed.get("elements", [])):
-            if not isinstance(raw_el, dict):
-                continue
-            el_type = str(raw_el.get("el_type") or "text").strip().lower()
-            if el_type not in ("box", "answer_box", "line", "text", "number", "image", "image_group"):
-                el_type = "text"
-            ex = _clamp_norm(raw_el.get("x"), 50)
-            ey = _clamp_norm(raw_el.get("y"), 50)
-            ew = max(10.0, _clamp_norm(raw_el.get("w"), 120))
-            eh = max(10.0, _clamp_norm(raw_el.get("h"), 35))
-            txt = str(raw_el.get("text") or "")
-            raw_num = raw_el.get("num_val")
-            try:
-                n_val = int(raw_num) if raw_num is not None else None
-            except Exception:
-                n_val = None
-            if el_type == "number" and n_val is None and txt.strip().lstrip("-").isdigit():
-                n_val = int(txt.strip())
-            cnt = max(1, min(25, int(raw_el.get("count") or 1)))
-            fsz = max(7.0, min(42.0, float(raw_el.get("font_size") or 12.0)))
-            bold = bool(raw_el.get("bold", False))
-            align = str(raw_el.get("align") or "center").lower()
-            s_hex = str(raw_el.get("stroke_hex") or "#0F172A")
-            f_hex = str(raw_el.get("fill_hex") or "")
-            dashed = bool(raw_el.get("dashed", el_type == "answer_box"))
+        x = _clamp(raw_el.get("x", 50.0), 0.0, 990.0)
+        y = _clamp(raw_el.get("y", 50.0), 0.0, 990.0)
+        w = _clamp(raw_el.get("w", 120.0), 5.0, 1000.0 - x)
+        h = _clamp(raw_el.get("h", 36.0), 5.0, 1000.0 - y)
 
-            elements.append(
-                CloneElement(
-                    el_type=el_type,
-                    x=ex,
-                    y=ey,
-                    w=ew,
-                    h=eh,
-                    text=txt,
-                    num_val=n_val,
-                    count=cnt,
-                    font_size=fsz,
-                    bold=bold,
-                    align=align,
-                    stroke_hex=s_hex,
-                    fill_hex=f_hex,
-                    dashed=dashed,
-                    src=("bear" if (idx_el % 2 == 0) else "cat", None),
-                    crop_bytes=None,
-                )
+        num_raw = raw_el.get("num_val")
+        num_val: int | None = None
+        if isinstance(num_raw, (int, float)) and not isinstance(num_raw, bool):
+            num_val = int(num_raw)
+
+        cnt_raw = raw_el.get("count", 1)
+        try:
+            count = max(1, min(30, int(cnt_raw)))
+        except Exception:
+            count = 1
+
+        try:
+            fsize = max(7.0, min(48.0, float(raw_el.get("font_size", 12.0))))
+        except Exception:
+            fsize = 12.0
+
+        align_val = str(raw_el.get("align", "center")).strip().lower()
+        if align_val not in ("left", "center", "right"):
+            align_val = "center"
+
+        elements.append(
+            CloneElement(
+                el_type=el_type,
+                x=x,
+                y=y,
+                w=w,
+                h=h,
+                text=str(raw_el.get("text", "") or ""),
+                num_val=num_val,
+                count=count,
+                font_size=fsize,
+                bold=bool(raw_el.get("bold", False)),
+                align=align_val,
+                stroke_hex=str(raw_el.get("stroke_hex", "#0F172A") or "#0F172A"),
+                fill_hex=str(raw_el.get("fill_hex", "") or ""),
+                dashed=bool(raw_el.get("dashed", False)),
+                src=("bear", None),
             )
-    else:
-        title, elements = _build_two_col_table_fallback()
+        )
+
+    if not elements:
+        fb = _build_local_fallback_template(iw, ih)
+        fb.diagnostic_msg = diag_msg
+        return fb
 
     return ClonedPageTemplate(
-        width_px=w,
-        height_px=h,
-        title=title,
-        border_stroke_hex=border_hex,
+        width_px=iw,
+        height_px=ih,
+        title=str(parsed.get("title", "Cloned Worksheet") or "Cloned Worksheet"),
+        border_stroke_hex=str(parsed.get("border_stroke_hex", "#0F172A") or "#0F172A"),
         elements=elements,
-        analysis_source=source_lbl,
+        analysis_source=f"Gemini Vision ({diag_msg})",
         diagnostic_msg=diag_msg,
     )
 
 
-def edit_cloned_element(
-    page: ClonedPageTemplate,
-    element_index: int,
-    new_text: str | None = None,
-    new_num_val: int | None = None,
-    new_count: int | None = None,
-    new_src: tuple[str, str | None] | None = None,
-    new_font_size: float | None = None,
-    new_x: float | None = None,
-    new_y: float | None = None,
-    new_w: float | None = None,
-    new_h: float | None = None,
-    new_el_type: str | None = None,
-) -> ClonedPageTemplate:
-    """Update text, numeric value, cluster count, font size, type, geometry, or image source."""
-    updated = copy.deepcopy(page)
-    if element_index < 0 or element_index >= len(updated.elements):
-        return updated
-    el = updated.elements[element_index]
-    el.crop_bytes = None
-    if new_el_type is not None:
-        t_clean = str(new_el_type).strip().lower()
-        if t_clean in ("box", "answer_box", "line", "text", "number", "image", "image_group"):
-            el.el_type = t_clean
-    if new_x is not None:
-        el.x = _clamp_norm(new_x, el.x)
-    if new_y is not None:
-        el.y = _clamp_norm(new_y, el.y)
-    if new_w is not None:
-        el.w = max(4.0, _clamp_norm(new_w, el.w))
-    if new_h is not None:
-        el.h = max(4.0, _clamp_norm(new_h, el.h))
-    if new_text is not None:
-        el.text = new_text
-        if new_num_val is None and new_text.strip().lstrip("-").isdigit():
-            el.num_val = int(new_text.strip())
-    if new_num_val is not None:
-        el.num_val = int(new_num_val)
-        el.text = str(int(new_num_val))
-    if new_count is not None:
-        el.count = max(1, min(25, int(new_count)))
-    if new_src is not None:
-        el.src = new_src
-        if el.el_type not in ("image", "image_group"):
-            el.el_type = "image"
-    if new_font_size is not None:
-        el.font_size = max(7.0, min(42.0, float(new_font_size)))
-    return updated
-
-
-def render_overlay_guide_png(
-    orig_image_bytes: bytes,
-    page: ClonedPageTemplate,
-    selected_idx: int = 0,
-) -> bytes:
-    """Draw normalized 0..1000 boxes and element numbers over the original image for exact alignment."""
-    base = Image.open(io.BytesIO(orig_image_bytes)).convert("RGBA")
-    w, h = base.size
-    overlay = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(overlay)
-
-    for idx, el in enumerate(page.elements):
-        x0 = int((el.x / 1000.0) * w)
-        y0 = int((el.y / 1000.0) * h)
-        x1 = int(((el.x + el.w) / 1000.0) * w)
-        y1 = int(((el.y + el.h) / 1000.0) * h)
-        is_sel = idx == selected_idx
-        outline = (220, 38, 38, 255) if is_sel else (37, 99, 235, 175)
-        fill = (220, 38, 38, 36) if is_sel else (37, 99, 235, 14)
-        draw.rectangle([x0, y0, x1, y1], outline=outline, fill=fill, width=3 if is_sel else 1)
-
-        tag = f"#{idx + 1}:{el.el_type[:3]}"
-        draw.rectangle([x0, max(0, y0 - 16), x0 + max(34, len(tag) * 7), y0], fill=outline)
-        draw.text((x0 + 3, max(0, y0 - 14)), tag, fill=(255, 255, 255, 255))
-
-    merged = Image.alpha_composite(base, overlay).convert("RGB")
-    out = io.BytesIO()
-    merged.save(out, format="PNG")
-    return out.getvalue()
-
-
 def template_to_editable_code(page: ClonedPageTemplate) -> str:
-    """Serialize a ClonedPageTemplate into a clean editable JSON code string."""
+    """Serialize a ClonedPageTemplate into clean editable JSON text."""
     payload = {
         "title": page.title,
         "border_stroke_hex": page.border_stroke_hex,
@@ -517,7 +521,7 @@ def template_to_editable_code(page: ClonedPageTemplate) -> str:
                 "text": el.text,
                 "num_val": el.num_val,
                 "count": int(el.count),
-                "font_size": float(el.font_size),
+                "font_size": round(float(el.font_size), 1),
                 "bold": bool(el.bold),
                 "align": el.align,
                 "stroke_hex": el.stroke_hex,
@@ -532,156 +536,363 @@ def template_to_editable_code(page: ClonedPageTemplate) -> str:
 
 
 def apply_editable_code_to_template(
-    base_tpl: ClonedPageTemplate,
-    code_str: str,
-    image_lookup: dict[str, tuple[str, str | None]],
+    base_page: ClonedPageTemplate,
+    code_text: str,
+    image_lookup: dict[str, tuple[str, str | None]] | None = None,
 ) -> tuple[ClonedPageTemplate, str]:
-    """Parse user-edited JSON code string and update a ClonedPageTemplate safely."""
-    parsed = _parse_json_loose(code_str)
-    if not isinstance(parsed, dict):
-        return copy.deepcopy(base_tpl), "รูปแบบโค้ดไม่ถูกต้อง (ต้องเป็น JSON Object)"
+    """Parse user-edited JSON code and return an updated ClonedPageTemplate plus status message."""
+    parsed = _parse_json_loose(code_text)
+    if not isinstance(parsed, dict) or not isinstance(parsed.get("elements"), list):
+        return copy.deepcopy(base_page), "ไม่สามารถอ่านโค้ด JSON ได้ กรุณาตรวจสอบรูปแบบวงเล็บและเครื่องหมายจุลภาค"
 
-    raw_els = parsed.get("elements")
-    if not isinstance(raw_els, list):
-        return copy.deepcopy(base_tpl), "ไม่พบรายการ elements ในโค้ด"
+    lookup = image_lookup or {}
+    valid_types = {"box", "answer_box", "line", "text", "number", "image", "image_group"}
+    new_elements: list[CloneElement] = []
 
-    new_tpl = copy.deepcopy(base_tpl)
-    if parsed.get("title"):
-        new_tpl.title = str(parsed["title"]).strip()
-    if parsed.get("border_stroke_hex"):
-        new_tpl.border_stroke_hex = str(parsed["border_stroke_hex"]).strip()
-
-    rebuilt: list[CloneElement] = []
-    for idx_e, item in enumerate(raw_els):
-        if not isinstance(item, dict):
+    for raw in parsed["elements"]:
+        if not isinstance(raw, dict):
             continue
-        el_type = str(item.get("el_type") or "text").strip().lower()
-        if el_type not in ("box", "answer_box", "line", "text", "number", "image", "image_group"):
+        el_type = str(raw.get("el_type", "text")).strip().lower()
+        if el_type not in valid_types:
             el_type = "text"
 
-        txt = str(item.get("text") or "")
-        raw_num = item.get("num_val")
+        x = _clamp(raw.get("x", 50.0), 0.0, 990.0)
+        y = _clamp(raw.get("y", 50.0), 0.0, 990.0)
+        w = _clamp(raw.get("w", 100.0), 5.0, 1000.0 - x)
+        h = _clamp(raw.get("h", 36.0), 5.0, 1000.0 - y)
+
+        num_raw = raw.get("num_val")
+        num_val = int(num_raw) if isinstance(num_raw, (int, float)) and not isinstance(num_raw, bool) else None
+
         try:
-            num_v = int(raw_num) if raw_num is not None else None
+            count = max(1, min(30, int(raw.get("count", 1))))
         except Exception:
-            num_v = None
-        if num_v is not None and not txt:
-            txt = str(num_v)
+            count = 1
 
-        img_name = str(item.get("image_name") or "").strip()
-        if img_name and img_name in image_lookup:
-            chosen_src = image_lookup[img_name]
-        elif idx_e < len(base_tpl.elements):
-            chosen_src = base_tpl.elements[idx_e].src
-        else:
-            chosen_src = ("bear", None)
+        try:
+            fsize = max(7.0, min(48.0, float(raw.get("font_size", 12.0))))
+        except Exception:
+            fsize = 12.0
 
-        rebuilt.append(
+        align = str(raw.get("align", "center")).strip().lower()
+        if align not in ("left", "center", "right"):
+            align = "center"
+
+        img_name = str(raw.get("image_name", "bear") or "bear").strip()
+        src_tuple = lookup.get(img_name, (img_name, None))
+
+        new_elements.append(
             CloneElement(
                 el_type=el_type,
-                x=_clamp_norm(item.get("x"), 50),
-                y=_clamp_norm(item.get("y"), 50),
-                w=max(8.0, _clamp_norm(item.get("w"), 100)),
-                h=max(8.0, _clamp_norm(item.get("h"), 30)),
-                text=txt,
-                num_val=num_v,
-                count=max(1, min(25, int(item.get("count") or 1))),
-                font_size=max(7.0, min(42.0, float(item.get("font_size") or 12.0))),
-                bold=bool(item.get("bold", False)),
-                align=str(item.get("align") or "center").lower(),
-                stroke_hex=str(item.get("stroke_hex") or "#0F172A"),
-                fill_hex=str(item.get("fill_hex") or ""),
-                dashed=bool(item.get("dashed", el_type == "answer_box")),
-                src=chosen_src,
-                crop_bytes=None,
+                x=x,
+                y=y,
+                w=w,
+                h=h,
+                text=str(raw.get("text", "") or ""),
+                num_val=num_val,
+                count=count,
+                font_size=fsize,
+                bold=bool(raw.get("bold", False)),
+                align=align,
+                stroke_hex=str(raw.get("stroke_hex", "#0F172A") or "#0F172A"),
+                fill_hex=str(raw.get("fill_hex", "") or ""),
+                dashed=bool(raw.get("dashed", False)),
+                src=src_tuple,
             )
         )
 
-    new_tpl.elements = rebuilt
-    return new_tpl, f"อัปเดตจากโค้ดสำเร็จ ({len(rebuilt)} ชิ้นส่วน)"
+    updated = ClonedPageTemplate(
+        width_px=base_page.width_px,
+        height_px=base_page.height_px,
+        title=str(parsed.get("title", base_page.title) or base_page.title),
+        border_stroke_hex=str(parsed.get("border_stroke_hex", base_page.border_stroke_hex) or base_page.border_stroke_hex),
+        elements=new_elements,
+        analysis_source=base_page.analysis_source,
+        diagnostic_msg=base_page.diagnostic_msg,
+    )
+    return updated, f"อัปเดตโครงสร้างเรียบร้อย ({len(new_elements)} ชิ้นส่วน)"
+
+
+def edit_worksheet_with_gemini_prompt(
+    page: ClonedPageTemplate,
+    instruction_prompt: str,
+    api_key: str,
+    preferred_model: str = "auto",
+    available_image_names: list[str] | None = None,
+) -> tuple[ClonedPageTemplate, str]:
+    """Use Gemini to edit an existing worksheet template based on natural-language instructions."""
+    if not instruction_prompt or not instruction_prompt.strip():
+        return copy.deepcopy(page), "กรุณาพิมพ์คำสั่งที่ต้องการให้ Gemini แก้ไข"
+
+    current_code = template_to_editable_code(page)
+    img_hint = ", ".join((available_image_names or [])[:40]) or "bear, cat, dog, bunny, frog"
+    prompt = f"""You are a worksheet layout editor. Update the worksheet JSON according to the user's request.
+Keep coordinates within 0..1000. Preserve valid structure and return ONLY valid JSON with keys "title", "border_stroke_hex", and "elements".
+Available image_name values: {img_hint}
+
+User instruction:
+{instruction_prompt.strip()}
+
+Current worksheet JSON:
+{current_code}"""
+
+    raw_txt, status_msg = _call_gemini_text_or_vision(
+        prompt=prompt,
+        api_key=api_key,
+        preferred_model=preferred_model,
+    )
+    if not raw_txt:
+        return copy.deepcopy(page), f"Gemini ไม่ตอบสนอง: {status_msg}"
+
+    lookup: dict[str, tuple[str, str | None]] = {
+        name: (name, None) for name in (available_image_names or ["bear", "cat", "dog"])
+    }
+    for el in page.elements:
+        if el.src and el.src[0]:
+            lookup[el.src[0]] = el.src
+
+    updated_tpl, apply_msg = apply_editable_code_to_template(page, raw_txt, lookup)
+    if len(updated_tpl.elements) == 0 and len(page.elements) > 0:
+        return copy.deepcopy(page), "Gemini ส่งรายการ elements ว่างกลับมา จึงคงโครงสร้างเดิมไว้"
+    return updated_tpl, f"Gemini แก้ไขเรียบร้อย ({status_msg}) • {apply_msg}"
+
+
+def edit_cloned_element(
+    page: ClonedPageTemplate,
+    element_index: int,
+    new_el_type: str | None = None,
+    new_text: str | None = None,
+    new_num_val: int | None = None,
+    new_count: int | None = None,
+    new_font_size: float | None = None,
+    new_x: float | None = None,
+    new_y: float | None = None,
+    new_w: float | None = None,
+    new_h: float | None = None,
+    new_src: tuple[str, str | None] | None = None,
+) -> ClonedPageTemplate:
+    """Return a copy of page with one element edited safely."""
+    updated = copy.deepcopy(page)
+    if element_index < 0 or element_index >= len(updated.elements):
+        return updated
+
+    el = updated.elements[element_index]
+    if new_el_type is not None:
+        el.el_type = str(new_el_type)
+    if new_text is not None:
+        el.text = str(new_text)
+    if new_num_val is not None:
+        el.num_val = int(new_num_val)
+    if new_count is not None:
+        el.count = max(1, min(30, int(new_count)))
+    if new_font_size is not None:
+        el.font_size = max(7.0, min(48.0, float(new_font_size)))
+    if new_x is not None:
+        el.x = _clamp(new_x, 0.0, 990.0)
+    if new_y is not None:
+        el.y = _clamp(new_y, 0.0, 990.0)
+    if new_w is not None:
+        el.w = _clamp(new_w, 5.0, 1000.0 - el.x)
+    if new_h is not None:
+        el.h = _clamp(new_h, 5.0, 1000.0 - el.y)
+    if new_src is not None:
+        el.src = new_src
+        el.crop_bytes = None
+    return updated
+
+
+def render_overlay_guide_png(
+    orig_bytes: bytes,
+    page: ClonedPageTemplate,
+    selected_idx: int = 0,
+) -> bytes:
+    """Draw element bounding boxes and indices (0..1000) over the original worksheet image."""
+    try:
+        im = Image.open(io.BytesIO(orig_bytes)).convert("RGB")
+    except Exception:
+        im = Image.new("RGB", (800, 1000), "white")
+
+    max_side = 900
+    w, h = im.size
+    if max(w, h) > max_side:
+        scale = max_side / float(max(w, h))
+        im = im.resize((max(1, int(w * scale)), max(1, int(h * scale))), Image.Resampling.LANCZOS)
+
+    cw, ch = im.size
+    draw = ImageDraw.Draw(im)
+
+    for idx, el in enumerate(page.elements):
+        x0 = int((el.x / 1000.0) * cw)
+        y0 = int((el.y / 1000.0) * ch)
+        x1 = int(((el.x + el.w) / 1000.0) * cw)
+        y1 = int(((el.y + el.h) / 1000.0) * ch)
+        is_sel = idx == selected_idx
+        outline_col = "#DC2626" if is_sel else "#2563EB"
+        width_px = 3 if is_sel else 1
+        draw.rectangle([x0, y0, x1, y1], outline=outline_col, width=width_px)
+
+        tag = f"#{idx + 1}"
+        tx0 = max(0, x0)
+        ty0 = max(0, y0 - 14)
+        draw.rectangle([tx0, ty0, tx0 + 28, ty0 + 14], fill=outline_col)
+        draw.text((tx0 + 3, ty0 + 1), tag, fill="#FFFFFF")
+
+    buf = io.BytesIO()
+    im.save(buf, format="PNG")
+    return buf.getvalue()
 
 
 def mutate_cloned_pages(
     base_tpl: ClonedPageTemplate,
     categories_map: dict[str, list[Path]],
-    selected_categories: list[str] | None,
+    selected_categories: list[str],
     total_pages: int = 1,
     seed: int = 2026,
-    swap_images: bool = False,
-    swap_numbers: bool = False,
+    swap_images: bool = True,
+    swap_numbers: bool = True,
     swap_colors: bool = False,
 ) -> list[ClonedPageTemplate]:
-    """Generate 1..100 pages keeping coordinates while randomizing images, numbers, or colors."""
-    n_pages = max(1, min(100, int(total_pages)))
+    """Generate 1..100 cloned pages by mutating numbers, images, and/or border colors."""
+    total_pages = max(1, min(100, int(total_pages)))
+    pool: list[tuple[str, str | None]] = []
+    for cat in selected_categories or list(categories_map.keys()):
+        for p in categories_map.get(cat, []):
+            pool.append((p.stem, str(p)))
+    if not pool:
+        pool = [("bear", None), ("cat", None), ("dog", None), ("bunny", None)]
+
+    palette = ["#0F172A", "#1D4ED8", "#047857", "#B45309", "#7E22CE", "#BE123C"]
     rng = random.Random(int(seed))
-    pool = get_pool_for_categories(categories_map, selected_categories)
-    out_pages: list[ClonedPageTemplate] = []
+    pages: list[ClonedPageTemplate] = []
 
-    for p_idx in range(n_pages):
-        page_copy = copy.deepcopy(base_tpl)
-        accent_hex, tint_hex = PALETTES[(p_idx + rng.randint(0, len(PALETTES) - 1)) % len(PALETTES)]
+    for p_idx in range(total_pages):
+        pg = copy.deepcopy(base_tpl)
         if swap_colors:
-            page_copy.border_stroke_hex = accent_hex
+            pg.border_stroke_hex = rng.choice(palette)
 
-        img_els = [el for el in page_copy.elements if el.el_type in ("image", "image_group")]
-        if swap_images and pool:
-            new_srcs = [
-                (p.stem, str(p))
-                for p in rng.choices(pool, k=max(1, len(img_els)))
-            ]
-        elif swap_images:
-            new_srcs = pick_unique_sources(max(1, len(img_els)), rng, [])
-        else:
-            new_srcs = []
-
-        img_cursor = 0
-        for el in page_copy.elements:
-            if swap_colors:
-                if el.stroke_hex and el.stroke_hex.lower() not in ("#ffffff", ""):
-                    el.stroke_hex = accent_hex
-                if el.fill_hex and el.fill_hex.lower() not in ("#ffffff", ""):
-                    el.fill_hex = tint_hex
+        page_img = rng.choice(pool)
+        for el in pg.elements:
+            if swap_colors and el.el_type in ("box", "answer_box"):
+                el.stroke_hex = pg.border_stroke_hex
 
             if swap_images and el.el_type in ("image", "image_group"):
+                chosen_img = rng.choice(pool) if p_idx > 0 else page_img
+                el.src = chosen_img
                 el.crop_bytes = None
-                if img_cursor < len(new_srcs):
-                    el.src = new_srcs[img_cursor]
-                    img_cursor += 1
+                if el.el_type == "image_group":
+                    el.count = rng.randint(1, 9)
 
-            if swap_numbers:
-                if el.el_type == "number" and el.num_val is not None:
-                    new_v = rng.randint(1, max(9, min(20, el.num_val + 4)))
-                    el.num_val = new_v
-                    el.text = str(new_v)
-                elif el.el_type == "image_group" and el.count > 1:
-                    el.count = rng.randint(1, min(12, max(5, el.count + 2)))
-                elif el.el_type == "text" and any(op in el.text for op in ("+", "-", "=")):
-                    def _rep_num(match):
-                        """Replace numeric literals with randomized values."""
-                        orig = int(match.group(0))
-                        return str(rng.randint(1, max(9, min(20, orig + 3))))
+            if swap_numbers and el.el_type == "number":
+                el.num_val = rng.randint(1, 12)
+            elif swap_numbers and el.el_type == "text":
+                expr_match = re.fullmatch(r"\s*(\d+)\s*([+\-])\s*(\d+)\s*=\s*", el.text or "")
+                if expr_match:
+                    op = expr_match.group(2)
+                    a = rng.randint(1, 9)
+                    b = rng.randint(1, 9)
+                    if op == "-" and b > a:
+                        a, b = b, a
+                    el.text = f"{a} {op} {b} = "
 
-                    if "=" in el.text:
-                        lhs, rhs = el.text.split("=", 1)
-                        lhs_new = re.sub(r"\d+", _rep_num, lhs)
-                        el.text = f"{lhs_new}={rhs}"
+        pages.append(pg)
 
-        out_pages.append(page_copy)
-
-    return out_pages
+    return pages
 
 
-def _safe_hex(hex_str: str, fallback: str = "#0F172A") -> colors.Color:
-    """Safely convert a hex color string to a ReportLab Color instance."""
-    try:
-        s = (hex_str or "").strip()
-        if not s.startswith("#"):
-            s = f"#{s}"
-        if len(s) in (4, 7):
-            return colors.HexColor(s)
-    except Exception:
-        pass
-    return colors.HexColor(fallback)
+def register_display_font(
+    font_choice: str = "Auto (Default)",
+    custom_font_path: Path | str | None = None,
+) -> str:
+    """Register a TrueType font for ReportLab if available, otherwise fallback to Helvetica."""
+    candidates: list[Path] = []
+    if custom_font_path:
+        candidates.append(Path(custom_font_path))
+
+    if font_choice in POPULAR_WORKSHEET_FONTS:
+        cached = ensure_popular_font(font_choice)
+        if cached:
+            candidates.append(cached)
+
+    for env_var in ("WORKSHEET_FONT_PATH", "CUSTOM_FONT_PATH"):
+        ev = os.environ.get(env_var, "").strip()
+        if ev:
+            candidates.append(Path(ev))
+
+    for sys_fp in (
+        Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
+        Path("/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf"),
+        Path("C:/Windows/Fonts/arial.ttf"),
+    ):
+        candidates.append(sys_fp)
+
+    for fp in candidates:
+        if not fp or not fp.exists() or not fp.is_file():
+            continue
+        reg_name = f"CustomFont_{re.sub(r'[^A-Za-z0-9_]', '_', fp.stem)}"
+        if reg_name in pdfmetrics.getRegisteredFontNames():
+            return reg_name
+        try:
+            pdfmetrics.registerFont(TTFont(reg_name, str(fp)))
+            return reg_name
+        except Exception:
+            continue
+
+    return "Helvetica"
+
+
+def _draw_fallback_icon(c: canvas.Canvas, cx: float, cy: float, radius: float, label: str = "bear") -> None:
+    """Draw a clean vector animal token on PDF canvas when no external image file is available."""
+    c.saveState()
+    c.setStrokeColor(colors.HexColor("#1E293B"))
+    c.setFillColor(colors.HexColor("#DBEAFE"))
+    c.setLineWidth(1.2)
+    c.circle(cx, cy, radius, stroke=1, fill=1)
+    ear_r = radius * 0.36
+    c.circle(cx - radius * 0.68, cy + radius * 0.68, ear_r, stroke=1, fill=1)
+    c.circle(cx + radius * 0.68, cy + radius * 0.68, ear_r, stroke=1, fill=1)
+    c.setFillColor(colors.HexColor("#0F172A"))
+    eye_r = max(1.2, radius * 0.12)
+    c.circle(cx - radius * 0.32, cy + radius * 0.12, eye_r, stroke=0, fill=1)
+    c.circle(cx + radius * 0.32, cy + radius * 0.12, eye_r, stroke=0, fill=1)
+    c.restoreState()
+
+
+def _draw_image_or_icon(
+    c: canvas.Canvas,
+    x_pt: float,
+    y_bottom_pt: float,
+    w_pt: float,
+    h_pt: float,
+    src: tuple[str, str | None],
+    crop_bytes: bytes | None = None,
+) -> None:
+    """Draw a raster image from crop_bytes or file path onto PDF canvas, with vector icon fallback."""
+    img_bytes: bytes | None = crop_bytes
+    if not img_bytes and src and src[1]:
+        p = Path(src[1])
+        if p.exists() and p.is_file():
+            try:
+                img_bytes = p.read_bytes()
+            except Exception:
+                img_bytes = None
+
+    if img_bytes:
+        try:
+            im = Image.open(io.BytesIO(img_bytes))
+            iw, ih = im.size
+            if iw > 0 and ih > 0:
+                scale = min(w_pt / float(iw), h_pt / float(ih))
+                dw = max(4.0, iw * scale)
+                dh = max(4.0, ih * scale)
+                dx = x_pt + (w_pt - dw) * 0.5
+                dy = y_bottom_pt + (h_pt - dh) * 0.5
+                c.drawImage(ImageReader(io.BytesIO(img_bytes)), dx, dy, width=dw, height=dh, mask="auto")
+                return
+        except Exception:
+            pass
+
+    rad = max(5.0, min(w_pt, h_pt) * 0.34)
+    _draw_fallback_icon(c, x_pt + w_pt * 0.5, y_bottom_pt + h_pt * 0.5, rad, label=src[0] if src else "bear")
 
 
 def render_cloned_pdf(
@@ -690,71 +901,93 @@ def render_cloned_pdf(
     custom_font_path: Path | str | None = None,
 ) -> bytes:
     """Render ClonedPageTemplate pages onto 8.5x11 inch US Letter PDF pages."""
-    font_name = register_display_font(font_choice=font_choice, custom_font_path=custom_font_path)
+    resolved_font_path = custom_font_path
+    if resolved_font_path is None and font_choice in POPULAR_WORKSHEET_FONTS:
+        resolved_font_path = ensure_popular_font(font_choice)
+
+    font_name = register_display_font(font_choice=font_choice, custom_font_path=resolved_font_path)
     page_w, page_h = letter
+    margin_pt = 28.0
+    usable_w = page_w - 2 * margin_pt
+    usable_h = page_h - 2 * margin_pt
+
     buf = io.BytesIO()
     c = canvas.Canvas(buf, pagesize=letter)
-    c.setTitle("Cloned Worksheet")
 
-    for page in pages:
+    for p_idx, page in enumerate(pages or []):
+        if p_idx > 0:
+            c.showPage()
+
+        c.saveState()
+        c.setStrokeColor(_hex_to_rl_color(page.border_stroke_hex, colors.HexColor("#0F172A")))
+        c.setLineWidth(1.2)
+        c.rect(margin_pt, margin_pt, usable_w, usable_h, stroke=1, fill=0)
+
         for el in page.elements:
-            px = (el.x / 1000.0) * page_w
-            pw = (el.w / 1000.0) * page_w
-            ph = (el.h / 1000.0) * page_h
-            py = page_h - ((el.y + el.h) / 1000.0) * page_h
+            x_pt = margin_pt + (el.x / 1000.0) * usable_w
+            y_top_pt = page_h - margin_pt - (el.y / 1000.0) * usable_h
+            w_pt = max(4.0, (el.w / 1000.0) * usable_w)
+            h_pt = max(4.0, (el.h / 1000.0) * usable_h)
+            y_bottom_pt = y_top_pt - h_pt
 
-            c.saveState()
+            stroke_c = _hex_to_rl_color(el.stroke_hex, colors.HexColor("#0F172A"))
+            fill_c = _hex_to_rl_color(el.fill_hex, colors.white) if el.fill_hex else None
+
             if el.el_type in ("box", "answer_box"):
-                has_fill = bool(el.fill_hex and el.fill_hex.strip())
-                c.setStrokeColor(_safe_hex(el.stroke_hex, "#0F172A"))
-                if has_fill:
-                    c.setFillColor(_safe_hex(el.fill_hex, "#FFFFFF"))
-                c.setLineWidth(1.4 if el.el_type == "answer_box" else 1.1)
+                c.saveState()
+                c.setStrokeColor(stroke_c)
+                c.setLineWidth(1.1 if el.el_type == "box" else 1.0)
                 if el.dashed:
-                    c.setDash([4, 2.5])
-                c.roundRect(px, py, pw, ph, radius=4, stroke=1, fill=1 if has_fill else 0)
-                c.setDash([])
+                    c.setDash(4, 3)
+                if fill_c is not None:
+                    c.setFillColor(fill_c)
+                    c.rect(x_pt, y_bottom_pt, w_pt, h_pt, stroke=1, fill=1)
+                else:
+                    c.rect(x_pt, y_bottom_pt, w_pt, h_pt, stroke=1, fill=0)
+                c.restoreState()
 
             elif el.el_type == "line":
-                c.setStrokeColor(_safe_hex(el.stroke_hex, "#0F172A"))
-                c.setLineWidth(1.1)
-                if pw >= ph:
-                    mid_y = py + ph / 2.0
-                    c.line(px, mid_y, px + pw, mid_y)
-                else:
-                    mid_x = px + pw / 2.0
-                    c.line(mid_x, py, mid_x, py + ph)
+                c.saveState()
+                c.setStrokeColor(stroke_c)
+                c.setLineWidth(1.0)
+                if el.dashed:
+                    c.setDash(3, 3)
+                c.line(x_pt, y_top_pt, x_pt + w_pt, y_top_pt)
+                c.restoreState()
+
+            elif el.el_type == "image":
+                _draw_image_or_icon(c, x_pt, y_bottom_pt, w_pt, h_pt, el.src, crop_bytes=el.crop_bytes)
+
+            elif el.el_type == "image_group":
+                cnt = max(1, min(30, int(el.count)))
+                cols = max(1, math.ceil(math.sqrt(cnt)))
+                rows = max(1, math.ceil(cnt / cols))
+                cell_w = w_pt / cols
+                cell_h = h_pt / rows
+                for item_i in range(cnt):
+                    r_i = item_i // cols
+                    c_i = item_i % cols
+                    ix = x_pt + c_i * cell_w
+                    iy = y_top_pt - (r_i + 1) * cell_h
+                    _draw_image_or_icon(c, ix, iy, cell_w, cell_h, el.src, crop_bytes=el.crop_bytes)
 
             elif el.el_type in ("text", "number"):
-                txt = el.text or (str(el.num_val) if el.num_val is not None else "")
-                if txt:
-                    c.setFillColor(_safe_hex(el.stroke_hex, "#0F172A"))
-                    use_font = font_name if el.bold else "Helvetica"
-                    c.setFont(use_font, el.font_size)
-                    ty = py + ph / 2.0 - el.font_size * 0.34
+                disp_txt = el.text if el.el_type == "text" else (str(el.num_val) if el.num_val is not None else "")
+                if disp_txt:
+                    c.saveState()
+                    c.setFillColor(stroke_c)
+                    fsize = max(7.0, min(48.0, float(el.font_size)))
+                    c.setFont(font_name, fsize)
+                    ty = y_bottom_pt + max(2.0, (h_pt - fsize) * 0.5)
                     if el.align == "left":
-                        c.drawString(px + 2, ty, txt)
+                        c.drawString(x_pt + 2.0, ty, disp_txt)
                     elif el.align == "right":
-                        c.drawRightString(px + pw - 2, ty, txt)
+                        c.drawRightString(x_pt + w_pt - 2.0, ty, disp_txt)
                     else:
-                        c.drawCentredString(px + pw / 2.0, ty, txt)
+                        c.drawCentredString(x_pt + w_pt * 0.5, ty, disp_txt)
+                    c.restoreState()
 
-            elif el.el_type in ("image", "image_group"):
-                if el.crop_bytes:
-                    try:
-                        reader = ImageReader(io.BytesIO(el.crop_bytes))
-                        c.drawImage(reader, px, py, width=pw, height=ph, mask="auto", preserveAspectRatio=True)
-                    except Exception:
-                        pass
-                else:
-                    if el.el_type == "image_group" and el.count > 1:
-                        draw_animal_cluster(c, el.src, px, py, pw, ph, el.count)
-                    else:
-                        draw_animal_image(c, el.src, px, py, pw, ph)
-
-            c.restoreState()
-
-        c.showPage()
+        c.restoreState()
 
     c.save()
     return buf.getvalue()
