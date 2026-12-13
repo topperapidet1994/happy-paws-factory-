@@ -278,7 +278,7 @@ if work_mode.startswith("1."):
             st.session_state["cloned_base_tpl"] = base_tpl
             st.session_state["cloned_pages"] = [base_tpl]
             st.session_state["cloned_orig_bytes"] = sample_file.getvalue()
-            st.session_state["cloned_code_editor"] = template_to_editable_code(base_tpl)
+            st.session_state["cloned_code_text"] = template_to_editable_code(base_tpl)
 
     base_tpl: ClonedPageTemplate | None = st.session_state.get("cloned_base_tpl")
     cloned_pages: list[ClonedPageTemplate] | None = st.session_state.get("cloned_pages")
@@ -301,14 +301,16 @@ if work_mode.startswith("1."):
         if not img_choices:
             img_choices = {"bear": ("bear", None), "cat": ("cat", None), "dog": ("dog", None)}
 
+        if "cloned_code_text" not in st.session_state:
+            st.session_state["cloned_code_text"] = template_to_editable_code(cloned_pages[0])
+
         with st.expander("💻 โค้ดโครงสร้างใบงาน (แก้โค้ดแล้วกดรันเพื่ออัปเดตหน้าทันที)", expanded=True):
-            if "cloned_code_editor" not in st.session_state:
-                st.session_state["cloned_code_editor"] = template_to_editable_code(cloned_pages[0])
             st.caption(f"ชื่อรูปในหมวดที่เลือก ({len(img_choices)} รูป): {', '.join(list(img_choices.keys())[:25])}")
             edited_code_str = st.text_area(
                 "แก้ไขโค้ดโครงสร้างใบงาน (JSON)",
+                value=st.session_state["cloned_code_text"],
                 height=260,
-                key="cloned_code_editor",
+                key="cloned_code_editor_widget",
             )
             c_run1, c_run2 = st.columns([2, 1])
             with c_run1:
@@ -320,12 +322,12 @@ if work_mode.startswith("1."):
                     )
                     st.session_state["cloned_base_tpl"] = updated_base
                     st.session_state["cloned_pages"] = [updated_base]
-                    st.session_state["cloned_code_editor"] = template_to_editable_code(updated_base)
+                    st.session_state["cloned_code_text"] = template_to_editable_code(updated_base)
                     st.success(status_msg)
                     st.rerun()
             with c_run2:
                 if st.button("🔄 ซิงก์โค้ดจากชิ้นส่วนปัจจุบัน", use_container_width=True):
-                    st.session_state["cloned_code_editor"] = template_to_editable_code(cloned_pages[0])
+                    st.session_state["cloned_code_text"] = template_to_editable_code(cloned_pages[0])
                     st.rerun()
 
         sel_pg_num = st.number_input(
@@ -383,7 +385,7 @@ if work_mode.startswith("1."):
                     )
                     cloned_pages[int(sel_pg_num) - 1] = updated_p
                     st.session_state["cloned_pages"] = cloned_pages
-                    st.session_state["cloned_code_editor"] = template_to_editable_code(updated_p)
+                    st.session_state["cloned_code_text"] = template_to_editable_code(updated_p)
                     st.rerun()
             with b_save_num:
                 if st.button("🔢 บันทึกค่าตัวเลขใหม่", use_container_width=True):
@@ -396,7 +398,7 @@ if work_mode.startswith("1."):
                     )
                     cloned_pages[int(sel_pg_num) - 1] = updated_p
                     st.session_state["cloned_pages"] = cloned_pages
-                    st.session_state["cloned_code_editor"] = template_to_editable_code(updated_p)
+                    st.session_state["cloned_code_text"] = template_to_editable_code(updated_p)
                     st.rerun()
             with b_save_img:
                 if st.button("🖼️ เปลี่ยนรูปภาพของชิ้นนี้", use_container_width=True):
@@ -408,7 +410,7 @@ if work_mode.startswith("1."):
                     )
                     cloned_pages[int(sel_pg_num) - 1] = updated_p
                     st.session_state["cloned_pages"] = cloned_pages
-                    st.session_state["cloned_code_editor"] = template_to_editable_code(updated_p)
+                    st.session_state["cloned_code_text"] = template_to_editable_code(updated_p)
                     st.rerun()
 
         first_pdf = render_cloned_pdf(
@@ -468,7 +470,7 @@ if work_mode.startswith("1."):
         with b_reset:
             if st.button("↩️ รีเซ็ตกลับเป็นต้นฉบับที่ถอดได้", use_container_width=True):
                 st.session_state["cloned_pages"] = [base_tpl]
-                st.session_state["cloned_code_editor"] = template_to_editable_code(base_tpl)
+                st.session_state["cloned_code_text"] = template_to_editable_code(base_tpl)
                 st.rerun()
 
         full_cloned_pdf = render_cloned_pdf(cloned_pages, font_choice=font_choice, custom_font_path=custom_font_path)
