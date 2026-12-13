@@ -174,6 +174,11 @@ with st.sidebar:
     st.header("Gemini API Key (สำหรับถอดโครงสร้างจากภาพ)")
     secret_gemini_key = _get_secret("GEMINI_API_KEY", "")
     user_gemini_key = st.text_input("GEMINI_API_KEY", value="", type="password")
+    gemini_model_choice = st.selectbox(
+        "โมเดล Gemini",
+        ["auto", "gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-4-hydrogen"],
+        index=0,
+    )
     active_gemini_key = (user_gemini_key or secret_gemini_key).strip()
     if active_gemini_key:
         st.caption("✅ เชื่อมต่อ GEMINI_API_KEY แล้ว")
@@ -274,6 +279,7 @@ if work_mode.startswith("1."):
                 image_bytes=sample_file.getvalue(),
                 mime_type=sample_file.type or "image/png",
                 gemini_api_key=active_gemini_key,
+                preferred_model=gemini_model_choice,
             )
             st.session_state["cloned_base_tpl"] = base_tpl
             st.session_state["cloned_pages"] = [base_tpl]
