@@ -5,7 +5,7 @@ import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import letter
 from reportlab.lib.units import inch
@@ -27,11 +27,34 @@ GRADE_LEVELS = {
     "Grade 3 (Ages 8-9)": {"min_n": 3, "max_n": 25, "max_add": 25, "grade_tag": "Grade 3"},
 }
 
-SUBJECTS = {
-    "Math": "Mathematics (คณิตศาสตร์)",
-    "Science": "Science & Nature (วิทยาศาสตร์)",
-    "SEL": "Social-Emotional Learning / SEL (ทักษะอารมณ์และสังคม)",
+SUBJECT_TOPICS: dict[str, dict[str, tuple[str, str]]] = {
+    "Math": {
+        "counting": ("Counting & Number Sense", "Count the pictures in each box and write the number."),
+        "comparing": ("Comparing Numbers (>, <, =)", "Count both sides and write >, <, or = in the middle box."),
+        "matching": ("Match Pictures to Numbers", "Count the pictures on the left and draw a line to the matching number."),
+        "greater_less": ("Greater Than or Less Than", "Compare the two groups and write the requested number in the box."),
+        "addition": ("Picture Addition", "Count and add both picture groups together, then write the sum."),
+        "subtraction": ("Picture Subtraction", "Start with the first group, take away the second, and write what is left."),
+        "pattern": ("Picture Patterns (Choose Picture)", "Look at the pattern and circle the picture choice (A, B, or C) that comes next."),
+        "picture_value": ("Picture Value Grid", "Use the picture values at the top to solve each box."),
+    },
+    "Science": {
+        "science_habitat": ("Animal & Nature Group Count", "Observe the picture groups and record the total count in each box."),
+        "science_compare": ("Compare Nature Groups (>, <, =)", "Compare the two picture groups and write >, <, or = in the box."),
+        "science_match": ("Match Specimens to Counts", "Count the pictures on the left and draw a line to the matching number."),
+        "science_pattern": ("Nature Cycle Patterns (A, B, C)", "Follow the visual sequence and circle A, B, or C for what comes next."),
+    },
+    "SEL & Life Skills": {
+        "sel_feelings": ("Feelings & Check-In Tally", "Count each picture set and write the number in the box."),
+        "sel_compare": ("Compare Daily Habit Groups", "Compare both sides and write >, <, or = in the middle box."),
+        "sel_pattern": ("Routine & Behavior Patterns", "Follow the visual sequence and circle A, B, or C for what comes next."),
+        "sel_value": ("Kindness & Habit Value Grid", "Use the picture values at the top to solve each box."),
+    },
 }
+
+TOPICS: dict[str, tuple[str, str]] = {}
+for _subj_topics in SUBJECT_TOPICS.values():
+    TOPICS.update(_subj_topics)
 
 DIFFICULTY_PROFILES = {
     "Easy": {"label": "Easy", "scale": 0.7},
@@ -45,27 +68,6 @@ FRAME_OPTIONS = {
     "Double Dashed Frame": 1,
     "Pill Frame": 2,
     "Top-Bottom Bar Frame": 3,
-}
-
-# topic_key -> (subject, title, instruction)
-TOPICS = {
-    # Math
-    "counting": ("Math", "Counting & Number Sense", "Count the pictures in each box and write the number."),
-    "comparing": ("Math", "Comparing Numbers (>, <, =)", "Count both sides and write >, <, or = in the middle box."),
-    "matching": ("Math", "Match Pictures to Numbers", "Count the pictures on the left and draw a line to the matching number."),
-    "greater_less": ("Math", "Greater Than or Less Than", "Compare the two groups and write the requested number in the box."),
-    "addition": ("Math", "Picture Addition", "Count and add both picture groups together, then write the sum."),
-    "subtraction": ("Math", "Picture Subtraction", "Start with the first group, take away the second, and write what is left."),
-    "pattern": ("Math", "Picture Patterns (Choose Picture)", "Look at the pattern and circle the picture choice (A, B, or C) that comes next."),
-    "picture_value": ("Math", "Picture Value Grid", "Use the picture values at the top to solve each box."),
-    # Science
-    "science_habitat": ("Science", "Nature & Specimen Count", "Observe each nature group and write the total count in the box."),
-    "science_compare": ("Science", "Compare Nature Groups (>, <, =)", "Compare the two nature groups and write >, <, or = in the box."),
-    "science_pattern": ("Science", "Nature Cycle Patterns", "Look at the sequence and circle A, B, or C that comes next."),
-    # SEL
-    "sel_feelings": ("SEL", "Emotion & Check-In Tally", "Count each picture set and write the number in the box."),
-    "sel_compare": ("SEL", "Compare Daily Moments (>, <, =)", "Compare both picture groups and write >, <, or = in the middle box."),
-    "sel_pattern": ("SEL", "Daily Routine Patterns", "Follow the visual routine and circle A, B, or C that comes next."),
 }
 
 PALETTES = [
@@ -86,21 +88,17 @@ FALLBACK_KEYS = [
 ]
 
 
-def get_topics_by_subject(subject_name: str) -> list[str]:
-    return [k for k, v in TOPICS.items() if v[0] == subject_name]
-
-
 @dataclass
 class WorksheetConfig:
     grade_level: str = "Kindergarten (Ages 5-6)"
-    subject: str = "Math"
-    topic_mode: str = "Single Topic (Varied Layouts)"
-    selected_topics: list[str] = field(default_factory=lambda: ["counting"])
+    subject: str = "All Subjects (Mix & Match)"
+    topic_choice: str = "ALL"
     difficulty: str = "Medium"
+    selected_topics: list[str] = field(default_factory=lambda: list(TOPICS.keys()))
     selected_categories: list[str] = field(default_factory=list)
     total_pages: int = 25
     seed: int = 2026
-    topic_order_mode: str = "Mixed / Varied"
+    topic_order_mode: str = "Varied Every Page"
     include_answer_key: bool = True
     frame_style: str = "Auto (Varied)"
     font_choice: str = "Auto (Default)"
@@ -118,6 +116,12 @@ class PageData:
     badge_src: tuple[str, str | None]
     items: list[dict] = field(default_factory=list)
     extra: dict = field(default_factory=dict)
+
+
+def get_topics_for_subject(subject: str) -> dict[str, tuple[str, str]]:
+    if subject == "All Subjects (Mix & Match)" or subject not in SUBJECT_TOPICS:
+        return dict(TOPICS)
+    return dict(SUBJECT_TOPICS[subject])
 
 
 def discover_available_fonts(extra_font_path: Path | str | None = None) -> dict[str, str]:
@@ -165,6 +169,21 @@ def register_display_font(
         except Exception:
             pass
     return "Helvetica-Bold"
+
+
+def _load_pil_font(size: int, bold: bool = False):
+    candidates = [
+        APP_DIR / "fonts" / "KGPrimaryPenmanship.ttf",
+        SDCARD_DIR / "fonts" / "KGPrimaryPenmanship.ttf",
+        Path("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf") if bold else Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
+    ]
+    for fp in candidates:
+        if fp.exists():
+            try:
+                return ImageFont.truetype(str(fp), size=size)
+            except Exception:
+                continue
+    return ImageFont.load_default()
 
 
 def scan_categorized_images(
@@ -286,89 +305,34 @@ def _number_range(cfg: WorksheetConfig) -> tuple[int, int]:
     return low, min(25, high)
 
 
-def _variant_title_and_instruction(topic: str, page_num: int, rng: random.Random) -> tuple[str, str]:
-    _, base_title, base_inst = TOPICS[topic]
-    sub_variants = {
-        "counting": [
-            ("Counting & Number Sense", "Count the pictures in each box and write the number."),
-            ("How Many? Count & Write", "Count each animal group carefully and write the total number."),
-            ("Picture Counting Challenge", "Count the objects in every box and fill in the answer box."),
-        ],
-        "comparing": [
-            ("Comparing Numbers (>, <, =)", "Count both sides and write >, <, or = in the middle box."),
-            ("Compare & Symbol Match", "Compare the left and right groups and write >, <, or =."),
-        ],
-        "matching": [
-            ("Match Pictures to Numbers", "Count the pictures on the left and draw a line to the matching number."),
-            ("Count & Connect", "Find how many are in each box and connect to its number."),
-        ],
-        "greater_less": [
-            ("Greater Than or Less Than", "Compare the two groups and write the requested number in the box."),
-            ("Spot the Greater / Less Group", "Look at both sides and write the target number in the box."),
-        ],
-        "addition": [
-            ("Picture Addition", "Count and add both picture groups together, then write the sum."),
-            ("Add the Groups Together", "Combine the left and right pictures and write the sum."),
-        ],
-        "subtraction": [
-            ("Picture Subtraction", "Start with the first group, take away the second, and write what is left."),
-            ("Find What Is Left", "Subtract the second group from the first and write the answer."),
-        ],
-        "pattern": [
-            ("Picture Patterns (Choose Picture)", "Look at the pattern and circle the picture choice (A, B, or C) that comes next."),
-            ("Complete the Visual Pattern", "Study the sequence and circle A, B, or C for the next picture."),
-        ],
-        "picture_value": [
-            ("Picture Value Grid", "Use the picture values at the top to solve each box."),
-            ("Code & Value Math", "Replace each picture with its value at the top to solve."),
-        ],
-        "science_habitat": [
-            ("Nature & Specimen Count", "Observe each nature group and write the total count in the box."),
-            ("Field Observation Tally", "Count the items in each observation box and record the number."),
-        ],
-        "science_compare": [
-            ("Compare Nature Groups (>, <, =)", "Compare the two nature groups and write >, <, or = in the box."),
-            ("Nature Quantity Comparison", "Compare both sides and write >, <, or = in the center box."),
-        ],
-        "science_pattern": [
-            ("Nature Cycle Patterns", "Look at the sequence and circle A, B, or C that comes next."),
-            ("Pattern Sequence in Nature", "Find what comes next in the sequence and circle A, B, or C."),
-        ],
-        "sel_feelings": [
-            ("Emotion & Check-In Tally", "Count each picture set and write the number in the box."),
-            ("Mindful Counting Check-In", "Count each group calmly and write the number in the box."),
-        ],
-        "sel_compare": [
-            ("Compare Daily Moments (>, <, =)", "Compare both picture groups and write >, <, or = in the middle box."),
-            ("Balance & Compare Groups", "Compare the two sides and write >, <, or = in the box."),
-        ],
-        "sel_pattern": [
-            ("Daily Routine Patterns", "Follow the visual routine and circle A, B, or C that comes next."),
-            ("Routine Order Choices", "Look at the pattern and circle A, B, or C for what comes next."),
-        ],
-    }
-    pool_v = sub_variants.get(topic, [(base_title, base_inst)])
-    return pool_v[(page_num - 1 + rng.randint(0, len(pool_v) - 1)) % len(pool_v)]
-
-
 def generate_single_page_data(
     page_num: int,
     topic: str,
     cfg: WorksheetConfig,
     pool: list[Path],
     rng: random.Random,
+    variant_index: int = 0,
 ) -> PageData:
-    var_title, var_inst = _variant_title_and_instruction(topic, page_num, rng)
-    accent, tint = PALETTES[(page_num - 1 + rng.randint(0, 3)) % len(PALETTES)]
+    base_title, base_inst = TOPICS[topic]
+    accent, tint = PALETTES[(page_num - 1 + variant_index + rng.randint(0, 3)) % len(PALETTES)]
     badge = pick_unique_sources(1, rng, pool)[0]
     low, high = _number_range(cfg)
-    layout_id = page_num * 3 + rng.randint(0, 7)
+    layout_id = page_num * 3 + variant_index + rng.randint(0, 5)
+
+    # Vary title & instruction slightly when repeating a single chosen topic so every page looks fresh
+    title_variants = [
+        base_title,
+        f"{base_title} — Set {variant_index + 1}",
+        f"{base_title} (Practice {page_num})",
+        f"{base_title} • Fun Challenge",
+    ]
+    chosen_title = title_variants[variant_index % len(title_variants)] if variant_index > 0 else base_title
 
     page = PageData(
         page_num=page_num,
         topic=topic,
-        title=var_title,
-        instruction=var_inst,
+        title=chosen_title,
+        instruction=base_inst,
         layout_id=layout_id,
         accent_hex=accent,
         tint_hex=tint,
@@ -376,21 +340,29 @@ def generate_single_page_data(
     )
 
     if topic in ("counting", "science_habitat", "sel_feelings"):
-        grid_choices = [(3, 3), (2, 4), (2, 3), (3, 2)]
-        rows, cols = grid_choices[layout_id % len(grid_choices)]
+        grid_shapes = [(3, 3), (2, 4), (2, 3), (3, 2)]
+        rows, cols = grid_shapes[(page_num + variant_index) % len(grid_shapes)]
         n = rows * cols
         srcs = pick_unique_sources(n, rng, pool)
         page.extra = {"rows": rows, "cols": cols}
+        used_counts: list[int] = []
         for i in range(n):
             cnt = rng.randint(low, high)
+            if cnt in used_counts and (high - low + 1) >= n:
+                candidates = [k for k in range(low, high + 1) if k not in used_counts]
+                if candidates:
+                    cnt = rng.choice(candidates)
+            used_counts.append(cnt)
             page.items.append({"idx": i + 1, "src": srcs[i], "count": cnt, "answer": str(cnt)})
 
     elif topic in ("comparing", "science_compare", "sel_compare"):
-        rows = 4 if layout_id % 2 == 0 else 5
+        rows = 4 if (page_num + variant_index) % 2 == 0 else 5
         srcs = pick_unique_sources(rows * 2, rng, pool)
         for i in range(rows):
             ln = rng.randint(low, high)
             rn = rng.randint(low, high)
+            if i == 0 and ln == rn:
+                rn = min(25, ln + 1)
             sym = ">" if ln > rn else ("<" if ln < rn else "=")
             page.items.append({
                 "idx": i + 1,
@@ -401,8 +373,8 @@ def generate_single_page_data(
                 "answer": sym,
             })
 
-    elif topic == "matching":
-        rows = 5
+    elif topic in ("matching", "science_match"):
+        rows = 4 if (page_num + variant_index) % 2 == 1 else 5
         srcs = pick_unique_sources(rows, rng, pool)
         pool_nums = list(range(low, max(high, low + rows + 2) + 1))
         true_nums = rng.sample(pool_nums, min(rows, len(pool_nums)))
@@ -418,12 +390,12 @@ def generate_single_page_data(
             })
 
     elif topic == "greater_less":
-        rows = 4
+        rows = 4 if (page_num + variant_index) % 2 == 0 else 5
         srcs = pick_unique_sources(rows * 2, rng, pool)
-        ask_greater = (layout_id % 2 == 0)
+        ask_greater = ((page_num + variant_index) % 2 == 0)
         page.extra = {"ask_greater": ask_greater}
         for i in range(rows):
-            a, b = rng.sample(range(low, max(high, low + 3) + 1), 2)
+            a, b = rng.sample(range(low, max(high, low + 4) + 1), 2)
             ans = max(a, b) if ask_greater else min(a, b)
             page.items.append({
                 "idx": i + 1,
@@ -437,7 +409,7 @@ def generate_single_page_data(
     elif topic == "addition":
         g = GRADE_LEVELS.get(cfg.grade_level, GRADE_LEVELS["Kindergarten (Ages 5-6)"])
         max_sum = g["max_add"]
-        rows = 5
+        rows = 4 if (page_num + variant_index) % 2 == 1 else 5
         srcs = pick_unique_sources(rows * 2, rng, pool)
         for i in range(rows):
             a = rng.randint(1, max(2, max_sum // 2))
@@ -452,7 +424,7 @@ def generate_single_page_data(
             })
 
     elif topic == "subtraction":
-        rows = 5
+        rows = 4 if (page_num + variant_index) % 2 == 1 else 5
         srcs = pick_unique_sources(rows * 2, rng, pool)
         for i in range(rows):
             total = rng.randint(3, max(4, high))
@@ -467,12 +439,12 @@ def generate_single_page_data(
             })
 
     elif topic in ("pattern", "science_pattern", "sel_pattern"):
-        rows = 5
+        rows = 4 if (page_num + variant_index) % 2 == 1 else 5
         srcs = pick_unique_sources(rows * 3, rng, pool)
         labels = ["A", "B", "C"]
         for i in range(rows):
             a, b, c_dist = srcs[3 * i], srcs[3 * i + 1], srcs[3 * i + 2]
-            pattern_type = (i + layout_id) % 3
+            pattern_type = (i + variant_index) % 3
             if pattern_type == 0:
                 seq, correct = [a, b, a, b], a
             elif pattern_type == 1:
@@ -492,15 +464,15 @@ def generate_single_page_data(
                 "answer": f"{correct_label} ({correct[0]})",
             })
 
-    else:
+    else:  # picture_value / sel_value
         srcs = pick_unique_sources(3, rng, pool)
         vals = rng.sample(range(1, 8), 3)
         legend = [{"src": srcs[k], "val": vals[k]} for k in range(3)]
         page.extra = {"legend": legend}
         for idx in range(6):
-            l1 = legend[idx % 3]
-            l2 = legend[(idx + 1) % 3]
-            is_add = ((idx + layout_id) % 2 == 0)
+            l1 = legend[(idx + variant_index) % 3]
+            l2 = legend[(idx + variant_index + 1) % 3]
+            is_add = ((idx + variant_index) % 2 == 0)
             if not is_add and l1["val"] < l2["val"]:
                 l1, l2 = l2, l1
             ans = (l1["val"] + l2["val"]) if is_add else (l1["val"] - l2["val"])
@@ -518,28 +490,44 @@ def generate_single_page_data(
 def generate_packet_data(cfg: WorksheetConfig, categories_map: dict[str, list[Path]]) -> list[PageData]:
     rng = random.Random(cfg.seed)
     pool = get_pool_for_categories(categories_map, cfg.selected_categories)
-    subject_topics = get_topics_by_subject(cfg.subject)
-    valid_selected = [t for t in cfg.selected_topics if t in subject_topics]
-    active_topics = valid_selected or subject_topics or list(TOPICS.keys())
+    active_topics = [t for t in cfg.selected_topics if t in TOPICS] or list(TOPICS.keys())
     total_pages = max(4, min(40, int(cfg.total_pages)))
 
-    topic_seq: list[str] = []
+    topic_seq: list[tuple[str, int]] = []
+    topic_counts: dict[str, int] = {}
+
     if len(active_topics) == 1:
-        topic_seq = [active_topics[0]] * total_pages
+        only_t = active_topics[0]
+        for idx in range(total_pages):
+            topic_seq.append((only_t, idx))
     elif cfg.topic_order_mode == "Grouped by Topic":
         per_topic = max(1, total_pages // len(active_topics))
         for t in active_topics:
-            topic_seq.extend([t] * per_topic)
+            for v_i in range(per_topic):
+                topic_seq.append((t, v_i))
         while len(topic_seq) < total_pages:
-            topic_seq.append(active_topics[len(topic_seq) % len(active_topics)])
+            t_next = active_topics[len(topic_seq) % len(active_topics)]
+            v_next = topic_counts.get(t_next, 0)
+            topic_seq.append((t_next, v_next))
+            topic_counts[t_next] = v_next + 1
         topic_seq = topic_seq[:total_pages]
     else:
         for idx in range(total_pages):
-            topic_seq.append(active_topics[idx % len(active_topics)])
+            t_pick = active_topics[idx % len(active_topics)]
+            v_pick = topic_counts.get(t_pick, 0)
+            topic_seq.append((t_pick, v_pick))
+            topic_counts[t_pick] = v_pick + 1
         rng.shuffle(topic_seq)
 
     return [
-        generate_single_page_data(p_idx + 1, topic_seq[p_idx], cfg, pool, rng)
+        generate_single_page_data(
+            p_idx + 1,
+            topic_seq[p_idx][0],
+            cfg,
+            pool,
+            rng,
+            variant_index=topic_seq[p_idx][1],
+        )
         for p_idx in range(total_pages)
     ]
 
@@ -556,7 +544,7 @@ def rebind_page_to_categories(
 
     updated.badge_src = pick_unique_sources(1, rng, pool)[0]
 
-    if updated.topic in ("counting", "science_habitat", "sel_feelings", "matching"):
+    if updated.topic in ("counting", "science_habitat", "sel_feelings", "matching", "science_match"):
         srcs = pick_unique_sources(len(updated.items), rng, pool)
         for idx, it in enumerate(updated.items):
             it["src"] = srcs[idx]
@@ -587,7 +575,7 @@ def rebind_page_to_categories(
             it["correct_idx"] = c_idx
             it["answer"] = f"{labels[c_idx]} ({correct[0]})"
 
-    elif updated.topic == "picture_value":
+    elif updated.topic in ("picture_value", "sel_value"):
         legend = updated.extra.get("legend", [])
         srcs = pick_unique_sources(max(3, len(legend)), rng, pool)
         for k, l_item in enumerate(legend):
@@ -632,7 +620,7 @@ def apply_real_patch_to_pages(
             return updated, f"เปลี่ยนคำสั่งหน้า {page_num} เรียบร้อยแล้ว"
 
     if action_type == "สุ่มหน้านี้ใหม่ทั้งหมด (Regenerate Page)":
-        new_p = generate_single_page_data(page_num, target_page.topic, cfg, pool, rng)
+        new_p = generate_single_page_data(page_num, target_page.topic, cfg, pool, rng, variant_index=page_num)
         updated[page_num - 1] = new_p
         return updated, f"สุ่มโจทย์และรูปภาพหน้า {page_num} ใหม่ทั้งหน้าแล้ว"
 
@@ -664,10 +652,10 @@ def apply_real_patch_to_pages(
     a_val = max(1, min(25, int(num_a or 1)))
     b_val = max(1, min(25, int(num_b or 1)))
 
-    if topic in ("counting", "science_habitat", "sel_feelings", "matching"):
+    if topic in ("counting", "science_habitat", "sel_feelings", "matching", "science_match"):
         item["count"] = a_val
         item["answer"] = str(a_val)
-        if topic == "matching":
+        if topic in ("matching", "science_match"):
             target_page.extra["right_nums"] = [it["count"] for it in target_page.items]
             rng.shuffle(target_page.extra["right_nums"])
         return updated, f"แก้จำนวนหน้า {page_num} ข้อ {item_num} เป็น {a_val} แล้ว"
@@ -1001,7 +989,7 @@ def render_page_items(
             draw_animal_cluster(c, item["right_src"], right_x, ry + 8, right_w, rh - 16, item["right_n"])
             c.restoreState()
 
-    elif t == "matching":
+    elif t in ("matching", "science_match"):
         rows = len(page.items)
         right_nums = page.extra.get("right_nums", [it["count"] for it in page.items])
         gap = 8.0
@@ -1253,22 +1241,6 @@ def render_pdf_from_pages(
     return buf.getvalue()
 
 
-def _load_pil_font(size: int, bold: bool = False):
-    candidates = [
-        APP_DIR / "fonts" / "KGPrimaryPenmanship.ttf",
-        Path("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf") if bold else Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
-    ]
-    for fp in candidates:
-        if fp.exists():
-            try:
-                from PIL import ImageFont
-                return ImageFont.truetype(str(fp), size=size)
-            except Exception:
-                pass
-    from PIL import ImageFont
-    return ImageFont.load_default()
-
-
 def render_square_cover_png(
     cfg: WorksheetConfig,
     pages: list[PageData],
@@ -1283,37 +1255,36 @@ def render_square_cover_png(
     gold = (245, 158, 11)
     white = (255, 255, 255)
 
+    font_badge = _load_pil_font(26, bold=True)
+    font_hero = _load_pil_font(68, bold=True)
+    font_sub = _load_pil_font(34, bold=True)
+    font_sec = _load_pil_font(30, bold=True)
+    font_list = _load_pil_font(25, bold=False)
+
     cover = Image.new("RGB", (size_px, size_px), bg_color)
     draw = ImageDraw.Draw(cover)
 
-    f_badge = _load_pil_font(24, bold=True)
-    f_hero_title = _load_pil_font(68, bold=True)
-    f_nopp = _load_pil_font(44, bold=True)
-    f_sub = _load_pil_font(28, bold=False)
-    f_sec = _load_pil_font(30, bold=True)
-    f_item = _load_pil_font(24, bold=False)
+    # Top hero banner
+    draw.rounded_rectangle([36, 36, size_px - 36, 275], radius=28, fill=navy)
+    draw.rounded_rectangle([64, 56, 390, 102], radius=14, fill=gold)
+    draw.text((82, 65), "HAPPY PAWS LEARNING", fill=navy, font=font_badge)
 
-    # Top banner
-    draw.rounded_rectangle([32, 32, size_px - 32, 295], radius=28, fill=navy)
-    draw.rounded_rectangle([60, 54, 430, 98], radius=14, fill=gold)
-    draw.text((78, 63), "HAPPY PAWS LEARNING", fill=navy, font=f_badge)
-
-    # Highlighted "NO PREP PRINTABLE" badge
-    draw.rounded_rectangle([450, 54, size_px - 60, 104], radius=16, fill=crimson, outline=gold, width=3)
-    draw.text((505, 62), "NO PREP PRINTABLE", fill=white, font=f_nopp)
+    # Highlight "No Prep Printable" prominently
+    draw.rounded_rectangle([412, 56, 765, 102], radius=14, fill=crimson)
+    draw.text((434, 65), "NO PREP PRINTABLE", fill=white, font=font_badge)
 
     grade_short = GRADE_LEVELS.get(cfg.grade_level, {}).get("grade_tag", cfg.grade_level)
-    main_heading = f"{grade_short} {cfg.subject} Worksheets"
-    draw.text((60, 120), main_heading[:34], fill=white, font=f_hero_title)
+    subj_label = cfg.subject if cfg.subject != "All Subjects (Mix & Match)" else "Multi-Subject"
+    draw.text((64, 118), f"{grade_short} {subj_label}", fill=white, font=font_hero)
     draw.text(
-        (60, 215),
-        f"{len(pages)} Pages  •  {cfg.difficulty}  •  No Prep Printable + Answer Key",
-        fill=(226, 232, 240),
-        font=f_sub,
+        (64, 204),
+        f"No Prep Printable • {len(pages)} Pages • {cfg.difficulty} • Answer Key",
+        fill=(254, 240, 138),
+        font=font_sub,
     )
 
-    # 2 side-by-side worksheet previews
-    preview_top, preview_h = 320, 530
+    # Side-by-side page previews
+    preview_top, preview_h = 300, 540
     card_w = (size_px - 112) // 2
     for idx in range(2):
         cx = 36 + idx * (card_w + 40)
@@ -1332,7 +1303,7 @@ def render_square_cover_png(
             cover.paste(pg_img, (px, py))
 
     # Bottom summary card
-    topic_box_y = 875
+    topic_box_y = 865
     draw.rounded_rectangle(
         [36, topic_box_y, size_px - 36, size_px - 36],
         radius=24,
@@ -1342,22 +1313,23 @@ def render_square_cover_png(
     )
     unique_titles = []
     for p in pages:
-        if p.title not in unique_titles:
-            unique_titles.append(p.title)
+        clean_t = p.title.split(" — ")[0].split(" (Practice")[0]
+        if clean_t not in unique_titles:
+            unique_titles.append(clean_t)
 
-    draw.text((64, topic_box_y + 18), "Included Topics (No Prep Printable):", fill=accent, font=f_sec)
+    draw.text((64, topic_box_y + 18), "NO PREP PRINTABLE — Included Topics:", fill=crimson, font=font_sec)
     col_x = [64, size_px // 2 + 12]
     for i, t_title in enumerate(unique_titles[:6]):
-        draw.text((col_x[i % 2], topic_box_y + 62 + (i // 2) * 38), f"• {t_title[:36]}", fill=navy, font=f_item)
+        draw.text((col_x[i % 2], topic_box_y + 60 + (i // 2) * 38), f"• {t_title}", fill=navy, font=font_list)
 
     pool = get_pool_for_categories(categories_map, cfg.selected_categories)
     if pool:
         try:
             st_img = Image.open(pool[0]).convert("RGBA")
-            st_img.thumbnail((120, 120))
+            st_img.thumbnail((125, 125))
             cover.paste(
                 st_img,
-                (size_px - 175, size_px - 165),
+                (size_px - 180, size_px - 170),
                 st_img if st_img.mode == "RGBA" else None,
             )
         except Exception:
@@ -1393,37 +1365,38 @@ def build_tpt_listing_kit(cfg: WorksheetConfig, pages: list[PageData]) -> dict[s
     grade_tag = GRADE_LEVELS.get(cfg.grade_level, GRADE_LEVELS["Kindergarten (Ages 5-6)"])["grade_tag"]
     topic_names = []
     for p in pages:
-        if p.title not in topic_names:
-            topic_names.append(p.title)
+        clean_t = p.title.split(" — ")[0].split(" (Practice")[0]
+        if clean_t not in topic_names:
+            topic_names.append(clean_t)
     topics_bullet = "\n".join(f"• {t}" for t in topic_names)
     title = (
-        f"{grade_tag} {cfg.subject} Worksheets | {len(pages)} Pages No Prep Printable "
-        f"({cfg.difficulty} + Answer Key)"
+        f"{grade_tag} No Prep Printable Worksheets | {len(pages)} Pages {cfg.difficulty} "
+        f"(Varied Layouts + Answer Key)"
     )[:100]
 
     tags = ", ".join([
         "no prep printable",
-        f"{grade_tag.lower()} {cfg.subject.lower()}",
         f"{grade_tag.lower()} worksheets",
         "printable worksheets",
-        "morning work",
-        "math centers",
-        "science activities",
+        "math worksheets",
+        "science worksheets",
         "sel worksheets",
+        "morning work",
+        "centers",
         "homeschool",
         "answer key included",
         cfg.difficulty.lower(),
     ])
 
-    description = f"""Save time with this {len(pages)}-page {grade_tag} {cfg.subject} No Prep Printable packet ({cfg.difficulty} level) plus a full Answer Key overlaid directly on matching worksheet pages, formatted on standard 8.5" x 11" pages!
+    description = f"""Save time with these No Prep Printable {grade_tag} Worksheets ({len(pages)} pages, {cfg.difficulty} level) plus a full Answer Key overlaid directly on matching worksheet pages, formatted on standard 8.5" x 11" pages!
 
-WHAT IS INCLUDED ({len(pages)} NO PREP PRINTABLE PAGES + ANSWER KEY):
+WHAT IS INCLUDED ({len(pages)} WORKSHEET PAGES + ANSWER KEY):
 {topics_bullet}
 • Matching Answer Key pages showing answers right on the worksheet layout
 
 KEY FEATURES:
-• No Prep Printable — just print and go on standard US Letter size (8.5" x 11")
-• Varied layouts and fresh problems even within a single topic or mixed topics
+• No prep printable — just print and go on 8.5" x 11" US Letter paper
+• Varied layouts and fresh problem sets across pages
 • Selectable frames and fonts with real-time preview
 • Ideal for morning work, centers, small groups, homework, and sub plans"""
 
@@ -1442,7 +1415,7 @@ def build_zip_bundle(
     with zipfile.ZipFile(zbuf, "w", zipfile.ZIP_DEFLATED) as zf:
         zf.writestr(f"no_prep_printable_worksheet_8.5x11_seed_{seed}.pdf", full_pdf)
         zf.writestr(f"tpt_4_page_preview_seed_{seed}.pdf", preview_pdf)
-        zf.writestr("cover_1x1_square.png", cover_png)
+        zf.writestr("cover_1x1_square_no_prep_printable.png", cover_png)
         for p_num, png_b in preview_pngs:
             zf.writestr(f"tpt_preview_page_{p_num}.png", png_b)
         zf.writestr(
