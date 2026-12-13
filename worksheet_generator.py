@@ -5,6 +5,7 @@ import random
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from PIL import Image, ImageDraw, ImageFont
 from reportlab.lib import colors
@@ -14,8 +15,6 @@ from reportlab.lib.utils import ImageReader
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas
-
-from reference_layout import ReferenceLayoutSpec
 
 
 APP_DIR = Path(__file__).resolve().parent
@@ -278,6 +277,26 @@ class PageData:
     badge_src: tuple[str, str | None]
     items: list[dict] = field(default_factory=list)
     extra: dict = field(default_factory=dict)
+
+
+def _ref_palette_fallback(ref_spec: Any) -> tuple[str, str]:
+    accent = getattr(ref_spec, "suggested_accent_hex", None)
+    tint = getattr(ref_spec, "suggested_tint_hex", None)
+    if accent and tint:
+        return str(accent), str(tint)
+
+    rgb = getattr(ref_spec, "dominant_rgb", None)
+    if isinstance(rgb, (tuple, list)) and len(rgb) >= 3:
+        r = max(0, min(255, int(rgb[0] * 0.72)))
+        g = max(0, min(255, int(rgb[1] * 0.72)))
+        b = max(0, min(255, int(rgb[2] * 0.72)))
+        acc_hex = f"#{r:02X}{g:02X}{b:02X}"
+        tr = max(0, min(255, int(r + (255 - r) * 0.86)))
+        tg = max(0, min(255, int(g + (255 - g) * 0.86)))
+        tb = max(0, min(255, int(b + (255 - b) * 0.86)))
+        return acc_hex, f"#{tr:02X}{tg:02X}{tb:02X}"
+
+    return "#1E3A8A", "#EFF6FF"
 
 
 def get_topics_for_grade(grade_level: str) -> dict[str, tuple[str, str, str]]:
@@ -610,7 +629,7 @@ def generate_single_page_data(
     rng: random.Random,
     variant_index: int = 0,
     secondary_topics: list[str] | None = None,
-    ref_spec: ReferenceLayoutSpec | None = None,
+    ref_spec: Any = None,
 ) -> PageData:
     base_title, base_inst, kind = TOPICS.get(
         topic,
@@ -620,8 +639,11 @@ def generate_single_page_data(
     chosen_title_base = f"Math ({grade_tag}): {base_title}"
     chosen_inst = f"{base_inst} ({grade_tag})"
 
-    if cfg.use_reference_layout and ref_spec is not None and cfg.follow_reference_palette:
-        accent, tint = ref_spec.suggested_accent_hex, ref_spec.suggested_tint_hex
+    use_ref = bool(getattr(cfg, "use_reference_layout", False) and ref_spec is not None)
+    follow_pal = bool(getattr(cfg, "follow_reference_palette", False))
+
+    if use_ref and follow_pal:
+        accent, tint = _ref_palette_fallback(ref_spec)
     else:
         accent, tint = PALETTES[rng.randrange(len(PALETTES))]
 
@@ -650,9 +672,10 @@ def generate_single_page_data(
     )
 
     if kind == "count_box":
-        if cfg.use_reference_layout and ref_spec is not None:
-            rows, cols = ref_spec.suggested_rows, ref_spec.suggested_cols
-            ans_zone = ref_spec.answer_zone
+        if use_ref:
+            rows = int(getattr(ref_spec, "suggested_rows", 2) or 2)
+            cols = int(getattr(ref_spec, "suggested_cols", 3) or 3)
+            ans_zone = str(getattr(ref_spec, "answer_zone", "bottom") or "bottom")
         else:
             if grade_tag == "Pre-K" or cfg.difficulty == "Easy":
                 grid_shapes = [(2, 2), (1, 4)]
@@ -857,7 +880,7 @@ def generate_single_page_data(
 def generate_packet_data(
     cfg: WorksheetConfig,
     categories_map: dict[str, list[Path]],
-    ref_spec: ReferenceLayoutSpec | None = None,
+    ref_spec: Any = None,
 ) -> list[PageData]:
     rng = random.Random(cfg.seed)
     pool = get_pool_for_categories(categories_map, cfg.selected_categories)
@@ -984,7 +1007,7 @@ def apply_real_patch_to_pages(
     num_b: int | None,
     cfg: WorksheetConfig,
     categories_map: dict[str, list[Path]],
-    ref_spec: ReferenceLayoutSpec | None = None,
+    ref_spec: Any = None,
 ) -> tuple[list[PageData], str]:
     updated = copy.deepcopy(pages)
     if page_num < 1 or page_num > len(updated):
