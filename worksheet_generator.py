@@ -1,4 +1,5 @@
 import copy
+import hashlib
 import io
 import math
 import random
@@ -15,7 +16,6 @@ from reportlab.lib.utils import ImageReader
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas
-
 
 try:
     APP_DIR = Path(__file__).resolve().parent
@@ -256,28 +256,29 @@ def register_display_font(
     font_choice: str = "Auto (Default)",
     custom_font_path: Path | str | None = None,
 ) -> str:
-    safe_tag = "".join(ch if ch.isalnum() else "_" for ch in (font_choice or "default"))[:24]
-    font_name = f"WorksheetDisplayFont_{safe_tag}"
-    if font_name in _REGISTERED_PDF_FONTS:
-        return font_name
-
     available = discover_available_fonts(extra_font_path=custom_font_path)
     chosen_path: str | None = None
     if custom_font_path and Path(custom_font_path).exists():
-        chosen_path = str(custom_font_path)
+        chosen_path = str(Path(custom_font_path).resolve())
     elif font_choice and font_choice != "Auto (Default)" and font_choice in available:
-        chosen_path = available[font_choice]
+        chosen_path = str(Path(available[font_choice]).resolve())
     elif available:
-        chosen_path = next(iter(available.values()))
+        chosen_path = str(Path(next(iter(available.values()))).resolve())
 
-    if chosen_path:
-        try:
-            pdfmetrics.registerFont(TTFont(font_name, chosen_path))
-            _REGISTERED_PDF_FONTS.add(font_name)
-            return font_name
-        except Exception:
-            pass
-    return "Helvetica-Bold"
+    if not chosen_path:
+        return "Helvetica-Bold"
+
+    digest = hashlib.md5(f"{font_choice}|{chosen_path}".encode("utf-8")).hexdigest()[:12]
+    font_name = f"WorksheetFont_{digest}"
+    if font_name in _REGISTERED_PDF_FONTS:
+        return font_name
+
+    try:
+        pdfmetrics.registerFont(TTFont(font_name, chosen_path))
+        _REGISTERED_PDF_FONTS.add(font_name)
+        return font_name
+    except Exception:
+        return "Helvetica-Bold"
 
 
 def _resolve_pil_font_path(bold: bool = False, font_choice: str = "Auto (Default)") -> str | None:
@@ -571,7 +572,7 @@ def _item_signature(item: dict) -> str:
     if kind == "number_maze":
         return f"maze|{item.get('idx', '')}|{item.get('expr', '')}|{item.get('answer', '')}"
     if kind == "number_pyramid":
-        return f"pyramid|{item.get('idx', '')}|{tuple(item.get('vals', []))}|{tuple(item.get('hidden', []))}"
+        return f"pyramid|{tuple(item.get('vals', []))}|{tuple(item.get('hidden', []))}"
     if kind == "true_false_math":
         return f"tf|{item.get('left_n', '')}{item.get('op_sym', '')}{item.get('right_n', '')}={item.get('shown_ans', '')}|{item.get('real_ans', '')}"
     if kind == "number_only_dense":
@@ -1162,8 +1163,11 @@ def generate_single_page_data(
         while len(true_nums) < rows:
             true_nums.append(rng.randint(low, high))
         right_nums = list(true_nums)
-        while len(right_nums) > 1 and right_nums == true_nums:
-            rng.shuffle(right_nums)
+        if len(set(right_nums)) > 1:
+            for _ in range(20):
+                rng.shuffle(right_nums)
+                if right_nums != true_nums:
+                    break
         page.extra = {"right_nums": right_nums}
         for i in range(rows):
             item = {
@@ -1518,8 +1522,11 @@ def deduplicate_packet_items(
         if p.format_kind == "match_num" and p.items:
             r_nums = [it.get("count", 1) for it in p.items]
             orig = list(r_nums)
-            while len(r_nums) > 1 and r_nums == orig:
-                work_rng.shuffle(r_nums)
+            if len(set(r_nums)) > 1:
+                for _ in range(25):
+                    work_rng.shuffle(r_nums)
+                    if r_nums != orig:
+                        break
             if not isinstance(p.extra, dict):
                 p.extra = {}
             p.extra["right_nums"] = r_nums
@@ -1757,8 +1764,11 @@ def apply_real_patch_to_pages(
         if kind == "match_num":
             r_nums = [it.get("count", 1) for it in target_page.items]
             orig = list(r_nums)
-            while len(r_nums) > 1 and r_nums == orig:
-                rng.shuffle(r_nums)
+            if len(set(r_nums)) > 1:
+                for _ in range(25):
+                    rng.shuffle(r_nums)
+                    if r_nums != orig:
+                        break
             if not isinstance(target_page.extra, dict):
                 target_page.extra = {}
             target_page.extra["right_nums"] = r_nums
@@ -2024,8 +2034,8 @@ def draw_answer_box(
 def _resolve_frame_mode(page: PageData, frame_style: str) -> int:
     fixed = FRAME_OPTIONS.get(frame_style, -1)
     if fixed >= 0:
-        return fixed
-    return page.layout_id % len(FRAME_OPTIONS)
+        return fixed % 9
+    return page.layout_id % 9
 
 
 def draw_page_chrome(
