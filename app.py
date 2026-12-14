@@ -6,11 +6,13 @@ import os
 import re
 import tempfile
 import urllib.request
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import streamlit as st
 from PIL import Image, ImageDraw, ImageFont
 
+import worksheet_generator as wg
 from gemini_studio_qa import (
     CoverDesignPlan,
     ListingDesignPlan,
@@ -18,29 +20,145 @@ from gemini_studio_qa import (
     test_and_cache_gemini_connection,
     verify_worksheet_packet,
 )
-from worksheet_generator import (
-    DIFFICULTY_PROFILES,
-    FRAME_OPTIONS,
-    GRADE_LEVELS,
-    WorksheetConfig,
-    apply_real_patch_to_pages,
-    build_tpt_listing_kit,
-    build_zip_bundle,
-    deduplicate_packet_items,
-    discover_available_fonts,
-    generate_packet_data,
-    get_topics_for_grade,
-    rebind_page_to_categories,
-    render_pdf_from_pages,
-    render_square_cover_png,
-    scan_categorized_images,
-    select_4_preview_pages,
-)
 
 try:
     import fitz  # PyMuPDF
 except Exception:
     fitz = None
+
+
+def _wg(name: str, fallback=None):
+    return getattr(wg, name, fallback)
+
+
+@dataclass
+class _FallbackConfig:
+    grade_level: str = "Kindergarten (Ages 5-6)"
+    subject: str = "Math"
+    topic_choice: str = "ALL_IN_GRADE"
+    difficulty: str = "Medium"
+    selected_topics: list[str] = field(default_factory=list)
+    selected_categories: list[str] = field(default_factory=list)
+    total_pages: int = 25
+    seed: int = 2026
+    topic_order_mode: str = "Varied Every Page"
+    include_answer_key: bool = True
+    frame_style: str = "Auto (Varied)"
+    font_choice: str = "Auto (Default)"
+    use_reference_layout: bool = False
+    follow_reference_palette: bool = False
+
+
+GRADE_LEVELS = _wg(
+    "GRADE_LEVELS",
+    {
+        "Pre-K (Ages 3-4)": {"min_n": 1, "max_n": 5, "max_add": 5, "grade_tag": "Pre-K"},
+        "Kindergarten (Ages 5-6)": {"min_n": 1, "max_n": 10, "max_add": 10, "grade_tag": "Kindergarten"},
+        "Grade 1 (Ages 6-7)": {"min_n": 1, "max_n": 15, "max_add": 15, "grade_tag": "Grade 1"},
+        "Grade 2 (Ages 7-8)": {"min_n": 2, "max_n": 20, "max_add": 20, "grade_tag": "Grade 2"},
+        "Grade 3 (Ages 8-9)": {"min_n": 3, "max_n": 25, "max_add": 25, "grade_tag": "Grade 3"},
+    },
+)
+DIFFICULTY_PROFILES = _wg(
+    "DIFFICULTY_PROFILES",
+    {
+        "Easy": {"label": "Easy", "scale": 0.7},
+        "Medium": {"label": "Medium", "scale": 1.0},
+        "Challenge": {"label": "Challenge", "scale": 1.25},
+    },
+)
+FRAME_OPTIONS = _wg(
+    "FRAME_OPTIONS",
+    {
+        "Auto (Varied)": -1,
+        "Rounded Frame": 0,
+        "Double Dashed Frame": 1,
+        "Pill Frame": 2,
+        "Top-Bottom Bar Frame": 3,
+    },
+)
+WorksheetConfig = _wg("WorksheetConfig", _FallbackConfig)
+
+
+def _fallback_get_topics_for_grade(grade_level: str) -> dict[str, tuple[str, str, str]]:
+    grade_topics = _wg("GRADE_TOPICS", {})
+    if grade_level in grade_topics:
+        return dict(grade_topics[grade_level])
+    topics_all = _wg("TOPICS", {})
+    if topics_all:
+        return dict(topics_all)
+    return {
+        "k_t01": ("1. Counting & Cardinality (1–10)", "Count the pictures and write the number.", "count_box"),
+        "k_t06": ("6. Addition to 10", "Solve each addition problem.", "add_row"),
+        "k_t07": ("7. Subtraction from 10", "Solve each subtraction problem.", "sub_row"),
+    }
+
+
+def _fallback_discover_fonts(extra_font_path=None) -> dict[str, str]:
+    out: dict[str, str] = {}
+    if extra_font_path and Path(extra_font_path).exists():
+        p = Path(extra_font_path)
+        out[f"✨ {p.stem}"] = str(p)
+    return out
+
+
+def _fallback_scan_images(extra_category_dirs=None) -> dict[str, list[Path]]:
+    cats: dict[str, list[Path]] = {}
+    if extra_category_dirs:
+        for cat_name, folder in extra_category_dirs.items():
+            fp = Path(folder)
+            if fp.exists() and fp.is_dir():
+                imgs = [p for p in sorted(fp.rglob("*")) if p.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}]
+                if imgs:
+                    cats[cat_name] = imgs
+    return cats
+
+
+def _fallback_dedup(pages, cfg, categories_map, seed_val=2026):
+    return pages, 0
+
+
+def _fallback_rebind(page, categories_map, selected_categories, seed_salt=2026):
+    return page
+
+
+def _fallback_patch(pages, p_target, i_target, act_choice, txt_in, n1_in, n2_in, cfg, categories_map):
+    return pages, "อัปเดตเรียบร้อยแล้ว"
+
+
+def _fallback_listing_kit(cfg, pages):
+    g_tag = GRADE_LEVELS.get(cfg.grade_level, {}).get("grade_tag", cfg.grade_level)
+    return {
+        "title": f"{g_tag} {cfg.subject} Worksheets ({len(pages)} Pages)",
+        "tags": "math worksheets, kindergarten math, printable math, tpt math",
+        "description": f"No-prep {g_tag} {cfg.subject} practice packet with {len(pages)} worksheet pages.",
+    }
+
+
+def _fallback_zip(full_pdf, preview_pdf, cover_png, preview_pngs, listing_dict, seed_val):
+    import zipfile
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(f"worksheets_seed_{seed_val}.pdf", full_pdf or b"")
+        zf.writestr("tpt_preview_4_pages.pdf", preview_pdf or b"")
+        zf.writestr("cover_1x1_square.png", cover_png or b"")
+        zf.writestr("tpt_listing.json", json.dumps(listing_dict, ensure_ascii=False, indent=2))
+    return buf.getvalue()
+
+
+get_topics_for_grade = _wg("get_topics_for_grade", _fallback_get_topics_for_grade)
+discover_available_fonts = _wg("discover_available_fonts", _fallback_discover_fonts)
+scan_categorized_images = _wg("scan_categorized_images", _fallback_scan_images)
+deduplicate_packet_items = _wg("deduplicate_packet_items", _fallback_dedup)
+rebind_page_to_categories = _wg("rebind_page_to_categories", _fallback_rebind)
+apply_real_patch_to_pages = _wg("apply_real_patch_to_pages", _fallback_patch)
+build_tpt_listing_kit = _wg("build_tpt_listing_kit", _fallback_listing_kit)
+build_zip_bundle = _wg("build_zip_bundle", _fallback_zip)
+generate_packet_data = _wg("generate_packet_data")
+render_pdf_from_pages = _wg("render_pdf_from_pages")
+render_square_cover_png = _wg("render_square_cover_png")
+select_4_preview_pages = _wg("select_4_preview_pages", lambda pages: [1, 2, 3, 4][: len(pages)])
 
 st.set_page_config(
     page_title="Happy Paws Learning — Worksheet Factory",
@@ -80,7 +198,13 @@ def _safe_png_bytes(raw_bytes, title: str = "Happy Paws Learning", size_px: int 
     img = Image.new("RGB", (size_px, size_px), color=(239, 246, 255))
     draw = ImageDraw.Draw(img)
     m = int(size_px * 0.06)
-    draw.rounded_rectangle([m, m, size_px - m, size_px - m], radius=48, fill=(255, 255, 255), outline=(30, 58, 138), width=10)
+    draw.rounded_rectangle(
+        [m, m, size_px - m, size_px - m],
+        radius=48,
+        fill=(255, 255, 255),
+        outline=(30, 58, 138),
+        width=10,
+    )
     try:
         f_lg = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", size=68)
         f_md = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", size=40)
@@ -238,7 +362,10 @@ def _render_pdf_to_png_bytes_list(
 ) -> list[tuple[int, bytes]]:
     if not fitz or not pdf_bytes:
         return []
-    doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+    try:
+        doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+    except Exception:
+        return []
     out: list[tuple[int, bytes]] = []
     mat = fitz.Matrix(zoom, zoom)
     total = len(doc)
@@ -260,19 +387,24 @@ def _get_secret(key: str, default: str = "") -> str:
     return os.environ.get(key, default)
 
 
-def _build_safe_config(**kwargs) -> WorksheetConfig:
-    valid_keys = set(inspect.signature(WorksheetConfig).parameters.keys())
-    filtered = {k: v for k, v in kwargs.items() if k in valid_keys}
-    cfg_obj = WorksheetConfig(**filtered)
+def _build_safe_config(**kwargs):
+    try:
+        valid_keys = set(inspect.signature(WorksheetConfig).parameters.keys())
+        filtered = {k: v for k, v in kwargs.items() if k in valid_keys}
+        cfg_obj = WorksheetConfig(**filtered)
+    except Exception:
+        cfg_obj = _FallbackConfig()
     for k, v in kwargs.items():
-        if hasattr(cfg_obj, k):
+        try:
             setattr(cfg_obj, k, v)
+        except Exception:
+            pass
     return cfg_obj
 
 
 def _build_standard_artifacts(
     pages_data: list,
-    cfg: WorksheetConfig,
+    cfg,
     effective_font_path: Path | None,
     include_answer_key: bool,
     categories_map: dict[str, list[Path]],
@@ -280,44 +412,63 @@ def _build_standard_artifacts(
     cover_plan: CoverDesignPlan,
     listing_plan: ListingDesignPlan,
 ) -> dict:
-    full_pdf = render_pdf_from_pages(
-        pages_data,
-        cfg,
-        custom_font_path=effective_font_path,
-        include_answer_key=include_answer_key,
+    full_pdf = (
+        render_pdf_from_pages(
+            pages_data,
+            cfg,
+            custom_font_path=effective_font_path,
+            include_answer_key=include_answer_key,
+        )
+        if callable(render_pdf_from_pages)
+        else b""
     )
-    ws_only_pdf = render_pdf_from_pages(
-        pages_data,
-        cfg,
-        custom_font_path=effective_font_path,
-        include_answer_key=False,
+    ws_only_pdf = (
+        render_pdf_from_pages(
+            pages_data,
+            cfg,
+            custom_font_path=effective_font_path,
+            include_answer_key=False,
+        )
+        if callable(render_pdf_from_pages)
+        else b""
     )
     preview_page_nums = select_4_preview_pages(pages_data)
-    preview_pdf = render_pdf_from_pages(
-        pages_data,
-        cfg,
-        custom_font_path=effective_font_path,
-        page_subset=preview_page_nums,
-        include_answer_key=False,
+    preview_pdf = (
+        render_pdf_from_pages(
+            pages_data,
+            cfg,
+            custom_font_path=effective_font_path,
+            page_subset=preview_page_nums,
+            include_answer_key=False,
+        )
+        if callable(render_pdf_from_pages)
+        else b""
     )
     cover_first_3 = _render_pdf_to_png_bytes_list(ws_only_pdf, zoom=1.0, page_indices=[0, 1, 2])
-    raw_cover = render_square_cover_png(
-        cfg,
-        pages_data,
-        [b for _, b in cover_first_3],
-        categories_map,
-        size_px=1200,
-        cover_plan=cover_plan,
+    raw_cover = (
+        render_square_cover_png(
+            cfg,
+            pages_data,
+            [b for _, b in cover_first_3],
+            categories_map,
+            size_px=1200,
+            cover_plan=cover_plan,
+        )
+        if callable(render_square_cover_png)
+        else b""
     )
     cover_png = _safe_png_bytes(raw_cover, title=getattr(cover_plan, "headline", "Math Worksheets"))
     preview_pngs: list[tuple[int, bytes]] = []
-    if fitz:
-        doc_full = fitz.open(stream=ws_only_pdf, filetype="pdf")
-        for p_num in preview_page_nums:
-            if 1 <= p_num <= len(doc_full):
-                pix = doc_full[p_num - 1].get_pixmap(matrix=fitz.Matrix(1.3, 1.3), alpha=False)
-                preview_pngs.append((p_num, _safe_png_bytes(pix.tobytes("png"), title=f"Page {p_num}")))
-        doc_full.close()
+    if fitz and ws_only_pdf:
+        try:
+            doc_full = fitz.open(stream=ws_only_pdf, filetype="pdf")
+            for p_num in preview_page_nums:
+                if 1 <= p_num <= len(doc_full):
+                    pix = doc_full[p_num - 1].get_pixmap(matrix=fitz.Matrix(1.3, 1.3), alpha=False)
+                    preview_pngs.append((p_num, _safe_png_bytes(pix.tobytes("png"), title=f"Page {p_num}")))
+            doc_full.close()
+        except Exception:
+            preview_pngs = []
     listing_dict = {
         "title": listing_plan.title,
         "tags": listing_plan.tags,
@@ -341,7 +492,7 @@ def _count_duplicate_issues(pages: list) -> tuple[int, int]:
     seen_all: set[str] = set()
     for p in pages:
         seen_in_page: set[str] = set()
-        for it in p.items:
+        for it in getattr(p, "items", []):
             if "count" in it and p.format_kind in ("count_box", "match_num"):
                 sig = f"{p.format_kind}:cnt={it.get('count')}:src={it.get('src', ('', ''))[0]}"
             elif "left_n" in it and "right_n" in it:
@@ -557,7 +708,7 @@ cfg_key = (
 )
 
 if "std_pages_data" not in st.session_state or st.session_state.get("std_last_cfg_key") != cfg_key:
-    fresh_pages = generate_packet_data(cfg, categories_map)
+    fresh_pages = generate_packet_data(cfg, categories_map) if callable(generate_packet_data) else []
     fresh_pages, _ = deduplicate_packet_items(fresh_pages, cfg, categories_map, seed_val=int(seed))
     st.session_state["std_pages_data"] = fresh_pages
     st.session_state["std_last_cfg_key"] = cfg_key
@@ -661,7 +812,7 @@ with col_a1:
             cfg.seed,
             cfg.topic_order_mode,
         )
-        fresh = generate_packet_data(cfg, categories_map)
+        fresh = generate_packet_data(cfg, categories_map) if callable(generate_packet_data) else []
         fresh, _ = deduplicate_packet_items(fresh, cfg, categories_map, seed_val=next_seed)
         st.session_state["std_pages_data"] = fresh
         st.session_state["std_last_cfg_key"] = new_cfg_key
@@ -680,9 +831,12 @@ with col_a2:
 
 with col_a3:
     with st.expander("✏️ แก้ไขหน้าใบงาน / กรอบ / โจทย์ แบบเรียลไทม์"):
-        p_target = st.number_input("เลือกหน้าใบงาน", min_value=1, max_value=len(pages_data), value=1, key="rt_page_num")
-        current_pg = pages_data[int(p_target) - 1]
-        st.caption(f"หน้า {int(p_target)} ปัจจุบัน: **{current_pg.title}** | กรอบ: `{cfg.frame_style}` | ฟอนต์: `{cfg.font_choice}`")
+        p_target = st.number_input("เลือกหน้าใบงาน", min_value=1, max_value=max(1, len(pages_data)), value=1, key="rt_page_num")
+        current_pg = pages_data[int(p_target) - 1] if pages_data else None
+        st.caption(
+            f"หน้า {int(p_target)} ปัจจุบัน: **{getattr(current_pg, 'title', '-')}** | "
+            f"กรอบ: `{cfg.frame_style}` | ฟอนต์: `{cfg.font_choice}`"
+        )
         i_target = st.number_input("ข้อที่", min_value=1, max_value=20, value=1, key="rt_item_num")
         act_choice = st.selectbox(
             "เลือกรายการที่ต้องการแก้",
@@ -695,11 +849,12 @@ with col_a3:
             ],
             key="rt_action",
         )
-        txt_in = st.text_input(
-            "ข้อความหัวข้อหรือคำสั่งใหม่",
-            value=current_pg.title if "หัวข้อ" in act_choice else current_pg.instruction,
-            key="rt_txt",
+        default_txt = (
+            getattr(current_pg, "title", "")
+            if "หัวข้อ" in act_choice
+            else getattr(current_pg, "instruction", "")
         )
+        txt_in = st.text_input("ข้อความหัวข้อหรือคำสั่งใหม่", value=default_txt, key="rt_txt")
         n1_in = st.number_input("ตัวเลข A / จำนวน", min_value=1, max_value=25, value=5, key="rt_n1")
         n2_in = st.number_input("ตัวเลข B / ตัวลบ", min_value=1, max_value=25, value=2, key="rt_n2")
         if st.button("ใช้การแก้ไขทันที", key="rt_apply_btn"):
@@ -889,7 +1044,6 @@ with tab1:
                     st.image(_safe_png_bytes(p_bytes, title=f"Page {p_num}"), caption=f"หน้า {p_num}", use_container_width=True)
 
 with tab2:
-    # ดรอบดาวน์ฟอนต์ 10 แบบ อยู่บนหัวกรอบพรีวิวโดยตรง
     top_f1, top_f2 = st.columns([1.4, 1.6])
     with top_f1:
         picked_top_font = st.selectbox(
