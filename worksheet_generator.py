@@ -666,7 +666,7 @@ def build_creative_page_items(
                 "idx": i + 1,
                 "kind": "number_maze",
                 "expr": f"Step {i + 1}: {grid[pr][pc]['expr']} = {target_sum}",
-               "answer": f"{pr + 1},{pc + 1}[pc]['expr']}={target_sum}",
+                "answer": f"{pr + 1},{pc + 1}[pc]['expr']}={target_sum}",
             }
             for i, (pr, pc) in enumerate(path)
         ]
@@ -2289,7 +2289,6 @@ def render_page_items(
             base_y = py + 10.0
             cx_mid = px + pw / 2.0
 
-            # แถวล่าง 3 ช่อง (0, 1, 2)
             for k in range(3):
                 bx = cx_mid + (k - 1) * step_x - bw / 2.0
                 if k in hidden:
@@ -2303,7 +2302,6 @@ def render_page_items(
                     c.setFont(font_name, 13.5)
                     c.drawCentredString(bx + bw / 2.0, base_y + bh / 2.0 - 4.5, str(vals[k]))
 
-            # แถวกลาง 2 ช่อง (3, 4)
             mid_y = base_y + step_y
             for k in range(2):
                 bx = cx_mid + (k - 0.5) * step_x - bw / 2.0
@@ -2319,7 +2317,6 @@ def render_page_items(
                     c.setFont(font_name, 13.5)
                     c.drawCentredString(bx + bw / 2.0, mid_y + bh / 2.0 - 4.5, str(vals[v_idx]))
 
-            # ช่องยอด 1 ช่อง (5)
             top_by = base_y + 2 * step_y
             tx = cx_mid - bw / 2.0
             if 5 in hidden:
@@ -2365,7 +2362,6 @@ def render_page_items(
             f_x = t_x + t_box_w + 10.0
             b_y = ry + (rh - t_box_h) / 2.0
 
-            # ปุ่ม TRUE
             t_hi = is_answer_overlay and is_true_ans
             c.setStrokeColor(colors.HexColor("#DC2626") if t_hi else accent)
             c.setFillColor(colors.HexColor("#FEF2F2") if t_hi else colors.white)
@@ -2375,7 +2371,6 @@ def render_page_items(
             c.setFont("Helvetica-Bold", 10.0)
             c.drawCentredString(t_x + t_box_w / 2.0, b_y + t_box_h / 2.0 - 3.5, "TRUE")
 
-            # ปุ่ม FALSE
             f_hi = is_answer_overlay and (not is_true_ans)
             c.setStrokeColor(colors.HexColor("#DC2626") if f_hi else accent)
             c.setFillColor(colors.HexColor("#FEF2F2") if f_hi else colors.white)
@@ -2385,7 +2380,6 @@ def render_page_items(
             c.setFont("Helvetica-Bold", 10.0)
             c.drawCentredString(f_x + t_box_w / 2.0, b_y + t_box_h / 2.0 - 3.5, "FALSE")
 
-            # ช่องแก้คำตอบ
             fix_x = f_x + t_box_w + 14.0
             fix_w = max(54.0, (x + w - 10.0) - fix_x)
             fix_overlay = str(real_ans) if (is_answer_overlay and not is_true_ans) else None
