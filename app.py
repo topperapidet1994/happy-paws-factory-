@@ -57,21 +57,6 @@ def _wg(name: str, fallback=None):
     return getattr(wg, name, fallback)
 
 
-def _queue_widget_update(widget_key: str, value) -> None:
-    """พักค่าที่ต้องการอัปเดตสำหรับ widget ที่ถูกสร้างไปแล้ว เพื่อนำไปใช้ก่อนสร้าง widget ในรอบถัดไป"""
-    st.session_state[f"_pending_{widget_key}"] = value
-
-
-def _consume_pending_widget_value(widget_key: str, default_value=None):
-    """นำค่าที่พักไว้มาใส่ให้ widget_key ก่อนเรียก widget นั้น"""
-    pending_key = f"_pending_{widget_key}"
-    if pending_key in st.session_state:
-        st.session_state[widget_key] = st.session_state.pop(pending_key)
-    elif widget_key not in st.session_state and default_value is not None:
-        st.session_state[widget_key] = default_value
-    return st.session_state.get(widget_key)
-
-
 @dataclass
 class _FallbackPage:
     page_num: int = 1
@@ -1744,7 +1729,7 @@ with st.sidebar:
         placeholder="เช่น Animals, Fruits, Dinosaurs",
         key="new_cat_name_input",
     )
-    if st.button("➕ เพิ่มหมวดหมู่และบันทึกถาวร", key="add_cat_btn", width="stretch"):
+    if st.button("➕ เพิ่มหมวดหมู่และบันทึกถาวร", key="add_cat_btn", use_container_width=True):
         ok_cat, msg_cat = _create_persistent_category(new_cat_name)
         st.session_state["cat_manage_msg"] = msg_cat
         if ok_cat and new_cat_name.strip():
@@ -1847,8 +1832,7 @@ with st.sidebar:
         topic_choice = "ALL_IN_GRADE"
         selected_topics = all_t_keys
 
-    _consume_pending_widget_value("frame_dropdown_main", default_value=st.session_state["active_frame_choice"])
-    if st.session_state["frame_dropdown_main"] not in FRAME_OPTIONS:
+    if "frame_dropdown_main" not in st.session_state:
         st.session_state["frame_dropdown_main"] = st.session_state["active_frame_choice"]
 
     frame_style = st.selectbox(
@@ -2035,7 +2019,7 @@ def _run_one_click_dedup():
 
 col_a1, col_a2, col_a3, col_a4 = st.columns([1.05, 1.15, 1.05, 1.95])
 with col_a1:
-    if st.button("🎲 สร้างชุดโจทย์ใหม่ทั้งหมด", width="stretch"):
+    if st.button("🎲 สร้างชุดโจทย์ใหม่ทั้งหมด", use_container_width=True):
         next_seed = _generate_fresh_seed()
         next_offset = _advance_variant_offset(active_cycle_key, step=1)
         st.session_state["std_seed_val"] = next_seed
@@ -2065,7 +2049,7 @@ with col_a1:
         st.rerun()
 
 with col_a2:
-    if st.button("✨ Idea Mix / Surprise Mode", type="primary", width="stretch"):
+    if st.button("✨ Idea Mix / Surprise Mode", type="primary", use_container_width=True):
         sys_rng = random.SystemRandom()
         grade_keys_now = list(get_topics_for_grade(cfg.grade_level).keys())
         mix_count = sys_rng.randint(min(2, len(grade_keys_now)), len(grade_keys_now))
@@ -2109,7 +2093,7 @@ with col_a2:
         st.rerun()
 
 with col_a3:
-    if st.button("🖼️ เปลี่ยนภาพโจทย์ทั้งชุด", width="stretch"):
+    if st.button("🖼️ เปลี่ยนภาพโจทย์ทั้งชุด", use_container_width=True):
         st.session_state["std_pages_data"] = [
             rebind_page_to_categories(p, categories_map, selected_categories, seed_salt=random.SystemRandom().randint(10, 9999999))
             for p in pages_data
@@ -2251,14 +2235,14 @@ with q_col2:
     if st.button(
         "⚡ คลิกเดียวแก้โจทย์ซ้ำให้เปลี่ยนจริง",
         type="primary",
-        width="stretch",
+        use_container_width=True,
         key="banner_dedup_btn",
     ):
         _run_one_click_dedup()
         st.rerun()
 
 with st.expander("📊 ดูรายละเอียด Duplicate Audit รายหน้า"):
-    st.dataframe(audit_summary["per_page"], width="stretch", hide_index=True)
+    st.dataframe(audit_summary["per_page"], use_container_width=True, hide_index=True)
 
 
 art_cache_key = (
@@ -2325,7 +2309,7 @@ with d1:
         data=full_pdf,
         file_name=f"math_worksheet_seed_{seed}.pdf",
         mime="application/pdf",
-        width="stretch",
+        use_container_width=True,
     )
 with d2:
     st.download_button(
@@ -2333,7 +2317,7 @@ with d2:
         data=preview_pdf,
         file_name=f"tpt_4_page_preview_seed_{seed}.pdf",
         mime="application/pdf",
-        width="stretch",
+        use_container_width=True,
     )
 with d3:
     st.download_button(
@@ -2341,7 +2325,7 @@ with d3:
         data=cover_png,
         file_name="cover_1x1_square.png",
         mime="image/png",
-        width="stretch",
+        use_container_width=True,
     )
 with d4:
     st.download_button(
@@ -2349,7 +2333,7 @@ with d4:
         data=zip_bytes,
         file_name=f"happy_paws_bundle_seed_{seed}.zip",
         mime="application/zip",
-        width="stretch",
+        use_container_width=True,
     )
 
 section_labels = [
@@ -2377,7 +2361,7 @@ if selected_section == section_labels[0]:
 
     with c_left:
         st.markdown("### หน้าปก 1:1 สไตล์ TpT (1200x1200 px)")
-        st.image(cover_png, width="stretch")
+        st.image(cover_png, use_container_width=True)
         st.caption(f"แหล่งปก: {getattr(cover_plan, 'source', 'Standard Local Design')} | จำนวนหน้า: {len(pages_data)} PAGES")
 
         st.markdown("#### โลโก้ร้านมุมล่างขวา (บันทึกถาวรจนกว่าจะกดลบ)")
@@ -2403,7 +2387,7 @@ if selected_section == section_labels[0]:
             else:
                 st.caption("ℹ️ ยังไม่มีโลโก้ (แสดงชื่อร้าน Happy Paws Learning ฝั่งซ้าย)")
         with b_lg2:
-            if active_logo_bytes and st.button("🗑️ ลบโลโก้ออก", key="remove_logo_btn", width="stretch"):
+            if active_logo_bytes and st.button("🗑️ ลบโลโก้ออก", key="remove_logo_btn", use_container_width=True):
                 _clear_persistent_logo()
                 active_logo_bytes = None
                 st.session_state["ai_cover_png_bytes"] = None
@@ -2422,7 +2406,7 @@ if selected_section == section_labels[0]:
         )
         b_ai1, b_ai2 = st.columns(2)
         with b_ai1:
-            if st.button("🤖 สร้างภาพหน้าปก (โหมดฟรี)", type="primary", width="stretch", key="gen_ai_cover_btn"):
+            if st.button("🤖 สร้างภาพหน้าปก (โหมดฟรี)", type="primary", use_container_width=True, key="gen_ai_cover_btn"):
                 conn_now = st.session_state["gemini_conn_state"]
                 with st.spinner("กำลังสร้างภาพหน้าปก 1:1 โหมดฟรี..."):
                     gen_b, gen_msg = _generate_real_ai_cover_image(
@@ -2440,7 +2424,7 @@ if selected_section == section_labels[0]:
                 st.session_state.pop("std_art_cache_key", None)
                 st.rerun()
         with b_ai2:
-            if st.button("↩️ ใช้ปกจัดวางในเครื่อง", width="stretch", key="reset_local_cover_btn"):
+            if st.button("↩️ ใช้ปกจัดวางในเครื่อง", use_container_width=True, key="reset_local_cover_btn"):
                 st.session_state["ai_cover_png_bytes"] = None
                 st.session_state["ai_cover_msg"] = "กลับไปใช้ปก 1:1 ที่เรนเดอร์ในเครื่อง (อยู่หน้าเดิมแล้ว)"
                 st.session_state.pop("std_art_cache_key", None)
@@ -2484,7 +2468,7 @@ if selected_section == section_labels[0]:
         h1_edit = st.text_input("หัวข้อใหญ่บนปก", value=cover_plan.headline, key="cov_h1")
         h2_edit = st.text_input("หัวข้อรองบนปก", value=cover_plan.subheadline, key="cov_h2")
         b_edit = st.text_input("ข้อความป้ายเด่นบนปก", value=cover_plan.badge_text, key="cov_badge")
-        if st.button("อัปเดตข้อความบนปก", key="cov_save_btn", width="stretch"):
+        if st.button("อัปเดตข้อความบนปก", key="cov_save_btn", use_container_width=True):
             cover_plan.headline = h1_edit.strip() or cover_plan.headline
             cover_plan.subheadline = h2_edit.strip() or cover_plan.subheadline
             cover_plan.badge_text = b_edit.strip() or cover_plan.badge_text
@@ -2499,7 +2483,7 @@ if selected_section == section_labels[0]:
             value="",
             key="gemini_cover_note",
         )
-        if st.button("✨ ให้ Gemini คิดข้อความปก + ชื่อเรื่อง + รายละเอียดมาตรฐาน", width="stretch"):
+        if st.button("✨ ให้ Gemini คิดข้อความปก + ชื่อเรื่อง + รายละเอียดมาตรฐาน", use_container_width=True):
             conn_now = st.session_state["gemini_conn_state"]
             if not conn_now["connected"] and active_gemini_key:
                 ok, mdl, msg = test_and_cache_gemini_connection(active_gemini_key)
@@ -2551,7 +2535,7 @@ elif selected_section == section_labels[1]:
         )
         if quick_frame != st.session_state["active_frame_choice"]:
             st.session_state["active_frame_choice"] = quick_frame
-            _queue_widget_update("frame_dropdown_main", quick_frame)
+            st.session_state["frame_dropdown_main"] = quick_frame
             _save_persisted_state({"active_frame_choice": quick_frame})
             st.session_state.pop("std_art_cache_key", None)
             st.rerun()
@@ -2570,7 +2554,7 @@ elif selected_section == section_labels[1]:
 
     with p1_c4:
         st.write("")
-        if st.button("🖼️ สุ่มเปลี่ยนภาพหน้านี้", key="quick_1p_reimg_btn", width="stretch"):
+        if st.button("🖼️ สุ่มเปลี่ยนภาพหน้านี้", key="quick_1p_reimg_btn", use_container_width=True):
             upd_pgs = copy.deepcopy(pages_data)
             upd_pgs[safe_pg_num - 1] = rebind_page_to_categories(
                 upd_pgs[safe_pg_num - 1],
@@ -2611,7 +2595,7 @@ elif selected_section == section_labels[1]:
         st.image(
             one_png_list[0][1],
             caption=f"หน้า {safe_pg_num} • กรอบ: {st.session_state['active_frame_choice']} • ฟอนต์: {st.session_state['active_font_choice']}",
-            width="stretch",
+            use_container_width=True,
         )
 
 elif selected_section == section_labels[2]:
@@ -2635,7 +2619,7 @@ elif selected_section == section_labels[2]:
         for col_i, (pdf_pg_num, png_b) in enumerate(rendered_batch):
             lbl = f"ใบงาน หน้า {pdf_pg_num}" if pdf_pg_num <= len(pages_data) else f"เฉลย หน้า {pdf_pg_num - len(pages_data)}"
             with view_cols[col_i % 3]:
-                st.image(_ensure_valid_image_bytes(png_b, fallback_title=lbl), caption=lbl, width="stretch")
+                st.image(_ensure_valid_image_bytes(png_b, fallback_title=lbl), caption=lbl, use_container_width=True)
     else:
         st.info("ดาวน์โหลดไฟล์ PDF เพื่อเปิดดูครบทุกหน้าครับ")
 
