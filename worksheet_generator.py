@@ -16,7 +16,11 @@ from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas
 
 
-APP_DIR = Path(__file__).resolve().parent
+try:
+    APP_DIR = Path(__file__).resolve().parent
+except NameError:
+    APP_DIR = Path.cwd()
+
 SDCARD_DIR = Path("/sdcard/worksheet_factory")
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"}
 
@@ -250,6 +254,12 @@ FALLBACK_KEYS = [
     "panda", "monkey", "penguin", "duck", "koala", "giraffe",
 ]
 
+_FONT_DISCOVERY_CACHE: dict[str, dict[str, str]] = {}
+_REGISTERED_PDF_FONTS: set[str] = set()
+_PIL_FONT_CACHE: dict[tuple[int, bool], ImageFont.ImageFont | ImageFont.FreeTypeFont] = {}
+_SCAN_CACHE: dict[str, dict[str, list[Path]]] = {}
+_READER_CACHE: dict[str, tuple[ImageReader, tuple[float, float]] | None] = {}
+
 
 @dataclass
 class WorksheetConfig:
@@ -289,6 +299,10 @@ def get_topics_for_grade(grade_level: str) -> dict[str, tuple[str, str, str]]:
 
 
 def discover_available_fonts(extra_font_path: Path | str | None = None) -> dict[str, str]:
+    cache_key = str(Path(extra_font_path).resolve()) if extra_font_path else "__default__"
+    if cache_key in _FONT_DISCOVERY_CACHE:
+        return dict(_FONT_DISCOVERY_CACHE[cache_key])
+
     fonts: dict[str, str] = {}
     search_files: list[Path] = []
 
@@ -297,8 +311,8 @@ def discover_available_fonts(extra_font_path: Path | str | None = None) -> dict[
         if ep.exists() and ep.is_file():
             search_files.append(ep)
 
-    for base in [APP_DIR, SDCARD_DIR]:
-        for sub in [base, base / "fonts"]:
+    for base in (APP_DIR, SDCARD_DIR):
+        for sub in (base, base / "fonts"):
             if sub.exists() and sub.is_dir():
                 for p in sorted(sub.rglob("*.ttf"), key=lambda x: x.name.lower()):
                     if p not in search_files:
@@ -310,6 +324,7 @@ def discover_available_fonts(extra_font_path: Path | str | None = None) -> dict[
             label = f"{p.stem} ({p.parent.name})"
         fonts[label] = str(p)
 
+    _FONT_DISCOVERY_CACHE[cache_key] = dict(fonts)
     return fonts
 
 
@@ -319,8 +334,10 @@ def register_display_font(
 ) -> str:
     safe_tag = "".join(ch if ch.isalnum() else "_" for ch in (font_choice or "default"))[:24]
     font_name = f"WorksheetDisplayFont_{safe_tag}"
-    available = discover_available_fonts(extra_font_path=custom_font_path)
+    if font_name in _REGISTERED_PDF_FONTS:
+        return font_name
 
+    available = discover_available_fonts(extra_font_path=custom_font_path)
     chosen_path: str | None = None
     if custom_font_path and Path(custom_font_path).exists():
         chosen_path = str(custom_font_path)
@@ -332,6 +349,7 @@ def register_display_font(
     if chosen_path:
         try:
             pdfmetrics.registerFont(TTFont(font_name, chosen_path))
+            _REGISTERED_PDF_FONTS.add(font_name)
             return font_name
         except Exception:
             pass
@@ -339,6 +357,12 @@ def register_display_font(
 
 
 def _load_pil_font(size: int, bold: bool = False):
+    sz = max(18, int(size))
+    key = (sz, bool(bold))
+    cached = _PIL_FONT_CACHE.get(key)
+    if cached is not None:
+        return cached
+
     candidates = [
         Path("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf") if bold else Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
         Path("/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf") if bold else Path("/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf"),
@@ -348,10 +372,14 @@ def _load_pil_font(size: int, bold: bool = False):
     for fp in candidates:
         if fp.exists():
             try:
-                return ImageFont.truetype(str(fp), size=max(18, int(size)))
+                font_obj = ImageFont.truetype(str(fp), size=sz)
+                _PIL_FONT_CACHE[key] = font_obj
+                return font_obj
             except Exception:
                 continue
-    return ImageFont.load_default()
+    fb = ImageFont.load_default()
+    _PIL_FONT_CACHE[key] = fb
+    return fb
 
 
 def _fit_font_to_width(text: str, max_width: int, start_size: int, bold: bool = True):
@@ -359,8 +387,7 @@ def _fit_font_to_width(text: str, max_width: int, start_size: int, bold: bool = 
     while sz >= 28:
         f = _load_pil_font(sz, bold=bold)
         bbox = f.getbbox(text)
-        tw = bbox[2] - bbox[0]
-        if tw <= max_width:
+        if (bbox[2] - bbox[0]) <= max_width:
             return f
         sz -= 4
     return _load_pil_font(28, bold=bold)
@@ -369,6 +396,12 @@ def _fit_font_to_width(text: str, max_width: int, start_size: int, bold: bool = 
 def scan_categorized_images(
     extra_category_dirs: dict[str, Path] | None = None,
 ) -> dict[str, list[Path]]:
+    cache_sig = "|".join(
+        f"{k}={Path(v).resolve()}" for k, v in sorted((extra_category_dirs or {}).items())
+    ) or "__default__"
+    if cache_sig in _SCAN_CACHE:
+        return {k: list(v) for k, v in _SCAN_CACHE[cache_sig].items()}
+
     categories: dict[str, list[Path]] = {}
     seen_resolved: set[Path] = set()
 
@@ -403,12 +436,11 @@ def scan_categorized_images(
                 add_file("General", item)
             elif item.is_dir():
                 if item.name.lower() == "color":
-                    has_subdirs = any(sub.is_dir() for sub in item.iterdir())
-                    if has_subdirs:
-                        for sub in sorted(item.iterdir(), key=lambda x: x.name.lower()):
-                            if sub.is_dir():
-                                for p in sorted(sub.rglob("*"), key=lambda x: str(x).lower()):
-                                    add_file(sub.name, p)
+                    subdirs = [sub for sub in item.iterdir() if sub.is_dir()]
+                    if subdirs:
+                        for sub in sorted(subdirs, key=lambda x: x.name.lower()):
+                            for p in sorted(sub.rglob("*"), key=lambda x: str(x).lower()):
+                                add_file(sub.name, p)
                     else:
                         for p in sorted(item.rglob("*"), key=lambda x: str(x).lower()):
                             add_file("Animals (Color)", p)
@@ -418,7 +450,9 @@ def scan_categorized_images(
 
     for cat in categories:
         categories[cat].sort(key=lambda x: x.name.lower())
-    return categories
+
+    _SCAN_CACHE[cache_sig] = {k: list(v) for k, v in categories.items()}
+    return {k: list(v) for k, v in categories.items()}
 
 
 def get_pool_for_categories(
@@ -448,16 +482,13 @@ def pick_unique_sources(
 ) -> list[tuple[str, str | None]]:
     selected: list[tuple[str, str | None]] = []
     used_paths: set[Path] = set()
-    shuffled = list(image_pool)
-    rng.shuffle(shuffled)
-
-    for img_path in shuffled:
-        if len(selected) >= num_items:
-            break
-        rp = img_path.resolve()
-        if rp not in used_paths:
-            used_paths.add(rp)
-            selected.append((img_path.stem, str(img_path)))
+    if image_pool:
+        sample_n = min(num_items, len(image_pool))
+        for img_path in rng.sample(image_pool, sample_n):
+            rp = img_path.resolve()
+            if rp not in used_paths:
+                used_paths.add(rp)
+                selected.append((img_path.stem, str(img_path)))
 
     if len(selected) < num_items:
         used_keys = {k for k, _ in selected}
@@ -528,18 +559,20 @@ def _build_expr_item(
     cap_hi = min(12, high) if grade_tag in ("Pre-K", "Kindergarten") else high
     used_set = used_exprs if used_exprs is not None else set()
 
-    for _ in range(50):
+    tokens: list[tuple[str, str]] = []
+    ans = ""
+    for _ in range(25):
         n1 = rng.randint(low, max(low + 2, cap_hi))
         n2 = rng.randint(1, max(2, min(7, max(2, cap_hi // 2))))
         n3 = rng.randint(1, 4)
 
         if kind == "step_one_more":
-            step = rng.randint(1, 3) if grade_tag not in ("Pre-K",) else 1
+            step = rng.randint(1, 3) if grade_tag != "Pre-K" else 1
             base_v = max(1, min(cap_hi - step, n1))
             tokens = [("txt", f"{base_v} + {step} ="), ("box", "ans")]
             ans = str(base_v + step)
         elif kind == "step_one_less":
-            step = rng.randint(1, 3) if grade_tag not in ("Pre-K",) else 1
+            step = rng.randint(1, 3) if grade_tag != "Pre-K" else 1
             base_v = max(step + 1, min(cap_hi, n1))
             tokens = [("txt", f"{base_v} - {step} ="), ("box", "ans")]
             ans = str(base_v - step)
@@ -708,7 +741,7 @@ def generate_single_page_data(
         used_pairs: set[tuple[int, int]] = set()
         for i in range(rows):
             ln, rn = rng.randint(low, high), rng.randint(low, high)
-            for _ in range(30):
+            for _ in range(15):
                 a_t, b_t = rng.randint(low, high), rng.randint(low, high)
                 if (a_t, b_t) not in used_pairs:
                     ln, rn = a_t, b_t
@@ -750,7 +783,7 @@ def generate_single_page_data(
         used_sets: set[tuple[int, int]] = set()
         for i in range(rows):
             a, b = rng.sample(range(low, max(high, low + 4) + 1), 2)
-            for _ in range(30):
+            for _ in range(15):
                 t_pair = tuple(sorted(rng.sample(range(low, max(high, low + 4) + 1), 2)))
                 if t_pair not in used_sets:
                     a, b = t_pair[0], t_pair[1]
@@ -779,7 +812,7 @@ def generate_single_page_data(
         for i in range(num_q):
             if kind == "sub_row":
                 total, take, rem = 4, 2, 2
-                for _ in range(50):
+                for _ in range(25):
                     t_try = rng.randint(3, max(4, max_sum))
                     k_try = rng.randint(1, max(1, t_try - 1))
                     if ("-", t_try, k_try) not in used_pairs:
@@ -797,7 +830,7 @@ def generate_single_page_data(
             elif kind == "double_add":
                 half_cap = max(2, max_sum // 2)
                 a = rng.randint(1, half_cap)
-                for _ in range(30):
+                for _ in range(15):
                     a_try = rng.randint(1, half_cap)
                     if ("+", a_try, a_try) not in used_pairs:
                         a = a_try
@@ -813,7 +846,7 @@ def generate_single_page_data(
                 })
             else:
                 a, b = 1, 1
-                for _ in range(50):
+                for _ in range(25):
                     a_try = rng.randint(1, max(1, max_sum - 1))
                     b_try = rng.randint(1, max(1, max_sum - a_try))
                     if ("+", a_try, b_try) not in used_pairs:
@@ -1149,6 +1182,27 @@ def apply_real_patch_to_pages(
     return updated, f"อัปเดตหน้า {page_num} ข้อ {item_num} เรียบร้อยแล้ว"
 
 
+def _get_cached_reader(path_str: str):
+    if path_str in _READER_CACHE:
+        return _READER_CACHE[path_str]
+    p = Path(path_str)
+    if not p.exists():
+        _READER_CACHE[path_str] = None
+        return None
+    try:
+        reader = ImageReader(str(p))
+        iw, ih = reader.getSize()
+        if iw <= 0 or ih <= 0:
+            _READER_CACHE[path_str] = None
+            return None
+        entry = (reader, (float(iw), float(ih)))
+        _READER_CACHE[path_str] = entry
+        return entry
+    except Exception:
+        _READER_CACHE[path_str] = None
+        return None
+
+
 def draw_fallback_animal(c: canvas.Canvas, x: float, y: float, w: float, h: float):
     c.saveState()
     c.setStrokeColor(colors.HexColor("#1E293B"))
@@ -1169,36 +1223,29 @@ def draw_animal_image(c: canvas.Canvas, src: tuple[str, str | None], x: float, y
     if not path_str:
         draw_fallback_animal(c, x, y, w, h)
         return
-    p = Path(path_str)
-    if not p.exists():
+    cached = _get_cached_reader(path_str)
+    if cached is None:
         draw_fallback_animal(c, x, y, w, h)
         return
-    try:
-        reader = ImageReader(str(p))
-        iw, ih = reader.getSize()
-        if iw <= 0 or ih <= 0:
-            draw_fallback_animal(c, x, y, w, h)
-            return
-        pad_x = max(1.0, w * 0.04)
-        pad_y = max(1.0, h * 0.04)
-        avail_w = max(2.0, w - 2 * pad_x)
-        avail_h = max(2.0, h - 2 * pad_y)
-        scale = min(avail_w / iw, avail_h / ih)
-        dw = max(2.0, iw * scale)
-        dh = max(2.0, ih * scale)
-        dx = x + (w - dw) / 2.0
-        dy = y + (h - dh) / 2.0
-        c.drawImage(
-            reader,
-            dx,
-            dy,
-            width=dw,
-            height=dh,
-            mask="auto",
-            preserveAspectRatio=True,
-        )
-    except Exception:
-        draw_fallback_animal(c, x, y, w, h)
+    reader, (iw, ih) = cached
+    pad_x = max(1.0, w * 0.04)
+    pad_y = max(1.0, h * 0.04)
+    avail_w = max(2.0, w - 2 * pad_x)
+    avail_h = max(2.0, h - 2 * pad_y)
+    scale = min(avail_w / iw, avail_h / ih)
+    dw = max(2.0, iw * scale)
+    dh = max(2.0, ih * scale)
+    dx = x + (w - dw) / 2.0
+    dy = y + (h - dh) / 2.0
+    c.drawImage(
+        reader,
+        dx,
+        dy,
+        width=dw,
+        height=dh,
+        mask="auto",
+        preserveAspectRatio=True,
+    )
 
 
 def _cluster_grid_dims(count: int, w: float, h: float) -> tuple[int, int]:
@@ -1982,8 +2029,9 @@ def _draw_outlined_text(
     width: int = 4,
 ):
     x, y = xy
-    for dx in range(-width, width + 1):
-        for dy in range(-width, width + 1):
+    step = 2 if width >= 6 else 1
+    for dx in range(-width, width + 1, step):
+        for dy in range(-width, width + 1, step):
             if dx != 0 or dy != 0:
                 draw.text((x + dx, y + dy), text, font=font, fill=outline)
     draw.text((x, y), text, font=font, fill=fill)
@@ -1996,6 +2044,8 @@ def _draw_starburst_polygon(draw: ImageDraw.ImageDraw, cx: int, cy: int, outer_r
         rad = outer_r if k % 2 == 0 else inner_r
         pts.append((int(cx + math.cos(ang) * rad), int(cy + math.sin(ang) * rad)))
     draw.polygon(pts, fill=fill, outline=outline)
+    if width > 0:
+        draw.line(pts + [pts[0]], fill=outline, width=width)
 
 
 def _collect_real_worksheet_images(pages: list[PageData], categories_map: dict[str, list[Path]], cfg: WorksheetConfig) -> list[Path]:
@@ -2069,6 +2119,16 @@ def _draw_detective_mascot(draw: ImageDraw.ImageDraw, cx: int, cy: int, scale_px
     draw.ellipse([mx - mr, my - mr, mx + mr, my + mr], fill=lens_col, outline=ink, width=5)
 
 
+def _make_vertical_gradient_fast(size_px: int, top_rgb: tuple[int, int, int], bot_rgb: tuple[int, int, int]) -> Image.Image:
+    steps = min(size_px, 128)
+    strip = Image.new("RGB", (1, steps))
+    px = strip.load()
+    for y in range(steps):
+        t = y / max(1, steps - 1)
+        px[0, y] = tuple(max(0, min(255, int(top_rgb[i] * (1.0 - t) + bot_rgb[i] * t))) for i in range(3))
+    return strip.resize((size_px, size_px), Image.Resampling.BILINEAR)
+
+
 def render_square_cover_png(
     cfg: WorksheetConfig,
     pages: list[PageData],
@@ -2081,13 +2141,8 @@ def render_square_cover_png(
     bg_top = getattr(cover_plan, "bg_top_rgb", None) or (228, 247, 255)
     bg_bot = getattr(cover_plan, "bg_bot_rgb", None) or (208, 239, 255)
 
-    cover = Image.new("RGB", (size_px, size_px), bg_top)
+    cover = _make_vertical_gradient_fast(size_px, bg_top, bg_bot)
     draw = ImageDraw.Draw(cover)
-
-    for y in range(size_px):
-        t = y / max(1, size_px - 1)
-        col = tuple(max(0, min(255, int(bg_top[i] * (1 - t) + bg_bot[i] * t))) for i in range(3))
-        draw.line([(0, y), (size_px, y)], fill=col)
 
     dot_col = (180, 224, 246)
     for dx, dy, dr in [(95, 310, 8), (1105, 290, 9), (1125, 650, 7), (75, 760, 8), (620, 1130, 7)]:
@@ -2108,8 +2163,8 @@ def render_square_cover_png(
     font_right_title = _fit_font_to_width(top_right_txt, max_width=430, start_size=118, bold=True)
     draw.text((47, 30), top_left_txt, font=font_big_title, fill=(20, 83, 45))
     draw.text((740, 40), top_right_txt, font=font_right_title, fill=(20, 83, 45))
-    _draw_outlined_text(draw, (42, 24), top_left_txt, font_big_title, (22, 163, 74), (255, 255, 255), width=8)
-    _draw_outlined_text(draw, (735, 34), top_right_txt, font_right_title, (22, 163, 74), (255, 255, 255), width=8)
+    _draw_outlined_text(draw, (42, 24), top_left_txt, font_big_title, (22, 163, 74), (255, 255, 255), width=6)
+    _draw_outlined_text(draw, (735, 34), top_right_txt, font_right_title, (22, 163, 74), (255, 255, 255), width=6)
 
     _draw_starburst_polygon(draw, cx=1050, cy=215, outer_r=118, inner_r=86, points=14, fill=(138, 226, 232), outline=(45, 130, 148), width=4)
     badge_txt = (getattr(cover_plan, "badge_text", "") or "NO PREP").strip()
@@ -2133,12 +2188,12 @@ def render_square_cover_png(
         if p_idx < len(avail_ws_pngs):
             try:
                 pg_img = Image.open(io.BytesIO(avail_ws_pngs[p_idx])).convert("RGBA")
-                pg_img.thumbnail((max_w, max_h), Image.Resampling.LANCZOS)
+                pg_img.thumbnail((max_w, max_h), Image.Resampling.BILINEAR)
                 framed = Image.new("RGBA", (pg_img.width + 14, pg_img.height + 14), (255, 255, 255, 255))
                 f_draw = ImageDraw.Draw(framed)
                 f_draw.rectangle([0, 0, framed.width - 1, framed.height - 1], outline=(55, 65, 81), width=3)
                 framed.paste(pg_img, (7, 7), pg_img)
-                rot = framed.rotate(angle_deg, expand=True, resample=Image.Resampling.BICUBIC)
+                rot = framed.rotate(angle_deg, expand=True, resample=Image.Resampling.BILINEAR)
                 cover.paste(rot, (int(px_c - rot.width // 2), int(py_c - rot.height // 2)), rot)
             except Exception:
                 pass
@@ -2158,7 +2213,7 @@ def render_square_cover_png(
     draw.rounded_rectangle(brand_box, radius=24, fill=(254, 249, 195), outline=(202, 138, 4), width=5)
     f_brand = _fit_font_to_width("Happy paws learning", max_width=730, start_size=70, bold=True)
     draw.text((72, 1098), "Happy paws learning", font=f_brand, fill=(20, 83, 45))
-    _draw_outlined_text(draw, (68, 1094), "Happy paws learning", f_brand, (22, 163, 74), (255, 255, 255), width=5)
+    _draw_outlined_text(draw, (68, 1094), "Happy paws learning", f_brand, (22, 163, 74), (255, 255, 255), width=4)
 
     mini_tag = [845, 1106, 1162, 1158]
     draw.rounded_rectangle(mini_tag, radius=14, fill=(254, 240, 138), outline=(180, 83, 9), width=3)
@@ -2167,7 +2222,7 @@ def render_square_cover_png(
 
     _ = _collect_real_worksheet_images(pages, categories_map, cfg)
     out_buf = io.BytesIO()
-    cover.save(out_buf, format="PNG", optimize=True)
+    cover.save(out_buf, format="PNG", compress_level=3)
     return out_buf.getvalue()
 
 
@@ -2245,7 +2300,7 @@ def build_zip_bundle(
     seed: int,
 ) -> bytes:
     zbuf = io.BytesIO()
-    with zipfile.ZipFile(zbuf, "w", zipfile.ZIP_DEFLATED) as zf:
+    with zipfile.ZipFile(zbuf, "w", zipfile.ZIP_DEFLATED, compresslevel=4) as zf:
         zf.writestr(f"no_prep_printable_math_worksheet_8.5x11_seed_{seed}.pdf", full_pdf)
         zf.writestr(f"tpt_4_page_preview_seed_{seed}.pdf", preview_pdf)
         zf.writestr("cover_1x1_square_no_prep_printable.png", cover_png)
