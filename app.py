@@ -256,7 +256,7 @@ def _fallback_render_pdf(pages, cfg, custom_font_path=None, page_subset=None, in
         y = h - 108
         for idx, it in enumerate(getattr(p, "items", []), start=1):
             eq = f"{it.get('left_n', '')} {it.get('op_sym', '+')} {it.get('right_n', '')} ="
-            c.setFont("Helvetica", 12)
+            c.setFont("Helvetica-Bold", 12)
             c.drawString(56, y, f"{idx}.  {eq}  [   ]")
             y -= 34
             if y < 70:
@@ -270,7 +270,7 @@ def _fallback_render_pdf(pages, cfg, custom_font_path=None, page_subset=None, in
             y = h - 96
             for idx, it in enumerate(getattr(p, "items", []), start=1):
                 eq = f"{it.get('left_n', '')} {it.get('op_sym', '+')} {it.get('right_n', '')} ="
-                c.setFont("Helvetica", 12)
+                c.setFont("Helvetica-Bold", 12)
                 c.drawString(56, y, f"{idx}.  {eq}  {it.get('answer', '')}")
                 y -= 32
                 if y < 70:
@@ -1192,7 +1192,7 @@ def _build_safe_config(**kwargs):
 
 
 def _item_sig(page_kind: str, item: dict) -> str:
-    if "count" in item and page_kind in ("count_box", "match_num"):
+    if "count" in item and page_kind in ("count_box", "match_num", "prek_spot_count", "g1_tenframe_count"):
         return f"{page_kind}:cnt={item.get('count')}:src={item.get('src', ('', ''))[0]}"
     if "left_n" in item and "right_n" in item:
         return f"{page_kind}:{item.get('op_sym', item.get('kind', ''))}:{item.get('left_n')}:{item.get('right_n')}"
@@ -1227,7 +1227,7 @@ def _mutate_item_non_duplicate(
     for allow_global_dup in (False, True):
         for try_i in range(220):
             cand = copy.deepcopy(item)
-            if "count" in cand and kind in ("count_box", "match_num"):
+            if "count" in cand and kind in ("count_box", "match_num", "prek_spot_count", "g1_tenframe_count"):
                 cand["count"] = rng.randint(1, max_num)
                 cand["answer"] = str(cand["count"])
             elif "left_n" in cand and "right_n" in cand:
@@ -1251,8 +1251,9 @@ def _mutate_item_non_duplicate(
                     cand["right_n"] = b
                     if kind == "compare_sym":
                         cand["answer"] = ">" if a > b else ("<" if a < b else "=")
-                    elif kind == "pick_max":
-                        cand["answer"] = str(max(a, b))
+                    elif kind in ("pick_max", "prek_more_less"):
+                        ask_max = cand.get("ask_max", kind == "pick_max")
+                        cand["answer"] = str(max(a, b) if ask_max else min(a, b))
                     elif kind == "pick_min":
                         cand["answer"] = str(min(a, b))
             elif "tokens" in cand and isinstance(cand["tokens"], list):
@@ -1321,7 +1322,7 @@ def _mutate_item_non_duplicate(
                     v_tok = rng.randint(1, 999)
                     cand["answer"] = f"{cand.get('answer', '')}#{attempt_salt}-{v_tok}".strip()
                 cand["tokens"] = toks
-            elif kind == "pattern_abc" and "seq" in cand and "choices" in cand:
+            elif kind in ("pattern_abc", "prek_ab_copy") and "seq" in cand and "choices" in cand:
                 seq = list(cand["seq"])
                 if len(seq) >= 2:
                     seq.reverse()
@@ -1334,7 +1335,8 @@ def _mutate_item_non_duplicate(
                     c_idx = choices.index(correct)
                     cand["choices"] = choices
                     cand["correct_idx"] = c_idx
-                    cand["answer"] = f"{['A', 'B', 'C'][c_idx]} ({str(correct[0])[:8]})"
+                    labels = ["A", "B"] if kind == "prek_ab_copy" else ["A", "B", "C"]
+                    cand["answer"] = f"{labels[c_idx]} ({str(correct[0])[:8]})"
             else:
                 v_gen = rng.randint(10, 9999)
                 if "answer" in cand:
@@ -1423,6 +1425,57 @@ def _count_duplicate_issues(pages: list) -> tuple[int, int]:
             else:
                 seen_all.add(g_sig)
     return within_page_dups, cross_page_dups
+
+
+def _audit_packet_full(pages: list) -> dict:
+    """ตรวจความซ้ำทั้งชุด (Duplicate Audit) พร้อมสรุปจำนวนข้อทั้งหมด ข้อไม่ซ้ำ และรายหน้า"""
+    seen_all: set[str] = set()
+    total_items = 0
+    unique_items = 0
+    within_page_dups = 0
+    cross_page_dups = 0
+    per_page_rows: list[dict] = []
+
+    for p in pages:
+        seen_in_page: set[str] = set()
+        p_items = getattr(p, "items", []) or []
+        p_w_dup = 0
+        p_c_dup = 0
+        for it in p_items:
+            total_items += 1
+            sig = _item_sig(p.format_kind, it)
+            if sig in seen_in_page:
+                within_page_dups += 1
+                p_w_dup += 1
+            else:
+                seen_in_page.add(sig)
+
+            g_sig = f"{p.format_kind}|{sig}"
+            if g_sig in seen_all:
+                cross_page_dups += 1
+                p_c_dup += 1
+            else:
+                seen_all.add(g_sig)
+                unique_items += 1
+
+        per_page_rows.append({
+            "หน้า": getattr(p, "page_num", 0),
+            "หัวข้อ": getattr(p, "title", ""),
+            "รูปแบบ": getattr(p, "format_kind", ""),
+            "จำนวนข้อ": len(p_items),
+            "ซ้ำในหน้า": p_w_dup,
+            "ซ้ำข้ามหน้า": p_c_dup,
+        })
+
+    return {
+        "total_pages": len(pages),
+        "total_items": total_items,
+        "unique_items": unique_items,
+        "within_page_dups": within_page_dups,
+        "cross_page_dups": cross_page_dups,
+        "total_dups": within_page_dups + cross_page_dups,
+        "per_page": per_page_rows,
+    }
 
 
 def _build_standard_artifacts(
@@ -1554,6 +1607,8 @@ if "cover_subheadline_scale" not in st.session_state:
     st.session_state["cover_subheadline_scale"] = 1.1
 if "dedup_status_msg" not in st.session_state:
     st.session_state["dedup_status_msg"] = ""
+if "idea_mix_msg" not in st.session_state:
+    st.session_state["idea_mix_msg"] = ""
 if "gemini_pack_msg" not in st.session_state:
     st.session_state["gemini_pack_msg"] = ""
 if "cat_manage_msg" not in st.session_state:
@@ -1762,6 +1817,7 @@ with st.sidebar:
         st.session_state["last_selection_signature"] = selection_signature
         st.session_state["std_seed_val"] = _generate_fresh_seed()
         st.session_state["auto_run_counter"] += 1
+        st.session_state["idea_mix_msg"] = ""
 
     seed = int(st.session_state["std_seed_val"])
     st.caption(f"🎲 รหัสชุดโจทย์ปัจจุบัน: `{seed}` (เปลี่ยนใหม่ทุกครั้งที่เปิดหน้าหรือเลือกเรื่อง/ตั้งค่าใหม่)")
@@ -1910,7 +1966,7 @@ def _run_one_click_dedup():
     st.session_state["dedup_status_msg"] = msg
 
 
-col_a1, col_a2, col_a3 = st.columns([1.1, 1.1, 2.2])
+col_a1, col_a2, col_a3, col_a4 = st.columns([1.05, 1.15, 1.05, 1.95])
 with col_a1:
     if st.button("🎲 สร้างชุดโจทย์ใหม่ทั้งหมด", use_container_width=True):
         next_seed = _generate_fresh_seed()
@@ -1934,10 +1990,51 @@ with col_a1:
         st.session_state["std_pages_data"] = fresh
         st.session_state["std_last_cfg_key"] = new_cfg_key
         st.session_state["dedup_status_msg"] = ""
+        st.session_state["idea_mix_msg"] = ""
         st.session_state.pop("std_art_cache_key", None)
         st.rerun()
 
 with col_a2:
+    if st.button("✨ Idea Mix / Surprise Mode", type="primary", use_container_width=True):
+        sys_rng = random.SystemRandom()
+        grade_keys_now = list(get_topics_for_grade(cfg.grade_level).keys())
+        mix_count = sys_rng.randint(min(2, len(grade_keys_now)), len(grade_keys_now))
+        mixed_topics = sys_rng.sample(grade_keys_now, mix_count)
+        sys_rng.shuffle(mixed_topics)
+        next_seed = _generate_fresh_seed()
+
+        st.session_state["std_seed_val"] = next_seed
+        st.session_state["auto_run_counter"] += 1
+        cfg.seed = next_seed
+        cfg.topic_choice = "MIX_TOPICS"
+        cfg.selected_topics = mixed_topics
+        cfg.topic_order_mode = "Varied Every Page"
+
+        mix_cfg_key = (
+            cfg.grade_level,
+            cfg.difficulty,
+            cfg.topic_choice,
+            cfg.custom_topic,
+            tuple(cfg.selected_topics),
+            tuple(cfg.selected_categories),
+            cfg.total_pages,
+            cfg.seed,
+            cfg.topic_order_mode,
+            st.session_state["auto_run_counter"],
+        )
+        fresh_mix = generate_packet_data(cfg, categories_map)
+        fresh_mix, _ = _enforce_strict_dedup(fresh_mix, cfg, categories_map, seed_val=next_seed)
+        st.session_state["std_pages_data"] = fresh_mix
+        st.session_state["std_last_cfg_key"] = mix_cfg_key
+        st.session_state["dedup_status_msg"] = ""
+        st.session_state["idea_mix_msg"] = (
+            f"โหมด Idea Mix / Surprise Mode: สุ่มผสม {len(mixed_topics)} รูปแบบโจทย์ในระดับ {grade_short} "
+            f"(Seed {next_seed}) เรียบร้อยแล้ว"
+        )
+        st.session_state.pop("std_art_cache_key", None)
+        st.rerun()
+
+with col_a3:
     if st.button("🖼️ เปลี่ยนภาพโจทย์ทั้งชุด", use_container_width=True):
         st.session_state["std_pages_data"] = [
             rebind_page_to_categories(p, categories_map, selected_categories, seed_salt=random.SystemRandom().randint(10, 9999999))
@@ -1946,7 +2043,7 @@ with col_a2:
         st.session_state.pop("std_art_cache_key", None)
         st.rerun()
 
-with col_a3:
+with col_a4:
     with st.expander("✏️ แก้ไขหน้าใบงาน / กรอบ / โจทย์ แบบเรียลไทม์ & ให้ Gemini คิดโจทย์อิสระ"):
         p_target = st.number_input("เลือกหน้าใบงาน", min_value=1, max_value=max(1, len(pages_data)), value=1, key="rt_page_num")
         current_pg = pages_data[int(p_target) - 1] if pages_data else None
@@ -2036,6 +2133,9 @@ with col_a3:
             st.rerun()
 
 
+if st.session_state["idea_mix_msg"]:
+    st.info(f"✨ {st.session_state['idea_mix_msg']}")
+
 if st.session_state["gemini_pack_msg"]:
     st.success(f"🤖 {st.session_state['gemini_pack_msg']}")
 
@@ -2045,19 +2145,27 @@ if st.session_state["dedup_status_msg"]:
 if st.session_state["ai_cover_msg"]:
     st.info(f"🎨 {st.session_state['ai_cover_msg']}")
 
-within_dups, cross_dups = _count_duplicate_issues(pages_data)
+audit_summary = _audit_packet_full(pages_data)
+within_dups = audit_summary["within_page_dups"]
+cross_dups = audit_summary["cross_page_dups"]
 qa_report = verify_worksheet_packet(pages_data)
+
+m_col1, m_col2, m_col3, m_col4 = st.columns(4)
+m_col1.metric("📄 จำนวนหน้าใบงาน", f"{audit_summary['total_pages']} หน้า")
+m_col2.metric("📝 โจทย์ทั้งหมดในชุด", f"{audit_summary['total_items']} ข้อ")
+m_col3.metric("✅ โจทย์ไม่ซ้ำกัน", f"{audit_summary['unique_items']} ข้อ")
+m_col4.metric("🛡️ โจทย์ซ้ำทั้งชุด", f"{audit_summary['total_dups']} ข้อ")
 
 q_col1, q_col2 = st.columns([3.0, 1.4])
 with q_col1:
     if qa_report.passed and within_dups == 0 and cross_dups == 0:
         st.success(
-            f"✅ **ตรวจสอบความถูกต้องผ่านทั้งหมด:** {qa_report.checked_pages} หน้า ({qa_report.checked_items} ข้อ) "
-            "— ไม่พบโจทย์ซ้ำทั้งในหน้าเดียวกันและข้ามหน้า"
+            f"✅ **Duplicate Audit ผ่าน 100%:** ชุดนี้มีทั้งหมด **{audit_summary['total_items']} ข้อ** "
+            f"({audit_summary['total_pages']} หน้า) และ **ซ้ำ 0 ข้อ** ทั้งในหน้าเดียวกันและข้ามหน้า พร้อมดาวน์โหลดไปลงขาย"
         )
     else:
         st.info(
-            f"🔍 **ตรวจสอบความถูกต้อง:** {qa_report.checked_pages} หน้า ({qa_report.checked_items} ข้อ) "
+            f"🔍 **Duplicate Audit:** {audit_summary['total_pages']} หน้า ({audit_summary['total_items']} ข้อ) "
             f"— ซ้ำในหน้าเดียวกัน {within_dups} จุด / ซ้ำข้ามหน้า {cross_dups} จุด"
         )
 with q_col2:
@@ -2069,6 +2177,9 @@ with q_col2:
     ):
         _run_one_click_dedup()
         st.rerun()
+
+with st.expander("📊 ดูรายละเอียด Duplicate Audit รายหน้า"):
+    st.dataframe(audit_summary["per_page"], use_container_width=True, hide_index=True)
 
 
 art_cache_key = (
