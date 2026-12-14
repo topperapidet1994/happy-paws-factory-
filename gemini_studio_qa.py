@@ -14,16 +14,27 @@ except Exception:
     genai = None
     genai_types = None
 
+LATEST_GEMINI_MODEL = "gemini-4-hydrogen"
+LATEST_MODEL_CANDIDATES = [
+    "gemini-4-hydrogen",
+    "gemini-4-neon",
+    "gemini-4-carbon",
+    "gemini-3.8-flash",
+    "gemini-3.6-flash",
+    "gemini-3.5-flash-lite",
+]
+
 
 @dataclass
 class CoverDesignPlan:
     headline: str = "Math Skill Pack"
     subheadline: str = "No Prep Printable Worksheets"
     badge_text: str = "NO PREP"
+    story_caption: str = "Cute animal friends counting, adding & subtracting together!"
     bg_top_rgb: tuple[int, int, int] = (146, 218, 128)
     bg_bot_rgb: tuple[int, int, int] = (104, 190, 96)
     accent_rgb: tuple[int, int, int] = (9, 126, 122)
-    style_notes: str = "Clean bright educational cover with 3 angled worksheet previews and clear page count badge."
+    style_notes: str = "Storybook TpT cover blending real worksheet artwork with playful educational badges."
     source: str = "Standard Local Design"
 
 
@@ -44,58 +55,52 @@ class QAReport:
     checked_items: int = 0
 
 
+def _filter_non_25_models(model_names: list[str]) -> list[str]:
+    out: list[str] = []
+    for raw in model_names:
+        clean = str(raw or "").replace("models/", "", 1).strip()
+        if not clean:
+            continue
+        low = clean.lower()
+        if "2.5" in low or "2.0" in low or "1.5" in low or "embedding" in low:
+            continue
+        if clean not in out:
+            out.append(clean)
+    for m in LATEST_MODEL_CANDIDATES:
+        if m not in out:
+            out.append(m)
+    return out
+
+
 def _discover_available_gemini_models(api_key: str) -> list[str]:
-    """ดึงรายชื่อโมเดลที่ API key นี้ใช้งานได้จริงผ่าน ListModels"""
     clean_key = (api_key or "").strip()
     if not clean_key:
-        return []
+        return list(LATEST_MODEL_CANDIDATES)
 
-    preferred_order = [
-        "gemini-2.5-flash",
-        "gemini-2.5-flash-lite",
-        "gemini-2.0-flash",
-        "gemini-2.0-flash-lite",
-        "gemini-1.5-flash",
-        "gemini-1.5-pro",
-    ]
-    found: list[str] = []
-
+    discovered: list[str] = []
     try:
         url = f"https://generativelanguage.googleapis.com/v1beta/models?key={clean_key}"
         req = urllib.request.Request(url, headers={"User-Agent": "HappyPawsStreamlitApp"}, method="GET")
         with urllib.request.urlopen(req, timeout=15) as resp:
             raw = json.loads(resp.read().decode("utf-8"))
 
-        supported_models: list[str] = []
         for m in raw.get("models", []):
             name_raw = str(m.get("name", ""))
             short_name = name_raw.replace("models/", "", 1).strip()
             methods = m.get("supportedGenerationMethods") or []
             if short_name and (not methods or "generateContent" in methods):
-                supported_models.append(short_name)
-
-        for pref in preferred_order:
-            if pref in supported_models and pref not in found:
-                found.append(pref)
-
-        for m_name in supported_models:
-            if "gemini" in m_name.lower() and "embedding" not in m_name.lower() and m_name not in found:
-                found.append(m_name)
+                discovered.append(short_name)
     except Exception:
         pass
 
-    for pref in preferred_order:
-        if pref not in found:
-            found.append(pref)
-
-    return found
+    return _filter_non_25_models(discovered)
 
 
 def _post_gemini_rest(model_name: str, api_key: str, prompt: str, json_mode: bool = False) -> str:
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}"
     gen_cfg: dict[str, Any] = {
-        "temperature": 0.0 if not json_mode else 0.35,
-        "maxOutputTokens": 64 if not json_mode else 1200,
+        "temperature": 0.4 if json_mode else 0.0,
+        "maxOutputTokens": 1800 if json_mode else 32,
     }
     if json_mode:
         gen_cfg["responseMimeType"] = "application/json"
@@ -121,10 +126,9 @@ def _post_gemini_rest(model_name: str, api_key: str, prompt: str, json_mode: boo
 
 
 def test_and_cache_gemini_connection(api_key: str) -> tuple[bool, str, str]:
-    """ทดสอบและหาโมเดล Gemini ที่ใช้งานได้จริง แล้วแคชไว้ใน session"""
     clean_key = (api_key or "").strip()
     if not clean_key:
-        return False, "gemini-2.5-flash", "ยังไม่ได้กรอก GEMINI_API_KEY"
+        return False, LATEST_GEMINI_MODEL, "ยังไม่ได้กรอก GEMINI_API_KEY"
 
     candidate_models = _discover_available_gemini_models(clean_key)
     last_err = ""
@@ -136,31 +140,32 @@ def test_and_cache_gemini_connection(api_key: str) -> tuple[bool, str, str]:
                 resp = client.models.generate_content(
                     model=model_name,
                     contents="Reply with OK only.",
-                    config=genai_types.GenerateContentConfig(temperature=0.0, max_output_tokens=10),
+                    config=genai_types.GenerateContentConfig(temperature=0.0, max_output_tokens=16),
                 )
                 if (resp.text or "").strip():
-                    return True, model_name, f"เชื่อมต่อ {model_name} สำเร็จ (แคชการเชื่อมต่อไว้แล้ว)"
+                    return True, model_name, f"เชื่อมต่อ {model_name} สำเร็จ (จำ API Key และโมเดลไว้แล้ว)"
             except Exception as e_sdk:
                 last_err = str(e_sdk)
 
         try:
             txt = _post_gemini_rest(model_name, clean_key, "Reply with OK only.", json_mode=False)
             if txt:
-                return True, model_name, f"เชื่อมต่อ {model_name} สำเร็จ (แคชการเชื่อมต่อไว้แล้ว)"
+                return True, model_name, f"เชื่อมต่อ {model_name} สำเร็จ (จำ API Key และโมเดลไว้แล้ว)"
         except urllib.error.HTTPError as e_http:
             last_err = f"HTTP {e_http.code}: {e_http.reason}"
         except Exception as e_rest:
             last_err = str(e_rest)
 
-    return False, "gemini-2.5-flash", f"เชื่อมต่อไม่สำเร็จ ({last_err or 'ไม่พบโมเดลที่พร้อมใช้งาน'})"
+    return False, LATEST_GEMINI_MODEL, f"เชื่อมต่อไม่สำเร็จ ({last_err or 'ไม่พบโมเดลล่าสุดที่พร้อมใช้งาน'})"
 
 
-def _call_gemini_json(prompt: str, api_key: str, model_name: str = "gemini-2.5-flash") -> dict[str, Any] | None:
+def _call_gemini_json(prompt: str, api_key: str, model_name: str = LATEST_GEMINI_MODEL) -> dict[str, Any] | None:
     clean_key = (api_key or "").strip()
     if not clean_key:
         return None
 
-    models_to_try = [model_name] + [m for m in _discover_available_gemini_models(clean_key) if m != model_name]
+    preferred_model = LATEST_GEMINI_MODEL if (not model_name or "2.5" in model_name) else model_name
+    models_to_try = _filter_non_25_models([preferred_model] + _discover_available_gemini_models(clean_key))
 
     for m_try in models_to_try:
         raw_txt = ""
@@ -172,7 +177,7 @@ def _call_gemini_json(prompt: str, api_key: str, model_name: str = "gemini-2.5-f
                     contents=prompt,
                     config=genai_types.GenerateContentConfig(
                         response_mime_type="application/json",
-                        temperature=0.35,
+                        temperature=0.45,
                     ),
                 )
                 raw_txt = (resp.text or "").strip()
@@ -215,14 +220,95 @@ def _clamp_rgb(rgb_val: Any, fallback: tuple[int, int, int]) -> tuple[int, int, 
     return fallback
 
 
+def generate_creative_math_pack_with_gemini(
+    grade_level: str,
+    difficulty: str,
+    api_key: str,
+    model_name: str = LATEST_GEMINI_MODEL,
+    theme_prompt: str = "",
+    num_problems: int = 12,
+) -> dict[str, Any] | None:
+    """ให้ Gemini คิดชื่อหัวข้อใบงานและออกแบบโจทย์บวก-ลบอย่างอิสระโดยไม่ฟิกรูปแบบตายตัว"""
+    grade_tag = GRADE_LEVELS.get(grade_level, GRADE_LEVELS["Kindergarten (Ages 5-6)"])["grade_tag"]
+    max_cap = 5 if grade_tag == "Pre-K" else (10 if grade_tag == "Kindergarten" else (15 if grade_tag == "Grade 1" else (20 if grade_tag == "Grade 2" else 25)))
+    if difficulty == "Challenge":
+        max_cap = min(30, max_cap + 5)
+
+    prompt = f"""You are a creative elementary math curriculum designer for Teachers Pay Teachers (TpT).
+Design an original, non-formulaic math worksheet set for:
+- Grade: {grade_level} ({grade_tag})
+- Difficulty: {difficulty}
+- Max number ceiling: {max_cap}
+- Number of problems: {num_problems}
+- Teacher's creative direction: {theme_prompt or "Fresh, varied addition and subtraction practice with creative titles and non-repetitive numbers"}
+
+Do NOT force fixed templates like always "+5" or always "-1". Mix addition ('+') and subtraction ('-') freely with varied, distinct number pairs so every problem feels natural and distinct.
+
+Return ONLY valid JSON (no markdown fences) using this schema:
+{{
+  "title": "creative engaging worksheet title (max 60 chars)",
+  "instruction": "clear student instruction (max 95 chars)",
+  "problems": [
+    {{"op": "+", "a": 4, "b": 7}},
+    {{"op": "-", "a": 14, "b": 6}}
+  ]
+}}
+Rules for every problem in "problems":
+- "op" must be "+" or "-"
+- If "op" is "+": 1 <= a <= {max_cap - 1}, 1 <= b <= {max_cap - 1}, and a + b <= {max_cap}
+- If "op" is "-": 2 <= a <= {max_cap}, 1 <= b <= a - 1 (so answer is always >= 1)
+- Avoid repeating identical (op, a, b) pairs."""
+
+    parsed = _call_gemini_json(prompt, api_key=api_key, model_name=model_name)
+    if not isinstance(parsed, dict):
+        return None
+
+    raw_probs = parsed.get("problems")
+    if not isinstance(raw_probs, list) or not raw_probs:
+        return None
+
+    clean_probs: list[dict[str, Any]] = []
+    seen_pairs: set[tuple[str, int, int]] = set()
+    for p in raw_probs:
+        if not isinstance(p, dict):
+            continue
+        op = "-" if str(p.get("op", "+")).strip() == "-" else "+"
+        try:
+            a = int(p.get("a", 2))
+            b = int(p.get("b", 1))
+        except Exception:
+            continue
+        if op == "+":
+            a = max(1, min(max_cap - 1, a))
+            b = max(1, min(max(1, max_cap - a), b))
+            ans = a + b
+        else:
+            a = max(2, min(max_cap, a))
+            b = max(1, min(a - 1, b))
+            ans = a - b
+        pair_key = (op, a, b)
+        if pair_key in seen_pairs:
+            continue
+        seen_pairs.add(pair_key)
+        clean_probs.append({"op": op, "a": a, "b": b, "answer": str(ans)})
+
+    if len(clean_probs) < max(4, min(8, num_problems)):
+        return None
+
+    return {
+        "title": str(parsed.get("title") or f"{grade_tag} Creative Add & Subtract").strip()[:64],
+        "instruction": str(parsed.get("instruction") or "Solve each addition and subtraction problem carefully.").strip()[:100],
+        "problems": clean_probs[:num_problems],
+    }
+
+
 def generate_gemini_cover_and_listing(
     cfg: WorksheetConfig,
     pages: list[PageData],
     api_key: str,
-    model_name: str = "gemini-2.5-flash",
+    model_name: str = LATEST_GEMINI_MODEL,
     custom_theme_note: str = "",
 ) -> tuple[CoverDesignPlan, ListingDesignPlan]:
-    """ให้ Gemini ออกแบบแนวคิดภาพปก + ชื่อเรื่อง + รายละเอียดมาตรฐาน TpT"""
     grade_tag = GRADE_LEVELS.get(cfg.grade_level, GRADE_LEVELS["Kindergarten (Ages 5-6)"])["grade_tag"]
     topics_sample = []
     for p in pages:
@@ -232,12 +318,13 @@ def generate_gemini_cover_and_listing(
 
     default_cover = CoverDesignPlan(
         headline=f"{grade_tag} Math",
-        subheadline=f"{cfg.difficulty} Skill Pack",
+        subheadline=f"{cfg.difficulty} Story Pack",
         badge_text="NO PREP",
+        story_caption="Classroom critters teaming up for fun math adventures!",
         bg_top_rgb=(146, 218, 128),
         bg_bot_rgb=(104, 190, 96),
         accent_rgb=(9, 126, 122),
-        style_notes="Bright kid-friendly educational cover with clear title, page count badge, and 3 worksheet previews.",
+        style_notes="TpT storybook scene using real worksheet illustrations, crisp title banner, and clear page badge.",
         source="Standard Local Design",
     )
 
@@ -281,19 +368,21 @@ def generate_gemini_cover_and_listing(
         return default_cover, default_listing
 
     prompt = f"""You are an experienced Teachers Pay Teachers (TpT) educational product designer for brand "Happy Paws Learning".
-Create a standardized cover design plan and TpT listing copy for this worksheet packet:
+Create a rich TpT storybook cover plan and listing copy for this worksheet packet:
 - Grade Level: {cfg.grade_level} ({grade_tag})
 - Difficulty: {cfg.difficulty}
 - Total Worksheet Pages: {len(pages)}
 - Frame Style: {cfg.frame_style}
+- Font Style: {cfg.font_choice}
 - Topics included: {", ".join(topics_sample[:12])}
-- Extra design note from teacher: {custom_theme_note or "None"}
+- Teacher's story / theme prompt: {custom_theme_note or "Playful classroom adventure with friendly worksheet animals"}
 
 Return ONLY valid JSON (no markdown code fences) with these exact keys:
 {{
   "cover_headline": "short catchy cover title (max 28 chars)",
   "cover_subheadline": "short subtitle (max 32 chars)",
   "cover_badge": "short pill badge (max 14 chars, e.g. NO PREP)",
+  "story_caption": "fun 1-line storybook scene tagline using the real characters (max 68 chars)",
   "bg_top_rgb": [r, g, b],
   "bg_bot_rgb": [r, g, b],
   "accent_rgb": [r, g, b],
@@ -307,32 +396,30 @@ Return ONLY valid JSON (no markdown code fences) with these exact keys:
     if not isinstance(parsed, dict):
         return default_cover, default_listing
 
+    eff_model = LATEST_GEMINI_MODEL if "2.5" in (model_name or "") else model_name
+
     cover_plan = CoverDesignPlan(
         headline=str(parsed.get("cover_headline") or default_cover.headline).strip()[:32],
         subheadline=str(parsed.get("cover_subheadline") or default_cover.subheadline).strip()[:36],
         badge_text=str(parsed.get("cover_badge") or default_cover.badge_text).strip()[:16],
+        story_caption=str(parsed.get("story_caption") or default_cover.story_caption).strip()[:72],
         bg_top_rgb=_clamp_rgb(parsed.get("bg_top_rgb"), default_cover.bg_top_rgb),
         bg_bot_rgb=_clamp_rgb(parsed.get("bg_bot_rgb"), default_cover.bg_bot_rgb),
         accent_rgb=_clamp_rgb(parsed.get("accent_rgb"), default_cover.accent_rgb),
         style_notes=str(parsed.get("cover_style_notes") or default_cover.style_notes).strip(),
-        source=f"Gemini ({model_name})",
+        source=f"Gemini ({eff_model})",
     )
 
-    raw_title = str(parsed.get("tpt_title") or default_listing.title).strip()[:100]
-    raw_tags = str(parsed.get("tpt_tags") or default_listing.tags).strip()
-    raw_desc = str(parsed.get("tpt_description") or default_listing.description).strip()
-
     listing_plan = ListingDesignPlan(
-        title=raw_title or default_listing.title,
-        tags=raw_tags or default_listing.tags,
-        description=raw_desc or default_listing.description,
-        source=f"Gemini ({model_name})",
+        title=str(parsed.get("tpt_title") or default_listing.title).strip()[:100] or default_listing.title,
+        tags=str(parsed.get("tpt_tags") or default_listing.tags).strip() or default_listing.tags,
+        description=str(parsed.get("tpt_description") or default_listing.description).strip() or default_listing.description,
+        source=f"Gemini ({eff_model})",
     )
     return cover_plan, listing_plan
 
 
 def verify_worksheet_packet(pages: list[PageData]) -> QAReport:
-    """ตรวจสอบความถูกต้องของชุดใบงาน: โจทย์ซ้ำในหน้าเดียว คำตอบคณิตศาสตร์ และความครบถ้วนของข้อมูล"""
     errors: list[str] = []
     warnings: list[str] = []
     total_items = 0
