@@ -1,5 +1,4 @@
 import copy
-import hashlib
 import io
 import math
 import random
@@ -16,6 +15,7 @@ from reportlab.lib.utils import ImageReader
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas
+
 
 try:
     APP_DIR = Path(__file__).resolve().parent
@@ -68,13 +68,6 @@ FALLBACK_KEYS = [
     "elephant", "lion", "frog", "owl", "fox", "rabbit",
     "panda", "monkey", "penguin", "duck", "koala", "giraffe",
 ]
-
-CREATIVE_KINDS = {
-    "number_maze",
-    "number_pyramid",
-    "true_false_math",
-    "number_only_dense",
-}
 
 _FONT_DISCOVERY_CACHE: dict[str, dict[str, str]] = {}
 _REGISTERED_PDF_FONTS: set[str] = set()
@@ -151,7 +144,6 @@ def _build_diverse_topics_for_grade(grade_tag: str) -> dict[str, tuple[str, str,
             ("Add One More Picture (+1)", "Start with the group and add 1 more picture to find the total.", "prek_plus_one"),
             ("Take One Away (-1)", "Start with the group, take 1 away, and write how many stay.", "prek_minus_one"),
             ("Finish the AB Picture Pattern", "Look at the repeating pair and pick A or B for the next spot.", "prek_ab_copy"),
-            ("Number Maze Path (1-5)", "Follow the path from START to FINISH with sums matching the target.", "number_maze"),
         ]
     elif grade_tag == "Kindergarten":
         specs = [
@@ -161,8 +153,6 @@ def _build_diverse_topics_for_grade(grade_tag: str) -> dict[str, tuple[str, str,
             ("Addition Within 10", "Solve each addition problem and write the sum.", "add_row"),
             ("Subtraction Within 10", "Solve each subtraction problem and write what remains.", "sub_row"),
             ("Pattern Sequences (A, B, C)", "Look at the pattern and circle A, B, or C for what comes next.", "pattern_abc"),
-            ("Number Maze & Pyramid Lab", "Trace the matching sum maze and complete the number pyramids.", "number_maze"),
-            ("True or False Math Check", "Check each equation and mark TRUE or FALSE, then fix mistakes.", "true_false_math"),
         ]
     elif grade_tag == "Grade 1":
         specs = [
@@ -172,8 +162,6 @@ def _build_diverse_topics_for_grade(grade_tag: str) -> dict[str, tuple[str, str,
             ("Doubles & Twin Sums", "Solve each double addition fact quickly and accurately.", "double_add"),
             ("Missing Number Subtraction", "Find the missing number that makes each subtraction true.", "missing_sub_part"),
             ("Number Rule & Step Chains", "Follow the step rule along the chain and fill the missing box.", "g1_rule_chain"),
-            ("Number Pyramid Puzzles", "Each block above equals the sum of the two blocks below it.", "number_pyramid"),
-            ("True or False & Number Sprint", "Spot wrong answers and fix them, or solve fast number-only drills.", "true_false_math"),
         ]
     elif grade_tag == "Grade 2":
         specs = [
@@ -183,8 +171,6 @@ def _build_diverse_topics_for_grade(grade_tag: str) -> dict[str, tuple[str, str,
             ("Skip-Counting Number Tracks", "Complete the missing step in each skip-counting track.", "g2_skip_grid"),
             ("Balanced Equations (=)", "Find the missing number so both sides equal the same value.", "g2_balance_eq"),
             ("Growing & Shrinking Patterns", "Spot how the pattern changes and write the next number.", "g2_grow_pattern"),
-            ("Number Pyramid Challenges", "Solve missing values in three-tier number pyramids.", "number_pyramid"),
-            ("Dense Number-Only Fluency", "High-volume number-only equations with no pictures for fast practice.", "number_only_dense"),
         ]
     else:
         specs = [
@@ -194,8 +180,6 @@ def _build_diverse_topics_for_grade(grade_tag: str) -> dict[str, tuple[str, str,
             ("Step-Jump Sequences to 100", "Identify the jump size and fill in the missing number.", "g3_jump_seq"),
             ("Three-Step Mixed Operations", "Solve step by step from left to right.", "g3_triple_op"),
             ("Expression Duel (>, <, =)", "Evaluate both expressions and compare using >, <, or =.", "g3_duel_cmp"),
-            ("Number Pyramid & Maze Logic", "Complete number pyramids and trace target-sum paths.", "number_pyramid"),
-            ("Dense Number-Only Mastery", "Packed number-only practice problems with zero pictures.", "number_only_dense"),
         ]
 
     prefix = grade_tag.lower().replace(" ", "_").replace("-", "_")
@@ -256,29 +240,28 @@ def register_display_font(
     font_choice: str = "Auto (Default)",
     custom_font_path: Path | str | None = None,
 ) -> str:
-    available = discover_available_fonts(extra_font_path=custom_font_path)
-    chosen_path: str | None = None
-    if custom_font_path and Path(custom_font_path).exists():
-        chosen_path = str(Path(custom_font_path).resolve())
-    elif font_choice and font_choice != "Auto (Default)" and font_choice in available:
-        chosen_path = str(Path(available[font_choice]).resolve())
-    elif available:
-        chosen_path = str(Path(next(iter(available.values()))).resolve())
-
-    if not chosen_path:
-        return "Helvetica-Bold"
-
-    digest = hashlib.md5(f"{font_choice}|{chosen_path}".encode("utf-8")).hexdigest()[:12]
-    font_name = f"WorksheetFont_{digest}"
+    safe_tag = "".join(ch if ch.isalnum() else "_" for ch in (font_choice or "default"))[:24]
+    font_name = f"WorksheetDisplayFont_{safe_tag}"
     if font_name in _REGISTERED_PDF_FONTS:
         return font_name
 
-    try:
-        pdfmetrics.registerFont(TTFont(font_name, chosen_path))
-        _REGISTERED_PDF_FONTS.add(font_name)
-        return font_name
-    except Exception:
-        return "Helvetica-Bold"
+    available = discover_available_fonts(extra_font_path=custom_font_path)
+    chosen_path: str | None = None
+    if custom_font_path and Path(custom_font_path).exists():
+        chosen_path = str(custom_font_path)
+    elif font_choice and font_choice != "Auto (Default)" and font_choice in available:
+        chosen_path = available[font_choice]
+    elif available:
+        chosen_path = next(iter(available.values()))
+
+    if chosen_path:
+        try:
+            pdfmetrics.registerFont(TTFont(font_name, chosen_path))
+            _REGISTERED_PDF_FONTS.add(font_name)
+            return font_name
+        except Exception:
+            pass
+    return "Helvetica-Bold"
 
 
 def _resolve_pil_font_path(bold: bool = False, font_choice: str = "Auto (Default)") -> str | None:
@@ -494,47 +477,39 @@ def _clean_label(raw: str) -> str:
 
 def _resolve_custom_topic_subkinds(custom_text: str, grade_tag: str) -> list[tuple[str, str, str]]:
     t = (custom_text or "").strip().lower()
-    if any(k in t for k in ("maze", "เขาวงกต", "path", "เส้นทาง")):
-        return [("number_maze", f"{custom_text.strip()} — Number Maze", "Follow the path from START to FINISH with matching sums.")]
-    if any(k in t for k in ("pyramid", "พีระมิด", "bond", "แยกส่วน")):
-        return [("number_pyramid", f"{custom_text.strip()} — Number Pyramid", "Find each missing block in the number pyramid.")]
-    if any(k in t for k in ("true", "false", "ถูก", "ผิด", "check", "จับผิด")):
-        return [("true_false_math", f"{custom_text.strip()} — True or False", "Mark TRUE or FALSE and fix any wrong answers.")]
-    if any(k in t for k in ("dense", "ล้วน", "drill", "คล่อง", "no pic", "ไม่มีรูป")):
-        return [("number_only_dense", f"{custom_text.strip()} — Number-Only Drill", "Solve all number-only problems quickly and accurately.")]
     if any(k in t for k in ("count", "นับ", "number", "เลข", "sequence", "ลำดับ", "skip", "ข้าม")):
         if grade_tag == "Pre-K":
             return [("prek_spot_count", f"{custom_text.strip()} — Count", "Count and write the number."), ("prek_neighbor_1_5", f"{custom_text.strip()} — Next Number", "Fill in the missing number.")]
         if grade_tag == "Grade 1":
             return [("g1_tenframe_count", f"{custom_text.strip()} — Group Count", "Count the grouped items."), ("g1_rule_chain", f"{custom_text.strip()} — Step Chain", "Follow the step rule.")]
         if grade_tag in ("Grade 2", "Grade 3"):
-            return [("g2_skip_grid", f"{custom_text.strip()} — Skip Track", "Complete the sequence."), ("number_only_dense", f"{custom_text.strip()} — Number Drill", "Solve number-only equations.")]
+            return [("g2_skip_grid", f"{custom_text.strip()} — Skip Track", "Complete the sequence."), ("g2_grow_pattern", f"{custom_text.strip()} — Pattern Rule", "Find the next number.")]
         return [("seq_5_fill2", f"{custom_text.strip()} — Sequence", "Fill in the 2 missing boxes."), ("match_num", f"{custom_text.strip()} — Match", "Match sets to numbers.")]
     if any(k in t for k in ("sub", "ลบ", "take", "minus")):
         if grade_tag == "Pre-K":
             return [("prek_minus_one", f"{custom_text.strip()} — Take 1", "Take 1 away and write how many remain.")]
         if grade_tag == "Grade 1":
-            return [("missing_sub_part", f"{custom_text.strip()} — Missing Subtrahend", "Write the missing number."), ("true_false_math", f"{custom_text.strip()} — True/False Check", "Check subtraction statements.")]
+            return [("missing_sub_part", f"{custom_text.strip()} — Missing Subtrahend", "Write the missing number.")]
         if grade_tag == "Grade 2":
-            return [("add_sub_mix", f"{custom_text.strip()} — Add & Subtract", "Solve step by step."), ("number_only_dense", f"{custom_text.strip()} — Number Drill", "Number-only practice.")]
+            return [("add_sub_mix", f"{custom_text.strip()} — Add & Subtract", "Solve step by step.")]
         if grade_tag == "Grade 3":
-            return [("g3_high_sub", f"{custom_text.strip()} — Subtraction to 100", "Subtract carefully."), ("number_only_dense", f"{custom_text.strip()} — Number Drill", "Number-only practice.")]
+            return [("g3_high_sub", f"{custom_text.strip()} — Subtraction to 100", "Subtract carefully.")]
         return [("sub_row", f"{custom_text.strip()} — Subtraction", "Subtract and write what remains.")]
     if any(k in t for k in ("pattern", "แบบรูป", "shape", "รูปทรง")):
         if grade_tag == "Pre-K":
             return [("prek_ab_copy", f"{custom_text.strip()} — AB Pattern", "Choose A or B.")]
         if grade_tag in ("Grade 2", "Grade 3"):
-            return [("g2_grow_pattern", f"{custom_text.strip()} — Number Pattern", "Find the next number."), ("number_pyramid", f"{custom_text.strip()} — Pyramid Logic", "Solve number pyramids.")]
+            return [("g2_grow_pattern", f"{custom_text.strip()} — Number Pattern", "Find the next number.")]
         return [("pattern_abc", f"{custom_text.strip()} — A/B/C Pattern", "Circle A, B, or C.")]
     if grade_tag == "Pre-K":
-        return [("prek_plus_one", f"{custom_text.strip()} — Add 1", "Add 1 more and write the total."), ("number_maze", f"{custom_text.strip()} — Maze Path", "Follow the target sum path.")]
+        return [("prek_plus_one", f"{custom_text.strip()} — Add 1", "Add 1 more and write the total.")]
     if grade_tag == "Grade 1":
-        return [("missing_add_part", f"{custom_text.strip()} — Missing Addend", "Write the missing number."), ("number_pyramid", f"{custom_text.strip()} — Pyramid Sum", "Complete the pyramid.")]
+        return [("missing_add_part", f"{custom_text.strip()} — Missing Addend", "Write the missing number."), ("double_add", f"{custom_text.strip()} — Doubles", "Add the twin numbers.")]
     if grade_tag == "Grade 2":
-        return [("triple_add", f"{custom_text.strip()} — 3-Number Sum", "Add all three numbers."), ("number_pyramid", f"{custom_text.strip()} — Pyramid Sum", "Complete the pyramid."), ("number_only_dense", f"{custom_text.strip()} — Number Drill", "Dense number practice.")]
+        return [("triple_add", f"{custom_text.strip()} — 3-Number Sum", "Add all three numbers."), ("g2_balance_eq", f"{custom_text.strip()} — Balance =", "Make both sides equal.")]
     if grade_tag == "Grade 3":
-        return [("g3_multi_add", f"{custom_text.strip()} — Multi-Term Add", "Find the sum."), ("number_pyramid", f"{custom_text.strip()} — Pyramid Sum", "Complete the pyramid."), ("number_only_dense", f"{custom_text.strip()} — Number Drill", "Dense number practice.")]
-    return [("add_row", f"{custom_text.strip()} — Addition", "Solve and write the sum."), ("true_false_math", f"{custom_text.strip()} — True/False", "Check each sum.")]
+        return [("g3_multi_add", f"{custom_text.strip()} — Multi-Term Add", "Find the sum."), ("g3_mystery_box", f"{custom_text.strip()} — Mystery Box", "Solve for the missing value.")]
+    return [("add_row", f"{custom_text.strip()} — Addition", "Solve and write the sum.")]
 
 
 def _grade_name_from_tag(grade_tag: str) -> str:
@@ -569,14 +544,6 @@ def _subformats_for_single_topic(
 
 def _item_signature(item: dict) -> str:
     kind = item.get("kind", "")
-    if kind == "number_maze":
-        return f"maze|{item.get('idx', '')}|{item.get('expr', '')}|{item.get('answer', '')}"
-    if kind == "number_pyramid":
-        return f"pyramid|{tuple(item.get('vals', []))}|{tuple(item.get('hidden', []))}"
-    if kind == "true_false_math":
-        return f"tf|{item.get('left_n', '')}{item.get('op_sym', '')}{item.get('right_n', '')}={item.get('shown_ans', '')}|{item.get('real_ans', '')}"
-    if kind == "number_only_dense":
-        return f"dense|{item.get('left_n', '')}{item.get('op_sym', '')}{item.get('right_n', '')}={item.get('answer', '')}"
     if kind == "compare_sym" or ("left_n" in item and "right_n" in item and kind in ("compare_sym", "")):
         ln = int(item.get("left_n", 0))
         rn = int(item.get("right_n", 0))
@@ -598,179 +565,6 @@ def _item_signature(item: dict) -> str:
         c_key = ",".join((s or ("", ""))[0] for s in item.get("choices", []))
         return f"pattern|{seq_key}|{c_key}|{item.get('correct_idx', 0)}"
     return f"{kind}|{item.get('idx', '')}|{item.get('answer', '')}"
-
-
-def build_creative_page_items(
-    format_kind: str,
-    max_n: int = 20,
-    seed: int = 2026,
-    num_items: int = 10,
-    used_sigs: set[str] | None = None,
-) -> tuple[list[dict], dict]:
-    rng = random.Random(int(seed))
-    safe_max = max(5, int(max_n))
-    seen_set = used_sigs if used_sigs is not None else set()
-    items: list[dict] = []
-    extra: dict = {}
-
-    if format_kind == "number_maze":
-        rows, cols = 4, 4
-        target_sum = rng.randint(min(5, safe_max), safe_max)
-        r, c_idx = 0, 0
-        path = [(r, c_idx)]
-        while (r, c_idx) != (rows - 1, cols - 1):
-            moves = []
-            if r < rows - 1:
-                moves.append((r + 1, c_idx))
-            if c_idx < cols - 1:
-                moves.append((r, c_idx + 1))
-            r, c_idx = rng.choice(moves)
-            path.append((r, c_idx))
-
-        path_set = set(path)
-        grid = [[None for _ in range(cols)] for _ in range(rows)]
-        for idx_cell, (pr, pc) in enumerate(path):
-            a = rng.randint(1, max(1, target_sum - 1))
-            b = target_sum - a
-            grid[pr][pc] = {
-                "expr": f"{a} + {b}",
-                "ans": target_sum,
-                "is_path": True,
-                "step": idx_cell + 1,
-            }
-
-        for rr in range(rows):
-            for cc in range(cols):
-                if (rr, cc) not in path_set:
-                    decoy_sum = max(2, target_sum + rng.choice([-2, -1, 1, 2, 3]))
-                    if decoy_sum == target_sum:
-                        decoy_sum += 1
-                    da = rng.randint(1, max(1, decoy_sum - 1))
-                    db = decoy_sum - da
-                    grid[rr][cc] = {
-                        "expr": f"{da} + {db}",
-                        "ans": decoy_sum,
-                        "is_path": False,
-                        "step": None,
-                    }
-
-        extra = {
-            "maze_rows": rows,
-            "maze_cols": cols,
-            "target_sum": target_sum,
-            "grid": grid,
-            "path": path,
-        }
-        items = [
-            {
-                "idx": i + 1,
-                "kind": "number_maze",
-                "expr": f"Step {i + 1}: {grid[pr][pc]['expr']} = {target_sum}",
-                "answer": f"{pr + 1},{pc + 1}[pc]['expr']}={target_sum}",
-            }
-            for i, (pr, pc) in enumerate(path)
-        ]
-
-    elif format_kind == "number_pyramid":
-        pyramids = []
-        used_tops: set[int] = set()
-        n_pyr = max(4, min(6, int(num_items)))
-        for p_i in range(n_pyr):
-            b0 = b1 = b2 = 1
-            m0 = m1 = 2
-            top = 4
-            for _ in range(60):
-                b0 = rng.randint(1, max(2, safe_max // 3))
-                b1 = rng.randint(1, max(2, safe_max // 3))
-                b2 = rng.randint(1, max(2, safe_max // 3))
-                m0 = b0 + b1
-                m1 = b1 + b2
-                top = m0 + m1
-                if top not in used_tops:
-                    used_tops.add(top)
-                    break
-            vals = [b0, b1, b2, m0, m1, top]
-            hidden_idxs = sorted(rng.sample([0, 1, 2, 3, 4, 5], k=2))
-            pyr_obj = {"vals": vals, "hidden": hidden_idxs}
-            pyramids.append(pyr_obj)
-            ans_str = ", ".join(f"pos{h + 1}={vals[h]}" for h in hidden_idxs)
-            it = {
-                "idx": p_i + 1,
-                "kind": "number_pyramid",
-                "vals": vals,
-                "hidden": hidden_idxs,
-                "answer": ans_str,
-            }
-            seen_set.add(_item_signature(it))
-            items.append(it)
-        extra = {"pyramids": pyramids}
-
-    elif format_kind == "true_false_math":
-        target_q = max(6, min(10, int(num_items)))
-        for idx_q in range(1, target_q + 1):
-            it: dict = {}
-            for _ in range(100):
-                op = rng.choice(["+", "-"])
-                if op == "+":
-                    a = rng.randint(1, max(2, safe_max - 1))
-                    b = rng.randint(1, max(2, safe_max - a))
-                    real_ans = a + b
-                else:
-                    a = rng.randint(3, max(4, safe_max))
-                    b = rng.randint(1, max(1, a - 1))
-                    real_ans = a - b
-                is_true = rng.choice([True, False])
-                if is_true:
-                    shown_ans = real_ans
-                else:
-                    delta = rng.choice([-2, -1, 1, 2])
-                    shown_ans = max(0, real_ans + delta)
-                    if shown_ans == real_ans:
-                        shown_ans = real_ans + 1
-                it = {
-                    "idx": idx_q,
-                    "kind": "true_false_math",
-                    "left_n": a,
-                    "op_sym": op,
-                    "right_n": b,
-                    "shown_ans": shown_ans,
-                    "real_ans": real_ans,
-                    "is_true": is_true,
-                    "answer": "TRUE" if is_true else f"FALSE ({real_ans})",
-                }
-                if _item_signature(it) not in seen_set:
-                    break
-            seen_set.add(_item_signature(it))
-            items.append(it)
-
-    else:
-        dense_count = max(int(num_items), 20)
-        for idx_d in range(1, dense_count + 1):
-            it: dict = {}
-            for _ in range(120):
-                op = rng.choice(["+", "-"])
-                if op == "+":
-                    a = rng.randint(1, max(2, safe_max - 1))
-                    b = rng.randint(1, max(2, safe_max - a))
-                    ans = a + b
-                else:
-                    a = rng.randint(3, max(4, safe_max))
-                    b = rng.randint(1, max(1, a - 1))
-                    ans = a - b
-                it = {
-                    "idx": idx_d,
-                    "kind": "number_only_dense",
-                    "left_n": a,
-                    "op_sym": op,
-                    "right_n": b,
-                    "answer": str(ans),
-                }
-                if _item_signature(it) not in seen_set:
-                    break
-            seen_set.add(_item_signature(it))
-            items.append(it)
-
-    return items, extra
 
 
 def _build_seq5_item(
@@ -1065,26 +859,6 @@ def generate_single_page_data(
         badge_src=badge,
     )
 
-    if kind in CREATIVE_KINDS:
-        g_meta = GRADE_LEVELS.get(cfg.grade_level, GRADE_LEVELS["Kindergarten (Ages 5-6)"])
-        max_cap = max(high, g_meta["max_add"] if cfg.difficulty == "Challenge" else high)
-        num_q = 24 if (kind == "number_only_dense" and cfg.difficulty == "Challenge") else (
-            20 if kind == "number_only_dense" else (6 if kind == "number_pyramid" else 10)
-        )
-        c_seed = int(cfg.seed) + page_num * 997 + rot_variant * 131 + eff_offset * 4099
-        c_items, c_extra = build_creative_page_items(
-            kind,
-            max_n=max_cap,
-            seed=c_seed,
-            num_items=num_q,
-            used_sigs=local_seen,
-        )
-        for it in c_items:
-            all_seen.add(_item_signature(it))
-        page.items = c_items
-        page.extra = c_extra
-        return page
-
     if kind == "seq_5_fill2":
         rows = _row_count_for_grade_and_diff(cfg, grade_tag, default_even=5, default_odd=5, variant_index=rot_variant, rng=rng)
         srcs = pick_unique_sources(rows, rng, pool)
@@ -1163,11 +937,8 @@ def generate_single_page_data(
         while len(true_nums) < rows:
             true_nums.append(rng.randint(low, high))
         right_nums = list(true_nums)
-        if len(set(right_nums)) > 1:
-            for _ in range(20):
-                rng.shuffle(right_nums)
-                if right_nums != true_nums:
-                    break
+        while len(right_nums) > 1 and right_nums == true_nums:
+            rng.shuffle(right_nums)
         page.extra = {"right_nums": right_nums}
         for i in range(rows):
             item = {
@@ -1403,20 +1174,6 @@ def _regenerate_single_item_distinct(
     low, high = _number_range(cfg, grade_tag)
     new_item = copy.deepcopy(item)
 
-    if kind in CREATIVE_KINDS:
-        c_items, _ = build_creative_page_items(
-            kind,
-            max_n=max(high, 10),
-            seed=rng.randint(1000, 9999999),
-            num_items=2,
-            used_sigs=forbidden_sigs,
-        )
-        if c_items:
-            picked = copy.deepcopy(c_items[0])
-            picked["idx"] = idx
-            return picked
-        return new_item
-
     if kind == "seq_5_fill2":
         src = new_item.get("src") or pick_unique_sources(1, rng, pool)[0]
         return _build_seq5_item(idx, src, low, high, grade_tag, cfg.difficulty, rng, used_sigs=forbidden_sigs)
@@ -1522,11 +1279,8 @@ def deduplicate_packet_items(
         if p.format_kind == "match_num" and p.items:
             r_nums = [it.get("count", 1) for it in p.items]
             orig = list(r_nums)
-            if len(set(r_nums)) > 1:
-                for _ in range(25):
-                    work_rng.shuffle(r_nums)
-                    if r_nums != orig:
-                        break
+            while len(r_nums) > 1 and r_nums == orig:
+                work_rng.shuffle(r_nums)
             if not isinstance(p.extra, dict):
                 p.extra = {}
             p.extra["right_nums"] = r_nums
@@ -1613,9 +1367,6 @@ def rebind_page_to_categories(
     rng = random.Random(updated.page_num * 97 + seed_salt)
     updated.badge_src = pick_unique_sources(1, rng, pool)[0]
     kind = updated.format_kind
-
-    if kind in CREATIVE_KINDS:
-        return updated
 
     if kind in ("count_box", "match_num", "seq_5_fill2", "prek_spot_count", "g1_tenframe_count", "prek_plus_one", "prek_minus_one", "prek_neighbor_1_5"):
         srcs = pick_unique_sources(len(updated.items), rng, pool)
@@ -1764,11 +1515,8 @@ def apply_real_patch_to_pages(
         if kind == "match_num":
             r_nums = [it.get("count", 1) for it in target_page.items]
             orig = list(r_nums)
-            if len(set(r_nums)) > 1:
-                for _ in range(25):
-                    rng.shuffle(r_nums)
-                    if r_nums != orig:
-                        break
+            while len(r_nums) > 1 and r_nums == orig:
+                rng.shuffle(r_nums)
             if not isinstance(target_page.extra, dict):
                 target_page.extra = {}
             target_page.extra["right_nums"] = r_nums
@@ -1776,8 +1524,6 @@ def apply_real_patch_to_pages(
         return updated, f"แก้สำเร็จแล้ว — ตรวจสอบและอัปเดตโจทย์หน้า {page_num} ({replaced_count} ข้อ) ไม่ให้ซ้ำในหน้าเดียวกันเรียบร้อยแล้ว"
 
     if action_type == "สุ่มรูปภาพข้อนี้ใหม่ (Change Picture)":
-        if kind in CREATIVE_KINDS:
-            return updated, f"หน้า {page_num} รูปแบบ {kind} ใช้ตัวเลข/ปริศนาเป็นหลัก (ไม่มีรูปภาพข้อ)"
         new_srcs = pick_unique_sources(3, rng, pool)
         if kind == "sub_row":
             item["left_src"] = new_srcs[0]
@@ -1829,7 +1575,7 @@ def apply_real_patch_to_pages(
         item["answer"] = str(max(a_val, b_val) if ask_max else min(a_val, b_val))
         return updated, f"แก้สำเร็จแล้ว — แก้หน้า {page_num} ข้อ {item_num} เป็น {a_val} กับ {b_val} (คำตอบ {item['answer']}) แล้ว"
 
-    if kind in ("add_row", "sub_row", "double_add", "prek_plus_one", "prek_minus_one", "number_only_dense"):
+    if kind in ("add_row", "sub_row", "double_add", "prek_plus_one", "prek_minus_one"):
         op_s = item.get("op_sym", "-" if kind in ("sub_row", "prek_minus_one") else "+")
         if op_s == "-":
             if a_val <= b_val:
@@ -2034,8 +1780,8 @@ def draw_answer_box(
 def _resolve_frame_mode(page: PageData, frame_style: str) -> int:
     fixed = FRAME_OPTIONS.get(frame_style, -1)
     if fixed >= 0:
-        return fixed % 9
-    return page.layout_id % 9
+        return fixed
+    return page.layout_id % len(FRAME_OPTIONS)
 
 
 def draw_page_chrome(
@@ -2163,14 +1909,10 @@ def draw_page_chrome(
     c.setFillColor(colors.white)
     c.setLineWidth(1.0)
     c.roundRect(margin_x, iy - inst_h, content_w, inst_h, radius=6, stroke=1, fill=1)
-    if page.format_kind != "number_only_dense":
-        draw_animal_image(c, page.badge_src, margin_x + 6, iy - inst_h + 2, inst_h - 4, inst_h - 4, max_dim=inst_h - 4)
-        text_x = margin_x + inst_h + 4
-    else:
-        text_x = margin_x + 10
+    draw_animal_image(c, page.badge_src, margin_x + 6, iy - inst_h + 2, inst_h - 4, inst_h - 4, max_dim=inst_h - 4)
     c.setFillColor(colors.HexColor("#0F172A"))
     c.setFont("Helvetica-Bold", 8.8)
-    c.drawString(text_x, iy - inst_h / 2.0 - 3.0, clean_inst)
+    c.drawString(margin_x + inst_h + 4, iy - inst_h / 2.0 - 3.0, clean_inst)
     c.restoreState()
 
     c.saveState()
@@ -2202,241 +1944,8 @@ def render_page_items(
     accent = colors.HexColor(page.accent_hex)
     tint = colors.HexColor(page.tint_hex)
     kind = page.format_kind
-    extra = page.extra if isinstance(page.extra, dict) else {}
 
-    if kind == "number_maze" and "grid" in extra:
-        grid = extra["grid"]
-        rows = max(1, int(extra.get("maze_rows", len(grid))))
-        cols = max(1, int(extra.get("maze_cols", len(grid[0]) if grid and grid[0] else 4)))
-        target_sum = extra.get("target_sum", "")
-        path_set = set(tuple(pt) for pt in (extra.get("path") or []))
-
-        c.saveState()
-        banner_h = 26.0
-        c.setStrokeColor(accent)
-        c.setFillColor(tint)
-        c.setLineWidth(1.2)
-        c.roundRect(x, top_y - banner_h, w, banner_h, radius=7, stroke=1, fill=1)
-        c.setFillColor(accent)
-        c.setFont(font_name, 11.5)
-        c.drawCentredString(
-            x + w / 2.0,
-            top_y - banner_h / 2.0 - 4.0,
-            f"Maze Rule: Follow boxes from START to FINISH where sum = {target_sum}",
-        )
-
-        grid_top = top_y - banner_h - 10.0
-        grid_h = max(120.0, h - banner_h - 14.0)
-        gap_m = 6.0
-        cell_w = (w - gap_m * (cols - 1)) / cols
-        cell_h = (grid_h - gap_m * (rows - 1)) / rows
-
-        for r in range(rows):
-            for col in range(cols):
-                cx = x + col * (cell_w + gap_m)
-                cy = grid_top - (r + 1) * cell_h - r * gap_m
-                cell_obj = grid[r][col] if r < len(grid) and col < len(grid[r]) else {"expr": "", "ans": ""}
-                on_path = is_answer_overlay and ((r, col) in path_set)
-
-                c.setStrokeColor(colors.HexColor("#DC2626") if on_path else accent)
-                c.setFillColor(colors.HexColor("#FEF2F2") if on_path else (colors.white if (r + col) % 2 == 0 else tint))
-                c.setLineWidth(2.4 if on_path else 1.4)
-                c.roundRect(cx, cy, cell_w, cell_h, radius=8, stroke=1, fill=1)
-
-                expr_txt = str(cell_obj.get("expr", ""))
-                c.setFillColor(colors.HexColor("#DC2626") if on_path else colors.HexColor("#0F172A"))
-                c.setFont(font_name, 16.0 if cell_w >= 100 else 13.5)
-                c.drawCentredString(cx + cell_w / 2.0, cy + cell_h / 2.0 - 5.0, expr_txt)
-
-                if r == 0 and col == 0:
-                    c.setFont("Helvetica-Bold", 8.5)
-                    c.setFillColor(colors.HexColor("#15803D"))
-                    c.drawString(cx + 8, cy + cell_h - 13, "START")
-                elif r == rows - 1 and col == cols - 1:
-                    c.setFont("Helvetica-Bold", 8.5)
-                    c.setFillColor(colors.HexColor("#B91C1C"))
-                    c.drawString(cx + 8, cy + cell_h - 13, "FINISH")
-
-                if is_answer_overlay:
-                    c.setFont("Helvetica-Bold", 8.5)
-                    c.setFillColor(colors.HexColor("#DC2626"))
-                    c.drawRightString(cx + cell_w - 8, cy + 7, f"={cell_obj.get('ans', '')}")
-        c.restoreState()
-
-    elif kind == "number_pyramid" and "pyramids" in extra:
-        pyramids = extra["pyramids"]
-        n_pyr = max(1, min(6, len(pyramids)))
-        cols_p = 2
-        rows_p = max(1, math.ceil(n_pyr / cols_p))
-        gap_x = 12.0
-        gap_y = 10.0
-        pw = (w - gap_x * (cols_p - 1)) / cols_p
-        ph = (h - gap_y * (rows_p - 1)) / rows_p
-
-        for idx_p, pyr in enumerate(pyramids[:6]):
-            r_i, c_i = divmod(idx_p, cols_p)
-            px = x + c_i * (pw + gap_x)
-            py = top_y - (r_i + 1) * ph - r_i * gap_y
-            vals = pyr.get("vals", [1, 2, 3, 3, 5, 8])
-            hidden = set(pyr.get("hidden", []))
-
-            c.saveState()
-            c.setStrokeColor(accent)
-            c.setFillColor(colors.white if (r_i + c_i) % 2 == 0 else tint)
-            c.setLineWidth(1.3)
-            c.roundRect(px, py, pw, ph, radius=9, stroke=1, fill=1)
-
-            c.setFillColor(accent)
-            c.setFont("Helvetica-Bold", 10.0)
-            c.drawString(px + 9, py + ph - 14, f"#{idx_p + 1}")
-
-            bw = min(56.0, max(38.0, pw * 0.18))
-            bh = min(34.0, max(24.0, (ph - 26.0) / 3.4))
-            step_x = bw + 8.0
-            step_y = bh + 6.0
-            base_y = py + 10.0
-            cx_mid = px + pw / 2.0
-
-            for k in range(3):
-                bx = cx_mid + (k - 1) * step_x - bw / 2.0
-                if k in hidden:
-                    draw_answer_box(c, bx, base_y, bw, bh, accent, "", overlay_answer=str(vals[k]) if is_answer_overlay else None, font_size_override=13.5, font_name=font_name)
-                else:
-                    c.setStrokeColor(accent)
-                    c.setFillColor(colors.white)
-                    c.setLineWidth(1.3)
-                    c.roundRect(bx, base_y, bw, bh, radius=5, stroke=1, fill=1)
-                    c.setFillColor(colors.HexColor("#0F172A"))
-                    c.setFont(font_name, 13.5)
-                    c.drawCentredString(bx + bw / 2.0, base_y + bh / 2.0 - 4.5, str(vals[k]))
-
-            mid_y = base_y + step_y
-            for k in range(2):
-                bx = cx_mid + (k - 0.5) * step_x - bw / 2.0
-                v_idx = 3 + k
-                if v_idx in hidden:
-                    draw_answer_box(c, bx, mid_y, bw, bh, accent, "", overlay_answer=str(vals[v_idx]) if is_answer_overlay else None, font_size_override=13.5, font_name=font_name)
-                else:
-                    c.setStrokeColor(accent)
-                    c.setFillColor(tint)
-                    c.setLineWidth(1.3)
-                    c.roundRect(bx, mid_y, bw, bh, radius=5, stroke=1, fill=1)
-                    c.setFillColor(colors.HexColor("#0F172A"))
-                    c.setFont(font_name, 13.5)
-                    c.drawCentredString(bx + bw / 2.0, mid_y + bh / 2.0 - 4.5, str(vals[v_idx]))
-
-            top_by = base_y + 2 * step_y
-            tx = cx_mid - bw / 2.0
-            if 5 in hidden:
-                draw_answer_box(c, tx, top_by, bw, bh, accent, "", overlay_answer=str(vals[5]) if is_answer_overlay else None, font_size_override=13.5, font_name=font_name)
-            else:
-                c.setStrokeColor(accent)
-                c.setFillColor(tint)
-                c.setLineWidth(1.5)
-                c.roundRect(tx, top_by, bw, bh, radius=5, stroke=1, fill=1)
-                c.setFillColor(accent)
-                c.setFont(font_name, 14.0)
-                c.drawCentredString(tx + bw / 2.0, top_by + bh / 2.0 - 4.5, str(vals[5]))
-
-            c.restoreState()
-
-    elif kind == "true_false_math":
-        n_tf = max(1, len(page.items))
-        gap_tf = 6.0
-        rh = (h - gap_tf * max(0, n_tf - 1)) / n_tf
-
-        for idx, item in enumerate(page.items):
-            ry = top_y - (idx + 1) * rh - idx * gap_tf
-            c.saveState()
-            c.setStrokeColor(accent)
-            c.setFillColor(colors.white if idx % 2 == 0 else tint)
-            c.setLineWidth(1.2)
-            c.roundRect(x, ry, w, rh, radius=8, stroke=1, fill=1)
-
-            c.setFillColor(accent)
-            c.setFont("Helvetica-Bold", 11.0)
-            c.drawString(x + 10, ry + rh / 2.0 - 4.0, f"{item.get('idx', idx + 1)}.")
-
-            eq_txt = f"{item.get('left_n')} {item.get('op_sym')} {item.get('right_n')} = {item.get('shown_ans')}"
-            c.setFillColor(colors.HexColor("#0F172A"))
-            c.setFont(font_name, 15.0)
-            c.drawString(x + 34, ry + rh / 2.0 - 5.0, eq_txt)
-
-            is_true_ans = bool(item.get("is_true", True))
-            real_ans = item.get("real_ans", item.get("shown_ans", ""))
-
-            t_box_w, t_box_h = 64.0, min(30.0, max(22.0, rh * 0.54))
-            t_x = x + w * 0.45
-            f_x = t_x + t_box_w + 10.0
-            b_y = ry + (rh - t_box_h) / 2.0
-
-            t_hi = is_answer_overlay and is_true_ans
-            c.setStrokeColor(colors.HexColor("#DC2626") if t_hi else accent)
-            c.setFillColor(colors.HexColor("#FEF2F2") if t_hi else colors.white)
-            c.setLineWidth(2.0 if t_hi else 1.2)
-            c.roundRect(t_x, b_y, t_box_w, t_box_h, radius=5, stroke=1, fill=1)
-            c.setFillColor(colors.HexColor("#DC2626") if t_hi else colors.HexColor("#0F172A"))
-            c.setFont("Helvetica-Bold", 10.0)
-            c.drawCentredString(t_x + t_box_w / 2.0, b_y + t_box_h / 2.0 - 3.5, "TRUE")
-
-            f_hi = is_answer_overlay and (not is_true_ans)
-            c.setStrokeColor(colors.HexColor("#DC2626") if f_hi else accent)
-            c.setFillColor(colors.HexColor("#FEF2F2") if f_hi else colors.white)
-            c.setLineWidth(2.0 if f_hi else 1.2)
-            c.roundRect(f_x, b_y, t_box_w, t_box_h, radius=5, stroke=1, fill=1)
-            c.setFillColor(colors.HexColor("#DC2626") if f_hi else colors.HexColor("#0F172A"))
-            c.setFont("Helvetica-Bold", 10.0)
-            c.drawCentredString(f_x + t_box_w / 2.0, b_y + t_box_h / 2.0 - 3.5, "FALSE")
-
-            fix_x = f_x + t_box_w + 14.0
-            fix_w = max(54.0, (x + w - 10.0) - fix_x)
-            fix_overlay = str(real_ans) if (is_answer_overlay and not is_true_ans) else None
-            draw_answer_box(c, fix_x, b_y, fix_w, t_box_h, accent, "Fix", overlay_answer=fix_overlay, font_size_override=13.0, font_name=font_name)
-
-            c.restoreState()
-
-    elif kind == "number_only_dense":
-        n_items = max(1, len(page.items))
-        cols = 2
-        rows = max(1, math.ceil(n_items / cols))
-        gap_x = 12.0
-        gap_y = 4.5
-        cw = (w - gap_x * (cols - 1)) / cols
-        ch = (h - gap_y * (rows - 1)) / rows
-
-        for idx, item in enumerate(page.items):
-            r, col = divmod(idx, cols)
-            cx = x + col * (cw + gap_x)
-            cy = top_y - (r + 1) * ch - r * gap_y
-            left_n = item.get("left_n", 0)
-            op_sym = item.get("op_sym", "+")
-            right_n = item.get("right_n", 0)
-            ans_str = str(item.get("answer", ""))
-
-            c.saveState()
-            c.setStrokeColor(accent)
-            c.setFillColor(colors.white if (r + col) % 2 == 0 else tint)
-            c.setLineWidth(0.9)
-            c.roundRect(cx, cy, cw, ch, radius=5, stroke=1, fill=1)
-
-            c.setFillColor(accent)
-            c.setFont("Helvetica-Bold", 9.0)
-            c.drawString(cx + 7, cy + ch / 2.0 - 3.0, f"{item.get('idx', idx + 1)}.")
-
-            eq_str = f"{left_n} {op_sym} {right_n} ="
-            f_sz = 13.5 if ch >= 26 else 11.5
-            c.setFillColor(colors.HexColor("#0F172A"))
-            c.setFont(font_name, f_sz)
-            c.drawString(cx + 30, cy + ch / 2.0 - f_sz * 0.34, eq_str)
-
-            box_w = 48.0
-            box_h = min(24.0, max(17.0, ch * 0.72))
-            bx = cx + cw - box_w - 8.0
-            by = cy + (ch - box_h) / 2.0
-            draw_answer_box(c, bx, by, box_w, box_h, accent, "", overlay_answer=ans_str if is_answer_overlay else None, font_size_override=12.5, font_name=font_name)
-            c.restoreState()
-
-    elif kind == "prek_neighbor_1_5":
+    if kind == "prek_neighbor_1_5":
         rows = max(1, len(page.items))
         gap = 8.0
         rh = (h - gap * (rows - 1)) / rows
