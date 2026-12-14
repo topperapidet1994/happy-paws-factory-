@@ -666,7 +666,7 @@ def build_creative_page_items(
                 "idx": i + 1,
                 "kind": "number_maze",
                 "expr": f"Step {i + 1}: {grid[pr][pc]['expr']} = {target_sum}",
-               "answer": f"{pr + 1},{pc + 1}[pc]['expr']}={target_sum}",
+                "answer": f"{pr + 1},{pc + 1}[pc]['expr']}={target_sum}",
             }
             for i, (pr, pc) in enumerate(path)
         ]
