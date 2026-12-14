@@ -1,5 +1,6 @@
 import base64
 import copy
+import hashlib
 import inspect
 import io
 import json
@@ -7,6 +8,7 @@ import math
 import os
 import random
 import re
+import urllib.request
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -1621,7 +1623,7 @@ with top_b2:
         st.session_state["std_pages_data"] = fixed_pages
         st.session_state["ai_cover_png_bytes"] = None
         st.session_state["dedup_status_msg"] = (
-            f"แก้โจทย์ซ้ำเสร็จสิ้น ({fixed_cnt} จุด) — เหลือซ้ำในหน้า { _audit_packet_full(fixed_pages)['within_page_dups'] } / ซ้ำข้ามหน้า { _audit_packet_full(fixed_pages)['cross_page_dups'] }"
+            f"แก้โจทย์ซ้ำเสร็จสิ้น ({fixed_cnt} จุด) — เหลือซ้ำในหน้า {_audit_packet_full(fixed_pages)['within_page_dups']} / ซ้ำข้ามหน้า {_audit_packet_full(fixed_pages)['cross_page_dups']}"
         )
         st.rerun()
 
@@ -1747,13 +1749,6 @@ with tab1:
     )
     show_ans_1p = st.checkbox("แสดงเฉลยบนหน้านี้", value=False, key="quick_1p_ans_cb")
 
-    single_pdf = render_pdf_from_pages(
-        pages_data,
-        active_cfg,
-        custom_font_path=effective_font_path,
-        page_subset=[sel_p_num],
-        include_answer_key=False,
-    )
     if show_ans_1p:
         single_pdf = render_pdf_from_pages(
             [pages_data[sel_p_num - 1]],
@@ -1766,6 +1761,13 @@ with tab1:
         if ans_pngs:
             st.image(ans_pngs[0][1], caption=f"เฉลยหน้า {sel_p_num}", use_container_width=True)
     else:
+        single_pdf = render_pdf_from_pages(
+            pages_data,
+            active_cfg,
+            custom_font_path=effective_font_path,
+            page_subset=[sel_p_num],
+            include_answer_key=False,
+        )
         one_pngs = _render_pdf_to_png_bytes_list(single_pdf, zoom=1.6, page_indices=[0])
         if one_pngs:
             st.image(one_pngs[0][1], caption=f"พรีวิวหน้า {sel_p_num}", use_container_width=True)
