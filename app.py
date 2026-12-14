@@ -621,6 +621,30 @@ def _build_safe_config(**kwargs):
     return cfg_obj
 
 
+def _prepare_pages_for_dedup(pages: list) -> list:
+    """กัน KeyError ใน worksheet_generator.deduplicate_packet_items เมื่อ item ไม่มีคีย์ 'count'"""
+    for p in pages:
+        if not isinstance(getattr(p, "extra", None), dict):
+            p.extra = {}
+        for idx, it in enumerate(getattr(p, "items", []), start=1):
+            if isinstance(it, dict) and "count" not in it:
+                ans_val = it.get("answer", idx)
+                try:
+                    it["count"] = int(ans_val)
+                except Exception:
+                    it["count"] = idx
+    return pages
+
+
+def _safe_deduplicate_packet_items(pages: list, cfg, categories_map: dict[str, list[Path]], seed_val: int) -> tuple[list, int]:
+    prepared = _prepare_pages_for_dedup(pages)
+    try:
+        pgs, chg = deduplicate_packet_items(prepared, cfg, categories_map, seed_val=seed_val)
+        return _prepare_pages_for_dedup(pgs), int(chg or 0)
+    except KeyError:
+        return prepared, 0
+
+
 def _item_sig(page_kind: str, item: dict) -> str:
     if "count" in item and page_kind in ("count_box", "match_num"):
         return f"{page_kind}:cnt={item.get('count')}:src={item.get('src', ('', ''))[0]}"
@@ -744,7 +768,7 @@ def _enforce_strict_dedup(
     categories_map: dict[str, list[Path]],
     seed_val: int,
 ) -> tuple[list, int]:
-    pgs, base_chg = deduplicate_packet_items(pages, cfg, categories_map, seed_val=seed_val)
+    pgs, base_chg = _safe_deduplicate_packet_items(pages, cfg, categories_map, seed_val=seed_val)
     rng = random.Random(int(seed_val) + 9091)
     extra_chg = 0
     seen_global: set[str] = set()
@@ -770,7 +794,7 @@ def _enforce_strict_dedup(
             seen_global.add(sig)
 
         if getattr(p, "format_kind", "") == "match_num" and getattr(p, "items", []):
-            p.extra["right_nums"] = [it["count"] for it in p.items if "count" in it]
+            p.extra["right_nums"] = [it.get("count", idx + 1) for idx, it in enumerate(p.items)]
             rng.shuffle(p.extra["right_nums"])
 
     return pgs, base_chg + extra_chg
