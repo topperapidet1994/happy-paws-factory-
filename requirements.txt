@@ -3,3 +3,4 @@ reportlab
 pymupdf
 Pillow
 requests
+google-genai
