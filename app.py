@@ -1748,7 +1748,7 @@ with st.sidebar:
         ok_cat, msg_cat = _create_persistent_category(new_cat_name)
         st.session_state["cat_manage_msg"] = msg_cat
         if ok_cat and new_cat_name.strip():
-            st.session_state["selected_upload_cat"] = new_cat_name.strip()
+            _queue_widget_update("selected_upload_cat", new_cat_name.strip())
         st.rerun()
 
     if st.session_state["cat_manage_msg"]:
@@ -1760,7 +1760,8 @@ with st.sidebar:
         persisted_cats_meta = _load_persistent_categories_meta()
         cat_names_list = list(persisted_cats_meta.keys())
 
-    if st.session_state.get("selected_upload_cat") not in cat_names_list:
+    _consume_pending_widget_value("selected_upload_cat", default_value=cat_names_list[0])
+    if st.session_state["selected_upload_cat"] not in cat_names_list:
         st.session_state["selected_upload_cat"] = cat_names_list[0]
 
     target_upload_cat = st.selectbox(
@@ -2040,23 +2041,37 @@ with col_a1:
         next_offset = _advance_variant_offset(active_cycle_key, step=1)
         st.session_state["std_seed_val"] = next_seed
         st.session_state["auto_run_counter"] += 1
-        cfg.seed = next_seed
-        cfg.variant_offset = next_offset
+        fresh_cfg = _build_safe_config(
+            grade_level=grade_level,
+            subject=subject,
+            topic_choice=topic_choice,
+            custom_topic=custom_topic_text.strip(),
+            difficulty=difficulty,
+            selected_topics=selected_topics,
+            selected_categories=selected_categories,
+            total_pages=total_pages,
+            seed=int(next_seed),
+            variant_offset=int(next_offset),
+            topic_order_mode=topic_order_mode,
+            include_answer_key=include_answer_key,
+            frame_style=frame_style,
+            font_choice=current_font_choice,
+        )
         new_cfg_key = (
-            cfg.grade_level,
-            cfg.difficulty,
-            cfg.topic_choice,
-            cfg.custom_topic,
-            tuple(cfg.selected_topics),
-            tuple(cfg.selected_categories),
-            cfg.total_pages,
-            cfg.seed,
+            fresh_cfg.grade_level,
+            fresh_cfg.difficulty,
+            fresh_cfg.topic_choice,
+            fresh_cfg.custom_topic,
+            tuple(fresh_cfg.selected_topics),
+            tuple(fresh_cfg.selected_categories),
+            fresh_cfg.total_pages,
+            fresh_cfg.seed,
             next_offset,
-            cfg.topic_order_mode,
+            fresh_cfg.topic_order_mode,
             st.session_state["auto_run_counter"],
         )
-        fresh = generate_packet_data(cfg, categories_map)
-        fresh, _ = _enforce_strict_dedup(fresh, cfg, categories_map, seed_val=next_seed + next_offset * 17)
+        fresh = generate_packet_data(fresh_cfg, categories_map)
+        fresh, _ = _enforce_strict_dedup(fresh, fresh_cfg, categories_map, seed_val=next_seed + next_offset * 17)
         st.session_state["std_pages_data"] = fresh
         st.session_state["std_last_cfg_key"] = new_cfg_key
         st.session_state["dedup_status_msg"] = ""
@@ -2077,27 +2092,38 @@ with col_a2:
 
         st.session_state["std_seed_val"] = next_seed
         st.session_state["auto_run_counter"] += 1
-        cfg.seed = next_seed
-        cfg.variant_offset = next_offset
-        cfg.topic_choice = "MIX_TOPICS"
-        cfg.selected_topics = mixed_topics
-        cfg.topic_order_mode = "Varied Every Page"
+        mix_cfg = _build_safe_config(
+            grade_level=cfg.grade_level,
+            subject=cfg.subject,
+            topic_choice="MIX_TOPICS",
+            custom_topic=cfg.custom_topic,
+            difficulty=cfg.difficulty,
+            selected_topics=mixed_topics,
+            selected_categories=cfg.selected_categories,
+            total_pages=cfg.total_pages,
+            seed=int(next_seed),
+            variant_offset=int(next_offset),
+            topic_order_mode="Varied Every Page",
+            include_answer_key=cfg.include_answer_key,
+            frame_style=cfg.frame_style,
+            font_choice=cfg.font_choice,
+        )
 
         mix_cfg_key = (
-            cfg.grade_level,
-            cfg.difficulty,
-            cfg.topic_choice,
-            cfg.custom_topic,
-            tuple(cfg.selected_topics),
-            tuple(cfg.selected_categories),
-            cfg.total_pages,
-            cfg.seed,
+            mix_cfg.grade_level,
+            mix_cfg.difficulty,
+            mix_cfg.topic_choice,
+            mix_cfg.custom_topic,
+            tuple(mix_cfg.selected_topics),
+            tuple(mix_cfg.selected_categories),
+            mix_cfg.total_pages,
+            mix_cfg.seed,
             next_offset,
-            cfg.topic_order_mode,
+            mix_cfg.topic_order_mode,
             st.session_state["auto_run_counter"],
         )
-        fresh_mix = generate_packet_data(cfg, categories_map)
-        fresh_mix, _ = _enforce_strict_dedup(fresh_mix, cfg, categories_map, seed_val=next_seed + next_offset * 17)
+        fresh_mix = generate_packet_data(mix_cfg, categories_map)
+        fresh_mix, _ = _enforce_strict_dedup(fresh_mix, mix_cfg, categories_map, seed_val=next_seed + next_offset * 17)
         st.session_state["std_pages_data"] = fresh_mix
         st.session_state["std_last_cfg_key"] = mix_cfg_key
         st.session_state["dedup_status_msg"] = ""
