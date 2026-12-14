@@ -2,6 +2,7 @@ import copy
 import io
 import math
 import random
+import re
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -73,6 +74,24 @@ _REGISTERED_PDF_FONTS: set[str] = set()
 _PIL_FONT_CACHE: dict[tuple[int, bool], ImageFont.ImageFont | ImageFont.FreeTypeFont] = {}
 _SCAN_CACHE: dict[str, dict[str, list[Path]]] = {}
 _READER_CACHE: dict[str, tuple[ImageReader, tuple[float, float]] | None] = {}
+
+
+def _sanitize_text(text: str) -> str:
+    s = str(text or "")
+    s = s.replace("✔", "").replace("✓", "")
+    s = re.sub(r"\$\(\s*>\s*,\s*<\s*,\s*=\s*,?\s*\$?\s*greater\s*,\s*less\s*\)", "(>, <, =)", s, flags=re.I)
+    s = s.replace("$(>, <, =, $ greater, less)", "(>, <, =)")
+    s = re.sub(r"\.\.+", ".", s)
+    s = re.sub(r"\s{2,}", " ", s).strip()
+    return s
+
+
+def _cmp_symbol(a: int, b: int) -> str:
+    if a > b:
+        return ">"
+    if a < b:
+        return "<"
+    return "="
 
 
 @dataclass
@@ -158,7 +177,7 @@ def _build_diverse_topics_for_grade(grade_tag: str) -> dict[str, tuple[str, str,
     out: dict[str, tuple[str, str, str]] = {}
     for idx, (title, inst, kind) in enumerate(specs, start=1):
         key = f"{prefix}_t{idx:02d}"
-        out[key] = (f"{idx}. {title}", inst, kind)
+        out[key] = (f"{idx}. {_sanitize_text(title)}", _sanitize_text(inst), kind)
     return out
 
 
@@ -512,6 +531,10 @@ def _subformats_for_single_topic(
 
 def _item_signature(item: dict) -> str:
     kind = item.get("kind", "")
+    if kind == "compare_sym" or ("left_n" in item and "right_n" in item and kind in ("compare_sym", "")):
+        ln = int(item.get("left_n", 0))
+        rn = int(item.get("right_n", 0))
+        return f"compare_sym|{ln}|{rn}|{_cmp_symbol(ln, rn)}"
     if kind == "seq_5_fill2":
         vals = item.get("seq_vals", [])
         blanks = tuple(sorted(item.get("blank_indices", [])))
@@ -680,13 +703,13 @@ def generate_single_page_data(
     local_seen: set[str] = page_seen if page_seen is not None else set()
 
     if topic == "CUSTOM_TOPIC" and cfg.custom_topic.strip():
-        clean_custom = cfg.custom_topic.strip()
+        clean_custom = _sanitize_text(cfg.custom_topic.strip())
         sub_choices = _subformats_for_single_topic(
             "CUSTOM_TOPIC", "add_row", grade_tag, cfg.difficulty, custom_topic=clean_custom, variant_index=variant_index
         )
         kind, sub_label, sub_inst = sub_choices[variant_index % len(sub_choices)]
-        chosen_title = f"{clean_custom} ({grade_tag} • {cfg.difficulty})"
-        chosen_inst = f"{sub_inst}  [{sub_label}]"
+        chosen_title = _sanitize_text(f"{clean_custom} ({grade_tag} • {cfg.difficulty})")
+        chosen_inst = _sanitize_text(f"{sub_inst}  [{sub_label}]")
     else:
         base_title, base_inst, base_kind = TOPICS.get(
             topic,
@@ -698,12 +721,12 @@ def generate_single_page_data(
                 topic, base_kind, grade_tag, cfg.difficulty, custom_topic=cfg.custom_topic, variant_index=variant_index
             )
             kind, sub_label, sub_inst = sub_choices[variant_index % len(sub_choices)]
-            chosen_title = f"{clean_topic_name} — {sub_label} ({grade_tag})"
-            chosen_inst = f"{sub_inst}  •  {cfg.difficulty}"
+            chosen_title = _sanitize_text(f"{clean_topic_name} — {sub_label} ({grade_tag})")
+            chosen_inst = _sanitize_text(f"{sub_inst}  •  {cfg.difficulty}")
         else:
             kind = base_kind
-            chosen_title = f"{clean_topic_name} ({grade_tag})"
-            chosen_inst = f"{base_inst}  •  {cfg.difficulty}"
+            chosen_title = _sanitize_text(f"{clean_topic_name} ({grade_tag})")
+            chosen_inst = _sanitize_text(f"{base_inst}  •  {cfg.difficulty}")
 
     page = PageData(
         page_num=page_num,
@@ -742,12 +765,12 @@ def generate_single_page_data(
             for _ in range(60):
                 cand_cnt = rng.randint(low, max(high, low + n + 3))
                 if cand_cnt not in used_counts:
-                    cand_item = {"idx": i + 1, "src": srcs[i], "count": cand_cnt, "answer": str(cand_cnt)}
+                    cand_item = {"idx": i + 1, "kind": "count_box", "src": srcs[i], "count": cand_cnt, "answer": str(cand_cnt)}
                     if _item_signature(cand_item) not in local_seen:
                         cnt = cand_cnt
                         break
             used_counts.add(cnt)
-            item = {"idx": i + 1, "src": srcs[i], "count": cnt, "answer": str(cnt)}
+            item = {"idx": i + 1, "kind": "count_box", "src": srcs[i], "count": cnt, "answer": str(cnt)}
             local_seen.add(_item_signature(item))
             page.items.append(item)
 
@@ -759,9 +782,10 @@ def generate_single_page_data(
             for _ in range(60):
                 a_t = rng.randint(low, high)
                 b_t = a_t if (i % 3 == 0) else rng.randint(low, high)
-                sym_t = ">" if a_t > b_t else ("<" if a_t < b_t else "=")
+                sym_t = _cmp_symbol(a_t, b_t)
                 cand = {
                     "idx": i + 1,
+                    "kind": "compare_sym",
                     "left_src": srcs[2 * i],
                     "right_src": srcs[2 * i + 1],
                     "left_n": a_t,
@@ -771,9 +795,10 @@ def generate_single_page_data(
                 if _item_signature(cand) not in local_seen:
                     ln, rn = a_t, b_t
                     break
-            sym = ">" if ln > rn else ("<" if ln < rn else "=")
+            sym = _cmp_symbol(ln, rn)
             item = {
                 "idx": i + 1,
+                "kind": "compare_sym",
                 "left_src": srcs[2 * i],
                 "right_src": srcs[2 * i + 1],
                 "left_n": ln,
@@ -801,6 +826,7 @@ def generate_single_page_data(
         for i in range(rows):
             item = {
                 "idx": i + 1,
+                "kind": "match_num",
                 "src": srcs[i],
                 "count": true_nums[i],
                 "answer": str(true_nums[i]),
@@ -818,6 +844,7 @@ def generate_single_page_data(
                 ans_t = str(max(t_pair[0], t_pair[1]) if kind == "pick_max" else min(t_pair[0], t_pair[1]))
                 cand = {
                     "idx": i + 1,
+                    "kind": kind,
                     "ask_max": kind == "pick_max",
                     "left_src": srcs[2 * i],
                     "right_src": srcs[2 * i + 1],
@@ -831,6 +858,7 @@ def generate_single_page_data(
             ans = max(a, b) if kind == "pick_max" else min(a, b)
             item = {
                 "idx": i + 1,
+                "kind": kind,
                 "ask_max": kind == "pick_max",
                 "left_src": srcs[2 * i],
                 "right_src": srcs[2 * i + 1],
@@ -856,6 +884,7 @@ def generate_single_page_data(
                     take = rng.randint(1, max(1, total - 1))
                     item = {
                         "idx": i + 1,
+                        "kind": kind,
                         "src": srcs[i],
                         "op_sym": "-",
                         "left_n": total,
@@ -867,6 +896,7 @@ def generate_single_page_data(
                     a = rng.randint(1, half_cap)
                     item = {
                         "idx": i + 1,
+                        "kind": kind,
                         "src": srcs[i],
                         "op_sym": "+",
                         "left_n": a,
@@ -878,6 +908,7 @@ def generate_single_page_data(
                     b = rng.randint(1, max(2, min(max_sum, max_sum - a + max(1, low // 2))))
                     item = {
                         "idx": i + 1,
+                        "kind": kind,
                         "src": srcs[i],
                         "op_sym": "+",
                         "left_n": a,
@@ -907,6 +938,7 @@ def generate_single_page_data(
             c_idx = choices.index(correct)
             item = {
                 "idx": i + 1,
+                "kind": "pattern_abc",
                 "seq": seq,
                 "choices": choices,
                 "correct_idx": c_idx,
@@ -987,7 +1019,7 @@ def _regenerate_single_item_distinct(
             new_item["left_n"] = a_new
             new_item["right_n"] = b_new
             if kind == "compare_sym":
-                new_item["answer"] = ">" if a_new > b_new else ("<" if a_new < b_new else "=")
+                new_item["answer"] = _cmp_symbol(a_new, b_new)
             elif kind == "pick_max":
                 new_item["answer"] = str(max(a_new, b_new))
             else:
@@ -1019,8 +1051,14 @@ def deduplicate_packet_items(
     pool = get_pool_for_categories(categories_map, cfg.selected_categories)
 
     for p in pages:
+        p.title = _sanitize_text(p.title)
+        p.instruction = _sanitize_text(p.instruction)
         page_seen: set[str] = set()
         for idx, item in enumerate(p.items):
+            if p.format_kind == "compare_sym":
+                ln = int(item.get("left_n", 1))
+                rn = int(item.get("right_n", 1))
+                item["answer"] = _cmp_symbol(ln, rn)
             sig = _item_signature(item)
             if sig in page_seen:
                 kind = item.get("kind", p.format_kind)
@@ -1034,6 +1072,8 @@ def deduplicate_packet_items(
             orig = list(r_nums)
             while len(r_nums) > 1 and r_nums == orig:
                 work_rng.shuffle(r_nums)
+            if not isinstance(p.extra, dict):
+                p.extra = {}
             p.extra["right_nums"] = r_nums
 
     return pages
@@ -1169,12 +1209,12 @@ def apply_real_patch_to_pages(
 
     if action_type == "เปลี่ยนหัวข้อหน้านี้ (Title)":
         if custom_text.strip():
-            target_page.title = custom_text.strip()
+            target_page.title = _sanitize_text(custom_text.strip())
             return updated, f"แก้สำเร็จแล้ว — เปลี่ยนหัวข้อหน้า {page_num} เป็น '{target_page.title}' เรียบร้อยแล้ว"
 
     if action_type == "เปลี่ยนคำสั่งหน้านี้ (Instruction)":
         if custom_text.strip():
-            target_page.instruction = custom_text.strip()
+            target_page.instruction = _sanitize_text(custom_text.strip())
             return updated, f"แก้สำเร็จแล้ว — เปลี่ยนคำสั่งหน้า {page_num} เรียบร้อยแล้ว"
 
     if action_type == "สุ่มหน้านี้ใหม่ทั้งหมด (Regenerate Page)":
@@ -1241,6 +1281,8 @@ def apply_real_patch_to_pages(
             orig = list(r_nums)
             while len(r_nums) > 1 and r_nums == orig:
                 rng.shuffle(r_nums)
+            if not isinstance(target_page.extra, dict):
+                target_page.extra = {}
             target_page.extra["right_nums"] = r_nums
 
         return updated, f"แก้สำเร็จแล้ว — ตรวจสอบและอัปเดตโจทย์หน้า {page_num} ({replaced_count} ข้อ) ไม่ให้ซ้ำในหน้าเดียวกันเรียบร้อยแล้ว"
@@ -1275,14 +1317,16 @@ def apply_real_patch_to_pages(
         item["count"] = a_val
         item["answer"] = str(a_val)
         if kind == "match_num":
-            target_page.extra["right_nums"] = [it["count"] for it in target_page.items]
+            if not isinstance(target_page.extra, dict):
+                target_page.extra = {}
+            target_page.extra["right_nums"] = [it.get("count", 1) for it in target_page.items]
             rng.shuffle(target_page.extra["right_nums"])
         return updated, f"แก้สำเร็จแล้ว — แก้จำนวนหน้า {page_num} ข้อ {item_num} เป็น {a_val} แล้ว"
 
     if kind == "compare_sym":
         item["left_n"] = a_val
         item["right_n"] = b_val
-        item["answer"] = ">" if a_val > b_val else ("<" if a_val < b_val else "=")
+        item["answer"] = _cmp_symbol(a_val, b_val)
         return updated, f"แก้สำเร็จแล้ว — แก้ข้อเปรียบเทียบหน้า {page_num} ข้อ {item_num} เป็น {a_val} กับ {b_val} ({item['answer']}) แล้ว"
 
     if kind in ("pick_max", "pick_min"):
@@ -1588,6 +1632,9 @@ def draw_page_chrome(
         c.roundRect(fx + 4.0, fy + 4.0, fw - 8.0, frame_h - 8.0, radius=11, stroke=1, fill=0)
     c.restoreState()
 
+    clean_title = _sanitize_text(page.title)
+    clean_inst = _sanitize_text(page.instruction)
+
     header_h = 52.0
     hy = page_h - margin_top
     c.saveState()
@@ -1597,10 +1644,10 @@ def draw_page_chrome(
     c.roundRect(margin_x, hy - header_h, content_w, header_h, radius=8, stroke=1, fill=1)
 
     if is_answer_overlay:
-        display_title = f"[ANSWER KEY — Page {page.page_num}] {page.title}"
+        display_title = f"[ANSWER KEY — Page {page.page_num}] {clean_title}"
         title_font_sz = 12.0 if len(display_title) > 54 else 13.5
     else:
-        display_title = page.title
+        display_title = clean_title
         title_font_sz = 13.5 if len(display_title) > 46 else 15.5
 
     c.setFillColor(accent)
@@ -1627,7 +1674,7 @@ def draw_page_chrome(
     draw_animal_image(c, page.badge_src, margin_x + 6, iy - inst_h + 2, inst_h - 4, inst_h - 4, max_dim=inst_h - 4)
     c.setFillColor(colors.HexColor("#0F172A"))
     c.setFont("Helvetica-Bold", 8.8)
-    c.drawString(margin_x + inst_h + 4, iy - inst_h / 2.0 - 3.0, page.instruction)
+    c.drawString(margin_x + inst_h + 4, iy - inst_h / 2.0 - 3.0, clean_inst)
     c.restoreState()
 
     c.saveState()
@@ -1789,7 +1836,8 @@ def render_page_items(
             box_sz = min(36.0, max(24.0, rh * 0.34))
             mid_x = x + w / 2.0 - box_sz / 2.0
             mid_y = ry + (rh - box_sz) / 2.0 - 2.0
-            draw_answer_box(c, mid_x, mid_y, box_sz, box_sz, accent, "> / < / =", overlay_answer=item["answer"] if is_answer_overlay else None)
+            ans_sym = _cmp_symbol(int(item.get("left_n", 1)), int(item.get("right_n", 1)))
+            draw_answer_box(c, mid_x, mid_y, box_sz, box_sz, accent, "> / < / =", overlay_answer=ans_sym if is_answer_overlay else None)
 
             left_x = x + 8
             left_w = max(24.0, (mid_x - 8) - left_x)
@@ -1804,6 +1852,8 @@ def render_page_items(
     elif kind == "match_num":
         rows = max(1, len(page.items))
         right_nums = page.extra.get("right_nums", [it["count"] for it in page.items])
+        if len(right_nums) < rows:
+            right_nums = list(right_nums) + [it.get("count", 1) for it in page.items[len(right_nums):]]
         gap = 6.5
         rh = (h - gap * (rows - 1)) / rows
         left_w = w * 0.65
@@ -2236,7 +2286,7 @@ def render_square_cover_png(
         draw.ellipse([dx - dr, dy - dr, dx + dr, dy + dr], fill=dot_col)
 
     grade_short = GRADE_LEVELS.get(cfg.grade_level, {}).get("grade_tag", cfg.grade_level)
-    raw_head = (getattr(cover_plan, "headline", "") or f"{grade_short.upper()} MATH").strip().upper()
+    raw_head = _sanitize_text(getattr(cover_plan, "headline", "") or f"{grade_short.upper()} MATH").strip().upper()
     parts = [p.strip() for p in raw_head.split() if p.strip()]
     if len(parts) >= 3:
         top_left_txt = " ".join(parts[:-1])
@@ -2254,7 +2304,7 @@ def render_square_cover_png(
     _draw_outlined_text(draw, (735, 34), top_right_txt, font_right_title, (22, 163, 74), (255, 255, 255), width=6)
 
     _draw_starburst_polygon(draw, cx=1050, cy=215, outer_r=118, inner_r=86, points=14, fill=(138, 226, 232), outline=(45, 130, 148), width=4)
-    badge_txt = (getattr(cover_plan, "badge_text", "") or "NO PREP").strip()
+    badge_txt = _sanitize_text(getattr(cover_plan, "badge_text", "") or "NO PREP").strip()
     b_words = badge_txt.split()
     f_badge_1 = _fit_font_to_width(b_words[0] if b_words else "NO", max_width=135, start_size=40, bold=True)
     f_badge_2 = _fit_font_to_width(" ".join(b_words[1:]) if len(b_words) > 1 else "PREP", max_width=135, start_size=40, bold=True)
@@ -2338,7 +2388,7 @@ def build_tpt_listing_kit(cfg: WorksheetConfig, pages: list[PageData]) -> dict[s
     grade_tag = GRADE_LEVELS.get(cfg.grade_level, GRADE_LEVELS["Kindergarten (Ages 5-6)"])["grade_tag"]
     topic_names = []
     for p in pages:
-        clean_t = p.title.split(" — ")[0].split(" (Page")[0].split(" (")[0]
+        clean_t = _sanitize_text(p.title).split(" — ")[0].split(" (Page")[0].split(" (")[0]
         if clean_t not in topic_names:
             topic_names.append(clean_t)
     topics_bullet = "\n".join(f"• {t}" for t in topic_names[:15])
