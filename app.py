@@ -70,6 +70,7 @@ class _FallbackConfig:
     grade_level: str = "Kindergarten (Ages 5-6)"
     subject: str = "Math"
     topic_choice: str = "ALL_IN_GRADE"
+    custom_topic: str = ""
     difficulty: str = "Medium"
     selected_topics: list[str] = field(default_factory=list)
     selected_categories: list[str] = field(default_factory=list)
@@ -172,6 +173,8 @@ def _fallback_generate_packet_data(cfg, categories_map):
     pages_out = []
     n_pages = max(1, int(getattr(cfg, "total_pages", 25)))
     order_mode = str(getattr(cfg, "topic_order_mode", "Varied Every Page"))
+    is_custom = getattr(cfg, "topic_choice", "") == "CUSTOM_TOPIC" and bool(str(getattr(cfg, "custom_topic", "")).strip())
+    custom_title = str(getattr(cfg, "custom_topic", "")).strip()
 
     pool_imgs: list[tuple[str, str]] = []
     sel_cats = getattr(cfg, "selected_categories", None) or list(categories_map.keys())
@@ -191,6 +194,14 @@ def _fallback_generate_packet_data(cfg, categories_map):
             tk = t_keys[p_idx % len(t_keys)]
 
         t_title, t_inst, f_kind = topic_map.get(tk, ("US Math Practice", "Solve each problem.", "add_row"))
+        if is_custom:
+            t_title = custom_title
+            t_inst = f"Practice {custom_title} and show your work."
+            if "sub" in custom_title.lower() or "minus" in custom_title.lower() or "-" in custom_title:
+                f_kind = "sub_row"
+            else:
+                f_kind = "add_row"
+
         items = []
         used_sigs = set()
         for q_i in range(1, 11):
@@ -312,10 +323,12 @@ def _fallback_patch(pages, p_target, i_target, act_choice, txt_in, n1_in, n2_in,
 
 def _fallback_listing_kit(cfg, pages):
     g_tag = GRADE_LEVELS.get(cfg.grade_level, {}).get("grade_tag", cfg.grade_level)
+    custom_t = str(getattr(cfg, "custom_topic", "") or "").strip()
+    topic_part = f" - {custom_t}" if getattr(cfg, "topic_choice", "") == "CUSTOM_TOPIC" and custom_t else ""
     return {
-        "title": f"{g_tag} US {cfg.subject} Worksheets ({len(pages)} Pages)",
+        "title": f"{g_tag} US {cfg.subject}{topic_part} Worksheets ({len(pages)} Pages)",
         "tags": "math worksheets, kindergarten math, common core math, printable math, tpt math",
-        "description": f"No-prep {g_tag} US {cfg.subject} practice packet with {len(pages)} worksheet pages.",
+        "description": f"No-prep {g_tag} US {cfg.subject}{topic_part} practice packet with {len(pages)} worksheet pages.",
     }
 
 
@@ -798,7 +811,6 @@ def _render_bold_tpt_cover_png(
         fill=(255, 255, 255, 255),
     )
 
-    # ย่อกรอบชื่อร้าน + โลโก้เข้ามาทั้งสองฝั่งให้อยู่กึ่งกลางหน้าปกพอดี
     footer_x0 = 185
     footer_x1 = w - 185
     footer_y0 = 1024
@@ -1654,14 +1666,31 @@ with st.sidebar:
 
     topic_mode_ui = st.radio(
         "โหมดเลือกหัวข้อ",
-        ["ใช้ทุกหัวข้อในระดับชั้น (All 30)", "เลือกผสมหลายหัวข้อ (Mix Topics)", "เลือกหัวข้อเดียว (Single Topic)"],
+        [
+            "ใช้ทุกหัวข้อในระดับชั้น (All 30)",
+            "เลือกผสมหลายหัวข้อ (Mix Topics)",
+            "เลือกหัวข้อเดียว (Single Topic)",
+            "✏️ พิมพ์หัวข้อเอง (Custom Topic)",
+        ],
         index=0,
     )
+    custom_topic_text = st.text_input(
+        "พิมพ์หัวข้อที่ต้องการ (เมื่อเลือก Custom Topic)",
+        value="",
+        placeholder="เช่น Missing Numbers 1-20, Subtraction Within 10, Skip Counting by 5s",
+        key="custom_topic_input_box",
+    )
+
     all_t_keys = list(grade_topic_map.keys())
-    if topic_mode_ui == "เลือกหัวข้อเดียว (Single Topic)":
+    if topic_mode_ui == "✏️ พิมพ์หัวข้อเอง (Custom Topic)" and custom_topic_text.strip():
+        topic_choice = "CUSTOM_TOPIC"
+        selected_topics = ["CUSTOM_TOPIC"]
+    elif topic_mode_ui == "เลือกหัวข้อเดียว (Single Topic)":
+        topic_choice = "SINGLE_TOPIC"
         single_t = st.selectbox("เลือกหัวข้อ", all_t_keys, format_func=lambda k: grade_topic_map[k][0])
         selected_topics = [single_t]
     elif topic_mode_ui == "เลือกผสมหลายหัวข้อ (Mix Topics)":
+        topic_choice = "MIX_TOPICS"
         selected_topics = st.multiselect(
             "เลือกหัวข้อที่ต้องการผสม",
             all_t_keys,
@@ -1671,6 +1700,7 @@ with st.sidebar:
         if not selected_topics:
             selected_topics = all_t_keys
     else:
+        topic_choice = "ALL_IN_GRADE"
         selected_topics = all_t_keys
 
     if "frame_dropdown_main" not in st.session_state:
@@ -1692,6 +1722,8 @@ with st.sidebar:
     selection_signature = (
         grade_level,
         difficulty,
+        topic_choice,
+        custom_topic_text.strip(),
         tuple(selected_topics),
         tuple(selected_categories),
         int(total_pages),
@@ -1730,6 +1762,8 @@ effective_font_path = _resolve_font_override(current_font_choice, custom_font_pa
 cfg = _build_safe_config(
     grade_level=grade_level,
     subject=subject,
+    topic_choice=topic_choice,
+    custom_topic=custom_topic_text.strip(),
     difficulty=difficulty,
     selected_topics=selected_topics,
     selected_categories=selected_categories,
@@ -1744,6 +1778,8 @@ cfg = _build_safe_config(
 cfg_key = (
     cfg.grade_level,
     cfg.difficulty,
+    cfg.topic_choice,
+    cfg.custom_topic,
     tuple(cfg.selected_topics),
     tuple(cfg.selected_categories),
     cfg.total_pages,
@@ -1852,6 +1888,8 @@ with col_a1:
         new_cfg_key = (
             cfg.grade_level,
             cfg.difficulty,
+            cfg.topic_choice,
+            cfg.custom_topic,
             tuple(cfg.selected_topics),
             tuple(cfg.selected_categories),
             cfg.total_pages,
@@ -2325,6 +2363,8 @@ elif selected_section == section_labels[1]:
     single_cfg = _build_safe_config(
         grade_level=cfg.grade_level,
         subject=cfg.subject,
+        topic_choice=cfg.topic_choice,
+        custom_topic=cfg.custom_topic,
         difficulty=cfg.difficulty,
         selected_topics=cfg.selected_topics,
         selected_categories=cfg.selected_categories,
