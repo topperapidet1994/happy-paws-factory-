@@ -242,7 +242,7 @@ def _render_bold_ai_styled_cover_fallback(
     cover_plan: CoverDesignPlan,
     custom_prompt: str = "",
 ) -> bytes:
-    """สร้างภาพหน้าปก 1:1 ตัวอักษรใหญ่เด่นชัดเมื่อโมเดลสร้างภาพฝั่ง API ไม่เปิดใช้งาน"""
+    """สร้างภาพหน้าปก 1:1 ตัวอักษรใหญ่เด่นชัดในเครื่องสำหรับโหมดฟรี"""
     size_px = 1200
     img = Image.new("RGB", (size_px, size_px), (222, 246, 255))
     draw = ImageDraw.Draw(img)
@@ -269,9 +269,7 @@ def _render_bold_ai_styled_cover_fallback(
 
     def draw_big_title(xy, txt, fnt, fill_c):
         x, y = xy
-        # เงาดำ
         draw.text((x + 6, y + 7), txt, font=fnt, fill=(20, 83, 45))
-        # ขอบขาวหนา
         for dx in range(-7, 8):
             for dy in range(-7, 8):
                 if dx * dx + dy * dy <= 52:
@@ -294,7 +292,6 @@ def _render_bold_ai_styled_cover_fallback(
     draw.rounded_rectangle([sx - 24, 175, sx + f_sub.getbbox(sub_txt)[2] + 24, 255], radius=22, fill=(254, 240, 138), outline=(202, 138, 4), width=5)
     draw.text((sx, 186), sub_txt, font=f_sub, fill=(120, 53, 15))
 
-    # การ์ดตัวอย่างใบงานตรงกลางขนาดใหญ่
     draw.rounded_rectangle([90, 290, 620, 960], radius=24, fill=(255, 255, 255), outline=(30, 58, 138), width=6)
     draw.rounded_rectangle([650, 320, 1110, 930], radius=24, fill=(255, 255, 255), outline=(14, 116, 144), width=6)
 
@@ -307,7 +304,6 @@ def _render_bold_ai_styled_cover_fallback(
     for idx_s, s_txt in enumerate(samples):
         draw.text((135, 420 + idx_s * 115), s_txt, font=f_prob, fill=(15, 23, 42))
 
-    # ป้ายชื่อแบรนด์ด้านล่างตัวใหญ่เด่น
     draw.rounded_rectangle([55, 1000, 1145, 1145], radius=32, fill=(254, 249, 195), outline=(202, 138, 4), width=7)
     f_brand = load_large_font(76)
     brand_str = "Happy Paws Learning"
@@ -329,76 +325,9 @@ def generate_ai_cover_image_with_gemini(
     model_name: str = LATEST_GEMINI_MODEL,
     custom_prompt: str = "",
 ) -> tuple[bytes | None, str]:
-    """สร้างภาพหน้าปก 1:1 ด้วย AI (Imagen / Gemini) พร้อม fallback ปกตัวใหญ่เด่นชัด"""
-    clean_key = (api_key or "").strip()
-    if not clean_key:
-        fb = _render_bold_ai_styled_cover_fallback(cfg, pages, cover_plan, custom_prompt)
-        return fb, "ยังไม่ได้ใส่ GEMINI_API_KEY (สร้างปกตัวใหญ่เด่นชัดให้แทน)"
-
-    grade_tag = GRADE_LEVELS.get(cfg.grade_level, GRADE_LEVELS["Kindergarten (Ages 5-6)"])["grade_tag"]
-    topics_list = [
-        p.title.split(" — ")[0].split(" (Page")[0].split(" • ")[0]
-        for p in pages[:6]
-    ]
-
-    img_prompt = (
-        f"Square 1:1 Teachers Pay Teachers (TpT) cover art for '{cover_plan.headline}' "
-        f"({grade_tag} US elementary math, {len(pages)} pages, {cfg.difficulty}). "
-        f"Topics: {', '.join(topics_list)}. "
-        f"Huge bold outlined title '{cover_plan.headline}', 'NO PREP' starburst badge, "
-        f"overlapping math worksheet previews, cute detective puppy mascot, and 'Happy Paws Learning' banner. "
-        f"{custom_prompt or cover_plan.story_caption}."
-    )
-
-    if genai is not None and genai_types is not None:
-        client = genai.Client(api_key=clean_key)
-
-        for img_model in ["imagen-4.0-generate-001", "imagen-3.0-generate-002"]:
-            try:
-                res_img = client.models.generate_images(
-                    model=img_model,
-                    prompt=img_prompt,
-                    config=genai_types.GenerateImagesConfig(
-                        number_of_images=1,
-                        aspect_ratio="1:1",
-                        output_mime_type="image/png",
-                    ),
-                )
-                for g_im in getattr(res_img, "generated_images", None) or []:
-                    im_bytes = getattr(getattr(g_im, "image", None), "image_bytes", None)
-                    if isinstance(im_bytes, (bytes, bytearray)) and len(im_bytes) > 500:
-                        with Image.open(io.BytesIO(im_bytes)) as check_im:
-                            sq = check_im.convert("RGB").resize((1200, 1200), Image.Resampling.LANCZOS)
-                            out_b = io.BytesIO()
-                            sq.save(out_b, format="PNG")
-                            return out_b.getvalue(), f"สร้างภาพหน้าปกด้วย AI ({img_model}) สำเร็จ"
-            except Exception:
-                continue
-
-        gem_models = _filter_gemini_models([model_name] + _discover_available_gemini_models(clean_key))
-        for gm in gem_models:
-            try:
-                resp = client.models.generate_content(
-                    model=gm,
-                    contents=img_prompt,
-                    config=genai_types.GenerateContentConfig(
-                        response_modalities=["IMAGE", "TEXT"],
-                    ),
-                )
-                for cand in getattr(resp, "candidates", None) or []:
-                    for part in getattr(getattr(cand, "content", None), "parts", None) or []:
-                        raw_d = getattr(getattr(part, "inline_data", None), "data", None)
-                        if isinstance(raw_d, (bytes, bytearray)) and len(raw_d) > 500:
-                            with Image.open(io.BytesIO(raw_d)) as check_im:
-                                sq = check_im.convert("RGB").resize((1200, 1200), Image.Resampling.LANCZOS)
-                                out_b = io.BytesIO()
-                                sq.save(out_b, format="PNG")
-                                return out_b.getvalue(), f"สร้างภาพหน้าปกด้วย AI ({gm}) สำเร็จ"
-            except Exception:
-                continue
-
+    """สร้างภาพหน้าปก 1:1 สำหรับโหมดฟรี โดยเรนเดอร์ในเครื่องทันทีไม่ติดโควตาเจนภาพ"""
     fb_bytes = _render_bold_ai_styled_cover_fallback(cfg, pages, cover_plan, custom_prompt)
-    return fb_bytes, "บัญชี/โมเดลสร้างภาพ AI ไม่เปิดใช้งานบน API Key นี้ — สร้างปกตัวใหญ่เด่นชัดให้แทน"
+    return fb_bytes, "โหมดฟรี: สร้างภาพหน้าปก 1:1 ตัวใหญ่เด่นชัดในเครื่องเรียบร้อยแล้ว"
 
 
 def generate_creative_math_pack_with_gemini(
