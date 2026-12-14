@@ -76,6 +76,7 @@ class _FallbackConfig:
     selected_categories: list[str] = field(default_factory=list)
     total_pages: int = 25
     seed: int = 2026
+    variant_offset: int = 0
     topic_order_mode: str = "Varied Every Page"
     include_answer_key: bool = True
     frame_style: str = "Auto (Varied)"
@@ -120,6 +121,33 @@ WorksheetConfig = _wg("WorksheetConfig", _FallbackConfig)
 
 def _generate_fresh_seed() -> int:
     return random.SystemRandom().randint(100000, 9999999)
+
+
+def _topic_cycle_key(
+    grade_level: str,
+    topic_choice: str,
+    custom_topic: str,
+    selected_topics: list[str] | tuple[str, ...],
+) -> tuple:
+    return (
+        str(grade_level),
+        str(topic_choice),
+        str(custom_topic or "").strip().lower(),
+        tuple(selected_topics or ()),
+    )
+
+
+def _get_variant_offset(cycle_key: tuple) -> int:
+    offsets = st.session_state.setdefault("topic_variant_offsets", {})
+    return int(offsets.get(cycle_key, 0))
+
+
+def _advance_variant_offset(cycle_key: tuple, step: int = 1) -> int:
+    offsets = st.session_state.setdefault("topic_variant_offsets", {})
+    cur = int(offsets.get(cycle_key, 0))
+    nxt = cur + max(1, int(step))
+    offsets[cycle_key] = nxt
+    return nxt
 
 
 def _fallback_get_topics_for_grade(grade_level: str) -> dict[str, tuple[str, str, str]]:
@@ -168,7 +196,9 @@ def _fallback_generate_packet_data(cfg, categories_map):
     if not t_keys:
         t_keys = list(topic_map.keys())
 
-    rng = random.Random(int(getattr(cfg, "seed", _generate_fresh_seed())))
+    v_offset = int(getattr(cfg, "variant_offset", 0) or 0)
+    seed_val = int(getattr(cfg, "seed", _generate_fresh_seed()))
+    rng = random.Random(seed_val + v_offset * 7919)
     accents = ["#1E3A8A", "#0F766E", "#B45309", "#7E22CE", "#BE123C"]
     pages_out = []
     n_pages = max(1, int(getattr(cfg, "total_pages", 25)))
@@ -187,11 +217,12 @@ def _fallback_generate_packet_data(cfg, categories_map):
                 pool_imgs.append((cname, str(ip)))
 
     for p_idx in range(n_pages):
+        rotated_p = p_idx + v_offset
         if order_mode == "Grouped by Topic":
             grp_size = max(1, math.ceil(n_pages / max(1, len(t_keys))))
-            tk = t_keys[min(len(t_keys) - 1, p_idx // grp_size)]
+            tk = t_keys[min(len(t_keys) - 1, (rotated_p % max(1, n_pages)) // grp_size)]
         else:
-            tk = t_keys[p_idx % len(t_keys)]
+            tk = t_keys[rotated_p % len(t_keys)]
 
         t_title, t_inst, f_kind = topic_map.get(tk, ("US Math Practice", "Solve each problem.", "add_row"))
         if is_custom:
@@ -229,11 +260,11 @@ def _fallback_generate_packet_data(cfg, categories_map):
                 title=t_title,
                 instruction=t_inst,
                 format_kind=f_kind,
-                layout_id=rng.randint(0, 8),
-                accent_hex=accents[p_idx % len(accents)],
+                layout_id=(rotated_p + rng.randint(0, 8)) % 9,
+                accent_hex=accents[rotated_p % len(accents)],
                 badge_src=rng.choice(pool_imgs) if pool_imgs else ("cat", None),
                 items=items,
-                extra={},
+                extra={"variant_offset": v_offset},
             )
         )
     return pages_out
@@ -410,15 +441,20 @@ def _randomize_images_across_pages(pages_list, categories_map, selected_categori
 
 def generate_packet_data(cfg, categories_map):
     salt = int(getattr(cfg, "seed", _generate_fresh_seed()))
+    v_off = int(getattr(cfg, "variant_offset", 0) or 0)
     res = None
     if callable(_wg_generate_packet_data):
         try:
-            res = _wg_generate_packet_data(cfg, categories_map)
+            sig_params = inspect.signature(_wg_generate_packet_data).parameters
+            if "variant_offset" in sig_params:
+                res = _wg_generate_packet_data(cfg, categories_map, variant_offset=v_off)
+            else:
+                res = _wg_generate_packet_data(cfg, categories_map)
         except Exception:
             res = None
     if not res:
         res = _fallback_generate_packet_data(cfg, categories_map)
-    return _randomize_images_across_pages(res, categories_map, getattr(cfg, "selected_categories", []), salt)
+    return _randomize_images_across_pages(res, categories_map, getattr(cfg, "selected_categories", []), salt + v_off * 101)
 
 
 def render_pdf_from_pages(pages, cfg, custom_font_path=None, page_subset=None, include_answer_key=True):
@@ -737,7 +773,6 @@ def _render_bold_tpt_cover_png(
     size_px: int = 1200,
     logo_bytes: bytes | None = None,
 ) -> bytes:
-    """เรนเดอร์ปก 1:1 แยกหัวข้อบนไม่ให้ทับกัน + 3 ใบงาน + ย่อกรอบล่างเข้ามาและจัดชื่อร้านกับโลโก้ให้อยู่กึ่งกลางพอดี"""
     w = h = int(size_px)
     canvas = Image.new("RGBA", (w, h), (222, 245, 255, 255))
     draw = ImageDraw.Draw(canvas)
@@ -1428,7 +1463,6 @@ def _count_duplicate_issues(pages: list) -> tuple[int, int]:
 
 
 def _audit_packet_full(pages: list) -> dict:
-    """ตรวจความซ้ำทั้งชุด (Duplicate Audit) พร้อมสรุปจำนวนข้อทั้งหมด ข้อไม่ซ้ำ และรายหน้า"""
     seen_all: set[str] = set()
     total_items = 0
     unique_items = 0
@@ -1579,6 +1613,8 @@ if "std_seed_val" not in st.session_state:
     st.session_state["std_seed_val"] = _generate_fresh_seed()
 if "auto_run_counter" not in st.session_state:
     st.session_state["auto_run_counter"] = 1
+if "topic_variant_offsets" not in st.session_state:
+    st.session_state["topic_variant_offsets"] = {}
 if "active_font_choice" not in st.session_state:
     saved_font = str(persisted_init.get("active_font_choice") or TPT_15_FONTS[0][0])
     st.session_state["active_font_choice"] = saved_font
@@ -1819,8 +1855,13 @@ with st.sidebar:
         st.session_state["auto_run_counter"] += 1
         st.session_state["idea_mix_msg"] = ""
 
+    active_cycle_key = _topic_cycle_key(grade_level, topic_choice, custom_topic_text, selected_topics)
+    active_variant_offset = _get_variant_offset(active_cycle_key)
     seed = int(st.session_state["std_seed_val"])
-    st.caption(f"🎲 รหัสชุดโจทย์ปัจจุบัน: `{seed}` (เปลี่ยนใหม่ทุกครั้งที่เปิดหน้าหรือเลือกเรื่อง/ตั้งค่าใหม่)")
+    st.caption(
+        f"🎲 รหัสชุดโจทย์ปัจจุบัน: `{seed}` • รอบรูปแบบเรื่องนี้: `#{active_variant_offset + 1}` "
+        "(เปลี่ยนใหม่ทุกครั้งที่เปิดหน้าหรือเลือกเรื่อง/ตั้งค่าใหม่)"
+    )
 
     topic_order_mode = st.selectbox("การเรียงลำดับหน้า", ["Varied Every Page", "Grouped by Topic"], index=0)
     include_answer_key = st.checkbox("รวมหน้าเฉลย (Answer Key Overlay)", value=True)
@@ -1855,6 +1896,7 @@ cfg = _build_safe_config(
     selected_categories=selected_categories,
     total_pages=total_pages,
     seed=int(seed),
+    variant_offset=int(active_variant_offset),
     topic_order_mode=topic_order_mode,
     include_answer_key=include_answer_key,
     frame_style=frame_style,
@@ -1870,6 +1912,7 @@ cfg_key = (
     tuple(cfg.selected_categories),
     cfg.total_pages,
     cfg.seed,
+    int(getattr(cfg, "variant_offset", 0) or 0),
     cfg.topic_order_mode,
     st.session_state["auto_run_counter"],
 )
@@ -1970,9 +2013,11 @@ col_a1, col_a2, col_a3, col_a4 = st.columns([1.05, 1.15, 1.05, 1.95])
 with col_a1:
     if st.button("🎲 สร้างชุดโจทย์ใหม่ทั้งหมด", use_container_width=True):
         next_seed = _generate_fresh_seed()
+        next_offset = _advance_variant_offset(active_cycle_key, step=1)
         st.session_state["std_seed_val"] = next_seed
         st.session_state["auto_run_counter"] += 1
         cfg.seed = next_seed
+        cfg.variant_offset = next_offset
         new_cfg_key = (
             cfg.grade_level,
             cfg.difficulty,
@@ -1982,11 +2027,12 @@ with col_a1:
             tuple(cfg.selected_categories),
             cfg.total_pages,
             cfg.seed,
+            next_offset,
             cfg.topic_order_mode,
             st.session_state["auto_run_counter"],
         )
         fresh = generate_packet_data(cfg, categories_map)
-        fresh, _ = _enforce_strict_dedup(fresh, cfg, categories_map, seed_val=next_seed)
+        fresh, _ = _enforce_strict_dedup(fresh, cfg, categories_map, seed_val=next_seed + next_offset * 17)
         st.session_state["std_pages_data"] = fresh
         st.session_state["std_last_cfg_key"] = new_cfg_key
         st.session_state["dedup_status_msg"] = ""
@@ -2002,10 +2048,13 @@ with col_a2:
         mixed_topics = sys_rng.sample(grade_keys_now, mix_count)
         sys_rng.shuffle(mixed_topics)
         next_seed = _generate_fresh_seed()
+        mix_cycle_key = _topic_cycle_key(cfg.grade_level, "MIX_TOPICS", cfg.custom_topic, mixed_topics)
+        next_offset = _advance_variant_offset(mix_cycle_key, step=1)
 
         st.session_state["std_seed_val"] = next_seed
         st.session_state["auto_run_counter"] += 1
         cfg.seed = next_seed
+        cfg.variant_offset = next_offset
         cfg.topic_choice = "MIX_TOPICS"
         cfg.selected_topics = mixed_topics
         cfg.topic_order_mode = "Varied Every Page"
@@ -2019,17 +2068,18 @@ with col_a2:
             tuple(cfg.selected_categories),
             cfg.total_pages,
             cfg.seed,
+            next_offset,
             cfg.topic_order_mode,
             st.session_state["auto_run_counter"],
         )
         fresh_mix = generate_packet_data(cfg, categories_map)
-        fresh_mix, _ = _enforce_strict_dedup(fresh_mix, cfg, categories_map, seed_val=next_seed)
+        fresh_mix, _ = _enforce_strict_dedup(fresh_mix, cfg, categories_map, seed_val=next_seed + next_offset * 17)
         st.session_state["std_pages_data"] = fresh_mix
         st.session_state["std_last_cfg_key"] = mix_cfg_key
         st.session_state["dedup_status_msg"] = ""
         st.session_state["idea_mix_msg"] = (
             f"โหมด Idea Mix / Surprise Mode: สุ่มผสม {len(mixed_topics)} รูปแบบโจทย์ในระดับ {grade_short} "
-            f"(Seed {next_seed}) เรียบร้อยแล้ว"
+            f"(รอบที่ #{next_offset + 1} • Seed {next_seed}) เรียบร้อยแล้ว"
         )
         st.session_state.pop("std_art_cache_key", None)
         st.rerun()
@@ -2513,6 +2563,7 @@ elif selected_section == section_labels[1]:
         selected_categories=cfg.selected_categories,
         total_pages=len(pages_data),
         seed=cfg.seed,
+        variant_offset=int(getattr(cfg, "variant_offset", 0) or 0),
         topic_order_mode=cfg.topic_order_mode,
         include_answer_key=False,
         frame_style=st.session_state["active_frame_choice"],
