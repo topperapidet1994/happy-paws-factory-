@@ -71,9 +71,17 @@ FALLBACK_KEYS = [
 
 _FONT_DISCOVERY_CACHE: dict[str, dict[str, str]] = {}
 _REGISTERED_PDF_FONTS: set[str] = set()
-_PIL_FONT_CACHE: dict[tuple[int, bool], ImageFont.ImageFont | ImageFont.FreeTypeFont] = {}
+_PIL_FONT_CACHE: dict[tuple[int, bool, str], ImageFont.ImageFont | ImageFont.FreeTypeFont] = {}
 _SCAN_CACHE: dict[str, dict[str, list[Path]]] = {}
 _READER_CACHE: dict[str, tuple[ImageReader, tuple[float, float]] | None] = {}
+
+
+def clear_generator_caches():
+    _FONT_DISCOVERY_CACHE.clear()
+    _REGISTERED_PDF_FONTS.clear()
+    _PIL_FONT_CACHE.clear()
+    _SCAN_CACHE.clear()
+    _READER_CACHE.clear()
 
 
 def _sanitize_text(text: str) -> str:
@@ -109,6 +117,7 @@ class WorksheetConfig:
     include_answer_key: bool = True
     frame_style: str = "Auto (Varied)"
     font_choice: str = "Auto (Default)"
+    variant_offset: int = 0
 
 
 @dataclass
@@ -255,12 +264,27 @@ def register_display_font(
     return "Helvetica-Bold"
 
 
-def _load_pil_font(size: int, bold: bool = False):
-    sz = max(18, int(size))
-    key = (sz, bool(bold))
-    cached = _PIL_FONT_CACHE.get(key)
-    if cached is not None:
-        return cached
+def _resolve_pil_font_path(bold: bool = False, font_choice: str = "Auto (Default)") -> str | None:
+    available = discover_available_fonts()
+    if font_choice and font_choice != "Auto (Default)" and font_choice in available:
+        return available[font_choice]
+
+    preferred_names = [
+        "KGPrimaryPenmanship",
+        "Fredoka",
+        "Baloo2",
+        "Nunito",
+        "Comic",
+    ]
+    for pref in preferred_names:
+        for k, fp in available.items():
+            if pref.lower() in k.lower() and Path(fp).exists():
+                return fp
+
+    if available:
+        first_fp = next(iter(available.values()))
+        if Path(first_fp).exists():
+            return first_fp
 
     candidates = [
         Path("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf") if bold else Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
@@ -270,26 +294,39 @@ def _load_pil_font(size: int, bold: bool = False):
     ]
     for fp in candidates:
         if fp.exists():
-            try:
-                font_obj = ImageFont.truetype(str(fp), size=sz)
-                _PIL_FONT_CACHE[key] = font_obj
-                return font_obj
-            except Exception:
-                continue
+            return str(fp)
+    return None
+
+
+def _load_pil_font(size: int, bold: bool = False, font_choice: str = "Auto (Default)"):
+    sz = max(18, int(size))
+    fp_str = _resolve_pil_font_path(bold=bold, font_choice=font_choice) or "__default__"
+    key = (sz, bool(bold), fp_str)
+    cached = _PIL_FONT_CACHE.get(key)
+    if cached is not None:
+        return cached
+
+    if fp_str != "__default__":
+        try:
+            font_obj = ImageFont.truetype(fp_str, size=sz)
+            _PIL_FONT_CACHE[key] = font_obj
+            return font_obj
+        except Exception:
+            pass
     fb = ImageFont.load_default()
     _PIL_FONT_CACHE[key] = fb
     return fb
 
 
-def _fit_font_to_width(text: str, max_width: int, start_size: int, bold: bool = True):
+def _fit_font_to_width(text: str, max_width: int, start_size: int, bold: bool = True, font_choice: str = "Auto (Default)"):
     sz = start_size
     while sz >= 28:
-        f = _load_pil_font(sz, bold=bold)
+        f = _load_pil_font(sz, bold=bold, font_choice=font_choice)
         bbox = f.getbbox(text)
         if (bbox[2] - bbox[0]) <= max_width:
             return f
         sz -= 4
-    return _load_pil_font(28, bold=bold)
+    return _load_pil_font(28, bold=bold, font_choice=font_choice)
 
 
 def scan_categorized_images(
@@ -489,13 +526,20 @@ def _subformats_for_single_topic(
     difficulty: str,
     custom_topic: str = "",
     variant_index: int = 0,
+    variant_offset: int = 0,
 ) -> list[tuple[str, str, str]]:
+    eff_offset = int(variant_offset or 0)
+    rot_idx = (int(variant_index or 0) + eff_offset)
     if topic_key == "CUSTOM_TOPIC" and custom_topic.strip():
-        return _resolve_custom_topic_subkinds(custom_topic, grade_tag)
-    g_map = GRADE_TOPICS.get(_grade_name_from_tag(grade_tag), GRADE_TOPICS["Kindergarten (Ages 5-6)"])
-    all_specs = list(g_map.values())
-    rotated = all_specs[variant_index % len(all_specs):] + all_specs[:variant_index % len(all_specs)]
-    return [(kind, title.split(". ", 1)[-1], inst) for title, inst, kind in rotated]
+        specs = _resolve_custom_topic_subkinds(custom_topic, grade_tag)
+    else:
+        g_map = GRADE_TOPICS.get(_grade_name_from_tag(grade_tag), GRADE_TOPICS["Kindergarten (Ages 5-6)"])
+        all_specs = list(g_map.values())
+        specs = [(kind, title.split(". ", 1)[-1], inst) for title, inst, kind in all_specs]
+    if not specs:
+        return [(base_kind, custom_topic.strip() or "Practice", "Solve each problem carefully.")]
+    shift = rot_idx % len(specs)
+    return specs[shift:] + specs[:shift]
 
 
 def _item_signature(item: dict) -> str:
@@ -744,12 +788,16 @@ def generate_single_page_data(
     single_topic_mode: bool = False,
     page_seen: set[str] | None = None,
     global_seen: set[str] | None = None,
+    variant_offset: int | None = None,
 ) -> PageData:
+    eff_offset = int(variant_offset if variant_offset is not None else getattr(cfg, "variant_offset", 0) or 0)
+    rot_variant = int(variant_index or 0) + eff_offset
+
     grade_tag = GRADE_LEVELS.get(cfg.grade_level, GRADE_LEVELS["Kindergarten (Ages 5-6)"])["grade_tag"]
     low, high = _number_range(cfg, grade_tag)
-    accent, tint = PALETTES[rng.randrange(len(PALETTES))]
+    accent, tint = PALETTES[(rng.randrange(len(PALETTES)) + eff_offset) % len(PALETTES)]
     badge = pick_unique_sources(1, rng, pool)[0]
-    layout_id = rng.randint(0, 9999)
+    layout_id = rng.randint(0, 9999) + eff_offset * 37
     local_seen: set[str] = page_seen if page_seen is not None else set()
     all_seen: set[str] = global_seen if global_seen is not None else set()
 
@@ -763,9 +811,15 @@ def generate_single_page_data(
     if topic == "CUSTOM_TOPIC" and cfg.custom_topic.strip():
         clean_custom = _sanitize_text(cfg.custom_topic.strip())
         sub_choices = _subformats_for_single_topic(
-            "CUSTOM_TOPIC", "add_row", grade_tag, cfg.difficulty, custom_topic=clean_custom, variant_index=variant_index
+            "CUSTOM_TOPIC",
+            "add_row",
+            grade_tag,
+            cfg.difficulty,
+            custom_topic=clean_custom,
+            variant_index=variant_index,
+            variant_offset=eff_offset,
         )
-        kind, sub_label, sub_inst = sub_choices[variant_index % len(sub_choices)]
+        kind, sub_label, sub_inst = sub_choices[rot_variant % len(sub_choices)]
         chosen_title = _sanitize_text(f"{clean_custom} ({grade_tag} • {cfg.difficulty})")
         chosen_inst = _sanitize_text(f"{sub_inst}  [{sub_label}]")
     else:
@@ -776,9 +830,15 @@ def generate_single_page_data(
         clean_topic_name = base_title.split(". ", 1)[-1] if ". " in base_title else base_title
         if single_topic_mode:
             sub_choices = _subformats_for_single_topic(
-                topic, base_kind, grade_tag, cfg.difficulty, custom_topic=cfg.custom_topic, variant_index=variant_index
+                topic,
+                base_kind,
+                grade_tag,
+                cfg.difficulty,
+                custom_topic=cfg.custom_topic,
+                variant_index=variant_index,
+                variant_offset=eff_offset,
             )
-            kind, sub_label, sub_inst = sub_choices[variant_index % len(sub_choices)]
+            kind, sub_label, sub_inst = sub_choices[rot_variant % len(sub_choices)]
             chosen_title = _sanitize_text(f"{clean_topic_name} — {sub_label} ({grade_tag})")
             chosen_inst = _sanitize_text(f"{sub_inst}  •  {cfg.difficulty}")
         else:
@@ -799,7 +859,7 @@ def generate_single_page_data(
     )
 
     if kind == "seq_5_fill2":
-        rows = _row_count_for_grade_and_diff(cfg, grade_tag, default_even=5, default_odd=5, variant_index=variant_index, rng=rng)
+        rows = _row_count_for_grade_and_diff(cfg, grade_tag, default_even=5, default_odd=5, variant_index=rot_variant, rng=rng)
         srcs = pick_unique_sources(rows, rng, pool)
         for i in range(rows):
             item = _build_seq5_item(i + 1, srcs[i], low, high, grade_tag, cfg.difficulty, rng, used_sigs=local_seen)
@@ -815,10 +875,10 @@ def generate_single_page_data(
             grid_shapes = [(2, 3), (3, 3)]
         else:
             grid_shapes = [(2, 2), (2, 3)]
-        rows, cols = grid_shapes[(layout_id + variant_index) % len(grid_shapes)]
+        rows, cols = grid_shapes[(layout_id + rot_variant) % len(grid_shapes)]
         n = rows * cols
         srcs = pick_unique_sources(n, rng, pool)
-        page.extra = {"rows": rows, "cols": cols, "box_flip": bool((layout_id + variant_index) % 2)}
+        page.extra = {"rows": rows, "cols": cols, "box_flip": bool((layout_id + rot_variant) % 2)}
 
         used_counts: set[int] = set()
         for i in range(n):
@@ -835,13 +895,13 @@ def generate_single_page_data(
             page.items.append(item)
 
     elif kind == "compare_sym":
-        rows = _row_count_for_grade_and_diff(cfg, grade_tag, default_even=4, default_odd=4, variant_index=variant_index, rng=rng)
+        rows = _row_count_for_grade_and_diff(cfg, grade_tag, default_even=4, default_odd=4, variant_index=rot_variant, rng=rng)
         srcs = pick_unique_sources(rows * 2, rng, pool)
         for i in range(rows):
             ln, rn = rng.randint(low, high), rng.randint(low, high)
             for _ in range(100):
                 a_t = rng.randint(low, high)
-                b_t = a_t if (i % 3 == 0) else rng.randint(low, high)
+                b_t = a_t if ((i + rot_variant) % 3 == 0) else rng.randint(low, high)
                 sym_t = _cmp_symbol(a_t, b_t)
                 cand = {
                     "idx": i + 1,
@@ -869,7 +929,7 @@ def generate_single_page_data(
             page.items.append(item)
 
     elif kind == "match_num":
-        rows = _row_count_for_grade_and_diff(cfg, grade_tag, default_even=4, default_odd=4, variant_index=variant_index, rng=rng)
+        rows = _row_count_for_grade_and_diff(cfg, grade_tag, default_even=4, default_odd=4, variant_index=rot_variant, rng=rng)
         srcs = pick_unique_sources(rows, rng, pool)
         pool_nums = list(range(low, max(high, low + rows - 1) + 1))
         true_nums = rng.sample(pool_nums, min(rows, len(pool_nums)))
@@ -891,9 +951,9 @@ def generate_single_page_data(
             page.items.append(item)
 
     elif kind in ("pick_max", "pick_min", "prek_more_less"):
-        rows = _row_count_for_grade_and_diff(cfg, grade_tag, default_even=3 if grade_tag == "Pre-K" else 4, default_odd=3 if grade_tag == "Pre-K" else 4, variant_index=variant_index, rng=rng)
+        rows = _row_count_for_grade_and_diff(cfg, grade_tag, default_even=3 if grade_tag == "Pre-K" else 4, default_odd=3 if grade_tag == "Pre-K" else 4, variant_index=rot_variant, rng=rng)
         srcs = pick_unique_sources(rows * 2, rng, pool)
-        ask_max = (kind == "pick_max") or (kind == "prek_more_less" and (variant_index + page_num) % 2 == 0)
+        ask_max = (kind == "pick_max") or (kind == "prek_more_less" and (rot_variant + page_num) % 2 == 0)
         for i in range(rows):
             a, b = low, min(high, low + 1)
             for _ in range(100):
@@ -989,8 +1049,8 @@ def generate_single_page_data(
         srcs = pick_unique_sources(rows * 2, rng, pool)
         for i in range(rows):
             a, b = srcs[2 * i], srcs[2 * i + 1]
-            correct = a if i % 2 == 0 else b
-            choices = [a, b] if i % 2 == 0 else [b, a]
+            correct = a if (i + rot_variant) % 2 == 0 else b
+            choices = [a, b] if (i + rot_variant) % 2 == 0 else [b, a]
             c_idx = choices.index(correct)
             item = {
                 "idx": i + 1,
@@ -1056,12 +1116,12 @@ def generate_single_page_data(
             page.items.append(item)
 
     elif kind == "pattern_abc":
-        rows = _row_count_for_grade_and_diff(cfg, grade_tag, default_even=4, default_odd=4, variant_index=variant_index, rng=rng)
+        rows = _row_count_for_grade_and_diff(cfg, grade_tag, default_even=4, default_odd=4, variant_index=rot_variant, rng=rng)
         srcs = pick_unique_sources(rows * 3, rng, pool)
         labels = ["A", "B", "C"]
         for i in range(rows):
             a, b, c_dist = srcs[3 * i], srcs[3 * i + 1], srcs[3 * i + 2]
-            if i % 2 == 0:
+            if (i + rot_variant) % 2 == 0:
                 seq, correct = [a, b, a, b], a
             else:
                 seq, correct = [a, a, b, b], b
@@ -1191,7 +1251,8 @@ def deduplicate_packet_items(
     categories_map: dict[str, list[Path]],
     rng: random.Random | None = None,
 ) -> list[PageData]:
-    work_rng = rng if rng is not None else random.Random(cfg.seed + 777)
+    eff_offset = int(getattr(cfg, "variant_offset", 0) or 0)
+    work_rng = rng if rng is not None else random.Random(cfg.seed + 777 + eff_offset * 1009)
     pool = get_pool_for_categories(categories_map, cfg.selected_categories)
     packet_seen: set[str] = set()
 
@@ -1226,8 +1287,13 @@ def deduplicate_packet_items(
     return pages
 
 
-def generate_packet_data(cfg: WorksheetConfig, categories_map: dict[str, list[Path]]) -> list[PageData]:
-    rng = random.Random(cfg.seed)
+def generate_packet_data(
+    cfg: WorksheetConfig,
+    categories_map: dict[str, list[Path]],
+    variant_offset: int | None = None,
+) -> list[PageData]:
+    eff_offset = int(variant_offset if variant_offset is not None else getattr(cfg, "variant_offset", 0) or 0)
+    rng = random.Random(int(cfg.seed) + eff_offset * 100003)
     pool = get_pool_for_categories(categories_map, cfg.selected_categories)
     grade_map = get_topics_for_grade(cfg.grade_level)
     valid_grade_keys = list(grade_map.keys())
@@ -1246,41 +1312,46 @@ def generate_packet_data(cfg: WorksheetConfig, categories_map: dict[str, list[Pa
     if single_topic_mode:
         only_t = active_topics[0]
         for idx in range(total_pages):
-            topic_seq.append((only_t, idx))
+            topic_seq.append((only_t, idx + eff_offset))
     elif cfg.topic_order_mode == "Grouped by Topic":
         per_topic = max(1, total_pages // len(active_topics))
         for t in active_topics:
             for v_i in range(per_topic):
-                topic_seq.append((t, v_i))
+                topic_seq.append((t, v_i + eff_offset))
         while len(topic_seq) < total_pages:
             t_next = rng.choice(active_topics)
-            v_next = topic_counts.get(t_next, 0)
+            v_next = topic_counts.get(t_next, 0) + eff_offset
             topic_seq.append((t_next, v_next))
-            topic_counts[t_next] = v_next + 1
+            topic_counts[t_next] = topic_counts.get(t_next, 0) + 1
         topic_seq = topic_seq[:total_pages]
+        if eff_offset and len(topic_seq) > 1:
+            rot_p = eff_offset % len(topic_seq)
+            topic_seq = topic_seq[rot_p:] + topic_seq[:rot_p]
     else:
         for idx in range(total_pages):
-            t_pick = active_topics[idx % len(active_topics)]
-            v_pick = topic_counts.get(t_pick, 0)
+            t_pick = active_topics[(idx + eff_offset) % len(active_topics)]
+            v_pick = topic_counts.get(t_pick, 0) + eff_offset
             topic_seq.append((t_pick, v_pick))
-            topic_counts[t_pick] = v_pick + 1
+            topic_counts[t_pick] = topic_counts.get(t_pick, 0) + 1
         rng.shuffle(topic_seq)
 
     global_seen: set[str] = set()
-    pages = [
-        generate_single_page_data(
+    pages: list[PageData] = []
+    for p_idx in range(total_pages):
+        page_rng = random.Random(int(cfg.seed) + (p_idx + 1) * 7919 + eff_offset * 104729)
+        page_obj = generate_single_page_data(
             p_idx + 1,
             topic_seq[p_idx][0],
             cfg,
             pool,
-            rng,
+            page_rng,
             variant_index=topic_seq[p_idx][1],
             single_topic_mode=single_topic_mode,
             page_seen=set(),
             global_seen=global_seen,
+            variant_offset=eff_offset,
         )
-        for p_idx in range(total_pages)
-    ]
+        pages.append(page_obj)
     return deduplicate_packet_items(pages, cfg, categories_map, rng=rng)
 
 
@@ -1676,6 +1747,7 @@ def draw_answer_box(
     hint: str = "",
     overlay_answer: str | None = None,
     font_size_override: float | None = None,
+    font_name: str = "Helvetica-Bold",
 ):
     c.saveState()
     is_ans = overlay_answer is not None
@@ -1699,7 +1771,7 @@ def draw_answer_box(
             font_sz = font_size_override
         else:
             font_sz = 14.0 if len(ans_text) <= 2 else (10.5 if len(ans_text) <= 6 else 8.0)
-        c.setFont("Helvetica-Bold", font_sz)
+        c.setFont(font_name, font_sz)
         c.drawCentredString(bx + bw / 2.0, by + bh / 2.0 - font_sz * 0.35, ans_text)
     c.restoreState()
 
@@ -1866,6 +1938,7 @@ def render_page_items(
     h: float,
     page: PageData,
     is_answer_overlay: bool = False,
+    font_name: str = "Helvetica-Bold",
 ):
     accent = colors.HexColor(page.accent_hex)
     tint = colors.HexColor(page.tint_hex)
@@ -1896,10 +1969,10 @@ def render_page_items(
             for pos in range(3):
                 sx = start_x + pos * step_w
                 if pos == blank_pos:
-                    draw_answer_box(c, sx, mid_y - box_h / 2.0, box_w, box_h, accent, "", overlay_answer=str(vals3[pos]) if is_answer_overlay else None, font_size_override=18.0)
+                    draw_answer_box(c, sx, mid_y - box_h / 2.0, box_w, box_h, accent, "", overlay_answer=str(vals3[pos]) if is_answer_overlay else None, font_size_override=18.0, font_name=font_name)
                 else:
                     c.setFillColor(colors.HexColor("#0F172A"))
-                    c.setFont("Helvetica-Bold", 22.0)
+                    c.setFont(font_name, 22.0)
                     c.drawCentredString(sx + box_w / 2.0, mid_y - 7.0, str(vals3[pos]))
                 if pos < 2:
                     c.setFillColor(accent)
@@ -1928,11 +2001,11 @@ def render_page_items(
             eq_x = x + 36 + cluster_w
             mid_y = ry + rh / 2.0
             c.setFillColor(colors.HexColor("#0F172A"))
-            c.setFont("Helvetica-Bold", 20.0)
+            c.setFont(font_name, 20.0)
             eq_txt = f"{ln} {op_s} 1 ="
             c.drawString(eq_x, mid_y - 6.0, eq_txt)
-            eq_w = c.stringWidth(eq_txt, "Helvetica-Bold", 20.0)
-            draw_answer_box(c, eq_x + eq_w + 12.0, mid_y - 21.0, 62.0, 42.0, accent, "", overlay_answer=str(item.get("answer", "")) if is_answer_overlay else None, font_size_override=18.0)
+            eq_w = c.stringWidth(eq_txt, font_name, 20.0)
+            draw_answer_box(c, eq_x + eq_w + 12.0, mid_y - 21.0, 62.0, 42.0, accent, "", overlay_answer=str(item.get("answer", "")) if is_answer_overlay else None, font_size_override=18.0, font_name=font_name)
             c.restoreState()
 
     elif kind == "prek_ab_copy":
@@ -1971,7 +2044,7 @@ def render_page_items(
                 c.setLineWidth(2.2 if is_right else 1.2)
                 c.roundRect(cx, cy, ch_w, ch_h, radius=6, stroke=1, fill=1)
                 c.setFillColor(colors.HexColor("#DC2626") if is_right else accent)
-                c.setFont("Helvetica-Bold", 9.0)
+                c.setFont(font_name, 9.0)
                 c.drawString(cx + 4, cy + ch_h - 11, ["A", "B"][c_i])
                 draw_animal_image(c, c_src, cx + 4, cy + 4, max(12.0, ch_w - 8), max(14.0, ch_h - 15), max_dim=min(ch_w - 8, ch_h - 15, 50.0))
             c.restoreState()
@@ -2010,11 +2083,11 @@ def render_page_items(
                 sx = start_x + pos * (box_w + slot_gap)
                 val_str = str(seq_vals[pos])
                 if pos in blanks:
-                    draw_answer_box(c, sx, mid_y - box_h / 2.0, box_w, box_h, accent, "", overlay_answer=val_str if is_answer_overlay else None, font_size_override=15.0 if box_w >= 46.0 else 12.5)
+                    draw_answer_box(c, sx, mid_y - box_h / 2.0, box_w, box_h, accent, "", overlay_answer=val_str if is_answer_overlay else None, font_size_override=15.0 if box_w >= 46.0 else 12.5, font_name=font_name)
                 else:
                     c.setFillColor(colors.HexColor("#0F172A"))
                     f_sz = 18.0 if len(val_str) <= 2 else 14.5
-                    c.setFont("Helvetica-Bold", f_sz)
+                    c.setFont(font_name, f_sz)
                     c.drawCentredString(sx + box_w / 2.0, mid_y - f_sz * 0.34, val_str)
 
                 if pos < 4:
@@ -2050,12 +2123,12 @@ def render_page_items(
             ans_reserve = bh + 12.0
             if box_flip and (idx % 2 == 1):
                 by = cy + ch - bh - 16.0
-                draw_answer_box(c, bx, by, bw, bh, accent, "Answer", overlay_answer=item["answer"] if is_answer_overlay else None)
+                draw_answer_box(c, bx, by, bw, bh, accent, "Answer", overlay_answer=item["answer"] if is_answer_overlay else None, font_name=font_name)
                 img_top = by - 5.0
                 img_bot = cy + 5.0
             else:
                 by = cy + 5.0
-                draw_answer_box(c, bx, by, bw, bh, accent, "Answer", overlay_answer=item["answer"] if is_answer_overlay else None)
+                draw_answer_box(c, bx, by, bw, bh, accent, "Answer", overlay_answer=item["answer"] if is_answer_overlay else None, font_name=font_name)
                 img_top = cy + ch - 16.0
                 img_bot = cy + 5.0 + ans_reserve
 
@@ -2081,7 +2154,7 @@ def render_page_items(
             ln = int(item.get("left_n", 1))
             rn = int(item.get("right_n", 1))
             ans_sym = _cmp_symbol(ln, rn)
-            draw_answer_box(c, mid_x, mid_y, box_sz, box_sz, accent, "> / < / =", overlay_answer=ans_sym if is_answer_overlay else None)
+            draw_answer_box(c, mid_x, mid_y, box_sz, box_sz, accent, "> / < / =", overlay_answer=ans_sym if is_answer_overlay else None, font_name=font_name)
 
             left_x = x + 8
             left_w = max(24.0, (mid_x - 8) - left_x)
@@ -2117,7 +2190,7 @@ def render_page_items(
             c.setFillColor(tint)
             c.roundRect(rx, ny, right_w, num_box_h, radius=8, stroke=1, fill=1)
             c.setFillColor(accent)
-            c.setFont("Helvetica-Bold", 20)
+            c.setFont(font_name, 20)
             c.drawCentredString(rx + right_w / 2.0, ny + num_box_h / 2.0 - 7, str(right_nums[idx]))
 
             left_dot_x = x + left_w + 13
@@ -2160,7 +2233,7 @@ def render_page_items(
             ans_bh = min(26.0, max(18.0, img_h * 0.42))
             ans_bx = x + w - ans_bw - 10.0
             ans_by = img_bot + (img_h - ans_bh) / 2.0
-            draw_answer_box(c, ans_bx, ans_by, ans_bw, ans_bh, accent, "Answer", overlay_answer=item["answer"] if is_answer_overlay else None)
+            draw_answer_box(c, ans_bx, ans_by, ans_bw, ans_bh, accent, "Answer", overlay_answer=item["answer"] if is_answer_overlay else None, font_name=font_name)
 
             groups_w = max(44.0, (ans_bx - 14.0) - (x + 10.0))
             half_w = max(18.0, (groups_w - 14.0) / 2.0)
@@ -2212,18 +2285,18 @@ def render_page_items(
             box_w = 60.0
             box_h = min(38.0, max(28.0, ch * 0.50))
 
-            eq_w = c.stringWidth(eq_str, "Helvetica-Bold", num_font_sz)
+            eq_w = c.stringWidth(eq_str, font_name, num_font_sz)
             total_w = eq_w + 10.0 + box_w
             start_x = cx + max(24.0, (cw - total_w) / 2.0 + 8.0)
             mid_y = cy + ch / 2.0 - 2.0
 
             c.setFillColor(colors.HexColor("#0F172A"))
-            c.setFont("Helvetica-Bold", num_font_sz)
+            c.setFont(font_name, num_font_sz)
             c.drawString(start_x, mid_y - num_font_sz * 0.34, eq_str)
 
             bx = start_x + eq_w + 10.0
             by = mid_y - box_h / 2.0
-            draw_answer_box(c, bx, by, box_w, box_h, accent, "", overlay_answer=ans_str if is_answer_overlay else None, font_size_override=16.5)
+            draw_answer_box(c, bx, by, box_w, box_h, accent, "", overlay_answer=ans_str if is_answer_overlay else None, font_size_override=16.5, font_name=font_name)
             c.restoreState()
 
     elif kind == "pattern_abc":
@@ -2269,7 +2342,7 @@ def render_page_items(
                 c.setLineWidth(2.2 if is_right else 1.1)
                 c.roundRect(cx, cy, ch_w, ch_h, radius=5, stroke=1, fill=1)
                 c.setFillColor(colors.HexColor("#DC2626") if is_right else accent)
-                c.setFont("Helvetica-Bold", 8.0)
+                c.setFont(font_name, 8.0)
                 c.drawString(cx + 3, cy + ch_h - 10, labels[c_idx])
                 draw_animal_image(c, c_src, cx + 3, cy + 3, max(10.0, ch_w - 6), max(12.0, ch_h - 13), max_dim=min(ch_w - 6, ch_h - 13, 46.0))
             c.restoreState()
@@ -2309,7 +2382,7 @@ def render_page_items(
             avail_w = max(50.0, avail_end - avail_start)
 
             total_tok_w = sum(
-                (c.stringWidth(_sanitize_text(t_val), "Helvetica-Bold", txt_font_sz) + 7.0)
+                (c.stringWidth(_sanitize_text(t_val), font_name, txt_font_sz) + 7.0)
                 if t_type == "txt"
                 else (box_w + 7.0)
                 for t_type, t_val in tokens
@@ -2318,7 +2391,7 @@ def render_page_items(
                 txt_font_sz = 14.5
                 box_w = 44.0
                 total_tok_w = sum(
-                    (c.stringWidth(_sanitize_text(t_val), "Helvetica-Bold", txt_font_sz) + 5.0)
+                    (c.stringWidth(_sanitize_text(t_val), font_name, txt_font_sz) + 5.0)
                     if t_type == "txt"
                     else (box_w + 5.0)
                     for t_type, t_val in tokens
@@ -2331,12 +2404,12 @@ def render_page_items(
                 if t_type == "txt":
                     clean_t = _sanitize_text(t_val)
                     c.setFillColor(colors.HexColor("#0F172A"))
-                    c.setFont("Helvetica-Bold", txt_font_sz)
+                    c.setFont(font_name, txt_font_sz)
                     c.drawString(cur_x, mid_y - txt_font_sz * 0.34, clean_t)
-                    cur_x += c.stringWidth(clean_t, "Helvetica-Bold", txt_font_sz) + 6.0
+                    cur_x += c.stringWidth(clean_t, font_name, txt_font_sz) + 6.0
                 else:
                     by = mid_y - box_h / 2.0
-                    draw_answer_box(c, cur_x, by, box_w, box_h, accent, "", overlay_answer=ans_str if is_answer_overlay else None, font_size_override=15.5)
+                    draw_answer_box(c, cur_x, by, box_w, box_h, accent, "", overlay_answer=ans_str if is_answer_overlay else None, font_size_override=15.5, font_name=font_name)
                     cur_x += box_w + 6.0
 
             c.restoreState()
@@ -2364,13 +2437,13 @@ def render_pdf_from_pages(
 
     for p in selected_pages:
         mx, b_top, cw, bh = draw_page_chrome(c, font_name, page_w, page_h, p, total_count, cfg, is_answer_overlay=False)
-        render_page_items(c, mx, b_top, cw, bh, p, is_answer_overlay=False)
+        render_page_items(c, mx, b_top, cw, bh, p, is_answer_overlay=False, font_name=font_name)
         c.showPage()
 
     if include_answer_key and allowed is None:
         for p in selected_pages:
             mx, b_top, cw, bh = draw_page_chrome(c, font_name, page_w, page_h, p, total_count, cfg, is_answer_overlay=True)
-            render_page_items(c, mx, b_top, cw, bh, p, is_answer_overlay=True)
+            render_page_items(c, mx, b_top, cw, bh, p, is_answer_overlay=True, font_name=font_name)
             c.showPage()
 
     c.save()
@@ -2493,6 +2566,7 @@ def render_square_cover_png(
 ) -> bytes:
     bg_top = getattr(cover_plan, "bg_top_rgb", None) or (228, 247, 255)
     bg_bot = getattr(cover_plan, "bg_bot_rgb", None) or (208, 239, 255)
+    fc = getattr(cfg, "font_choice", "Auto (Default)") or "Auto (Default)"
 
     cover = _make_vertical_gradient_fast(size_px, bg_top, bg_bot)
     draw = ImageDraw.Draw(cover)
@@ -2512,8 +2586,8 @@ def render_square_cover_png(
     else:
         top_left_txt, top_right_txt = raw_head, "PACK"
 
-    font_big_title = _fit_font_to_width(top_left_txt, max_width=680, start_size=118, bold=True)
-    font_right_title = _fit_font_to_width(top_right_txt, max_width=430, start_size=118, bold=True)
+    font_big_title = _fit_font_to_width(top_left_txt, max_width=680, start_size=118, bold=True, font_choice=fc)
+    font_right_title = _fit_font_to_width(top_right_txt, max_width=430, start_size=118, bold=True, font_choice=fc)
     draw.text((47, 30), top_left_txt, font=font_big_title, fill=(20, 83, 45))
     draw.text((740, 40), top_right_txt, font=font_right_title, fill=(20, 83, 45))
     _draw_outlined_text(draw, (42, 24), top_left_txt, font_big_title, (22, 163, 74), (255, 255, 255), width=6)
@@ -2522,8 +2596,8 @@ def render_square_cover_png(
     _draw_starburst_polygon(draw, cx=1050, cy=215, outer_r=118, inner_r=86, points=14, fill=(138, 226, 232), outline=(45, 130, 148), width=4)
     badge_txt = _sanitize_text(getattr(cover_plan, "badge_text", "") or "NO PREP").strip()
     b_words = badge_txt.split()
-    f_badge_1 = _fit_font_to_width(b_words[0] if b_words else "NO", max_width=135, start_size=40, bold=True)
-    f_badge_2 = _fit_font_to_width(" ".join(b_words[1:]) if len(b_words) > 1 else "PREP", max_width=135, start_size=40, bold=True)
+    f_badge_1 = _fit_font_to_width(b_words[0] if b_words else "NO", max_width=135, start_size=40, bold=True, font_choice=fc)
+    f_badge_2 = _fit_font_to_width(" ".join(b_words[1:]) if len(b_words) > 1 else "PREP", max_width=135, start_size=40, bold=True, font_choice=fc)
     w1 = f_badge_1.getbbox(b_words[0] if b_words else "NO")[2]
     w2 = f_badge_2.getbbox(" ".join(b_words[1:]) if len(b_words) > 1 else "PREP")[2]
     draw.text((1050 - w1 // 2, 174), b_words[0] if b_words else "NO", fill=(22, 78, 99), font=f_badge_1)
@@ -2553,8 +2627,8 @@ def render_square_cover_png(
 
     _draw_starburst_polygon(draw, cx=845, cy=935, outer_r=112, inner_r=82, points=14, fill=(134, 239, 172), outline=(22, 163, 74), width=4)
     pg_num_str = str(len(pages))
-    f_pg_big = _fit_font_to_width(pg_num_str, max_width=130, start_size=52, bold=True)
-    f_pg_sub = _load_pil_font(20, bold=True)
+    f_pg_big = _fit_font_to_width(pg_num_str, max_width=130, start_size=52, bold=True, font_choice=fc)
+    f_pg_sub = _load_pil_font(20, bold=True, font_choice=fc)
     wn = f_pg_big.getbbox(pg_num_str)[2]
     draw.text((845 - wn // 2, 886), pg_num_str, fill=(21, 128, 61), font=f_pg_big)
     draw.text((845 - 50, 938), "PRINTABLE", fill=(21, 128, 61), font=f_pg_sub)
@@ -2564,13 +2638,13 @@ def render_square_cover_png(
 
     brand_box = [42, 1085, 825, 1168]
     draw.rounded_rectangle(brand_box, radius=24, fill=(254, 249, 195), outline=(202, 138, 4), width=5)
-    f_brand = _fit_font_to_width("Happy paws learning", max_width=730, start_size=70, bold=True)
+    f_brand = _fit_font_to_width("Happy paws learning", max_width=730, start_size=70, bold=True, font_choice=fc)
     draw.text((72, 1098), "Happy paws learning", font=f_brand, fill=(20, 83, 45))
     _draw_outlined_text(draw, (68, 1094), "Happy paws learning", f_brand, (22, 163, 74), (255, 255, 255), width=4)
 
     mini_tag = [845, 1106, 1162, 1158]
     draw.rounded_rectangle(mini_tag, radius=14, fill=(254, 240, 138), outline=(180, 83, 9), width=3)
-    f_mini = _load_pil_font(18, bold=True)
+    f_mini = _load_pil_font(18, bold=True, font_choice=fc)
     draw.text((860, 1121), "HAPPY PAWS LEARNING", fill=(120, 53, 15), font=f_mini)
 
     _ = _collect_real_worksheet_images(pages, categories_map, cfg)
