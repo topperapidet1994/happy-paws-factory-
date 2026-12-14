@@ -529,7 +529,7 @@ def _subformats_for_single_topic(
     variant_offset: int = 0,
 ) -> list[tuple[str, str, str]]:
     eff_offset = int(variant_offset or 0)
-    rot_idx = (int(variant_index or 0) + eff_offset)
+    rot_idx = int(variant_index or 0) + eff_offset
     if topic_key == "CUSTOM_TOPIC" and custom_topic.strip():
         specs = _resolve_custom_topic_subkinds(custom_topic, grade_tag)
     else:
@@ -798,6 +798,7 @@ def generate_single_page_data(
     accent, tint = PALETTES[(rng.randrange(len(PALETTES)) + eff_offset) % len(PALETTES)]
     badge = pick_unique_sources(1, rng, pool)[0]
     layout_id = rng.randint(0, 9999) + eff_offset * 37
+    set_badge = f" • Set #{eff_offset + 1}" if eff_offset > 0 else ""
     local_seen: set[str] = page_seen if page_seen is not None else set()
     all_seen: set[str] = global_seen if global_seen is not None else set()
 
@@ -820,7 +821,7 @@ def generate_single_page_data(
             variant_offset=eff_offset,
         )
         kind, sub_label, sub_inst = sub_choices[rot_variant % len(sub_choices)]
-        chosen_title = _sanitize_text(f"{clean_custom} ({grade_tag} • {cfg.difficulty})")
+        chosen_title = _sanitize_text(f"{clean_custom} ({grade_tag} • {cfg.difficulty}){set_badge}")
         chosen_inst = _sanitize_text(f"{sub_inst}  [{sub_label}]")
     else:
         base_title, base_inst, base_kind = TOPICS.get(
@@ -839,11 +840,11 @@ def generate_single_page_data(
                 variant_offset=eff_offset,
             )
             kind, sub_label, sub_inst = sub_choices[rot_variant % len(sub_choices)]
-            chosen_title = _sanitize_text(f"{clean_topic_name} — {sub_label} ({grade_tag})")
+            chosen_title = _sanitize_text(f"{clean_topic_name} — {sub_label} ({grade_tag}){set_badge}")
             chosen_inst = _sanitize_text(f"{sub_inst}  •  {cfg.difficulty}")
         else:
             kind = base_kind
-            chosen_title = _sanitize_text(f"{clean_topic_name} ({grade_tag})")
+            chosen_title = _sanitize_text(f"{clean_topic_name} ({grade_tag}){set_badge}")
             chosen_inst = _sanitize_text(f"{base_inst}  •  {cfg.difficulty}")
 
     page = PageData(
@@ -2564,6 +2565,7 @@ def render_square_cover_png(
     size_px: int = 1200,
     cover_plan=None,
 ) -> bytes:
+    eff_offset = int(getattr(cfg, "variant_offset", 0) or 0)
     bg_top = getattr(cover_plan, "bg_top_rgb", None) or (228, 247, 255)
     bg_bot = getattr(cover_plan, "bg_bot_rgb", None) or (208, 239, 255)
     fc = getattr(cfg, "font_choice", "Auto (Default)") or "Auto (Default)"
@@ -2605,14 +2607,16 @@ def render_square_cover_png(
 
     ws_only_count = len(pages)
     avail_ws_pngs = worksheet_png_pages[:ws_only_count] if ws_only_count > 0 else worksheet_png_pages
+    n_avail = len(avail_ws_pngs)
     card_specs = [
         (0, -10.0, 225, 430, (370, 470)),
         (1, 8.0, 565, 420, (370, 470)),
-        (2 if len(avail_ws_pngs) > 2 else 0, -6.0, 210, 815, (350, 445)),
-        (3 if len(avail_ws_pngs) > 3 else 1, 5.0, 560, 775, (370, 470)),
+        (2, -6.0, 210, 815, (350, 445)),
+        (3, 5.0, 560, 775, (370, 470)),
     ]
-    for p_idx, angle_deg, px_c, py_c, (max_w, max_h) in card_specs:
-        if p_idx < len(avail_ws_pngs):
+    for slot_i, (base_i, angle_deg, px_c, py_c, (max_w, max_h)) in enumerate(card_specs):
+        if n_avail > 0:
+            p_idx = (base_i + eff_offset + slot_i) % n_avail
             try:
                 pg_img = Image.open(io.BytesIO(avail_ws_pngs[p_idx])).convert("RGBA")
                 pg_img.thumbnail((max_w, max_h), Image.Resampling.BILINEAR)
