@@ -30,170 +30,171 @@ GRADE_LEVELS = {
 
 
 def _build_30_topics_for_grade(grade_tag: str) -> dict[str, tuple[str, str, str]]:
+    """หัวข้อคณิตศาสตร์อ้างอิงตามหลักสูตรประถมฝั่งอเมริกา (US Common Core & Elementary Standards)"""
     if grade_tag == "Pre-K":
         specs = [
-            ("Count Objects 1–5", "Count the pictures in each box and write the number.", "count_box"),
-            ("Match Pictures to Numbers", "Count the pictures on the left and draw a line to the matching number.", "match_num"),
-            ("Compare Group Sizes", "Compare Left and Right picture groups and write > or <.", "compare_sym"),
-            ("Find the Bigger Group", "Count both groups and write the larger number.", "pick_max"),
-            ("Find the Smaller Group", "Count both groups and write the smaller number.", "pick_min"),
-            ("AB Picture Patterns", "Look at the AB pattern and circle A, B, or C for what comes next.", "pattern_abc"),
-            ("ABB Picture Patterns", "Look at the ABB pattern and circle A, B, or C for what comes next.", "pattern_abc"),
-            ("AAB Picture Patterns", "Look at the AAB pattern and circle A, B, or C for what comes next.", "pattern_abc"),
-            ("Add Within 5", "Solve each addition problem and write the sum in the box.", "add_row"),
-            ("Take Away Within 5", "Solve each subtraction problem and write the answer in the box.", "sub_row"),
-            ("One More Object", "Add 1 to the starting number and write the answer in the box.", "step_one_more"),
-            ("One Less Object", "Subtract 1 from the starting number and write the answer in the box.", "step_one_less"),
-            ("Same Number Pairs", "Compare both sides and write = when equal or > / <.", "compare_sym"),
-            ("Count & Add 1 More", "Add 1 to the number and write the answer in the box.", "step_one_more"),
-            ("Count & Take 1 Away", "Subtract 1 from the number and write the answer in the box.", "step_one_less"),
-            ("Picture Value Key (1–3)", "Use the picture values at the top to solve each box.", "value_grid"),
-            ("Missing Number Before", "Write the number that comes right before in the box.", "missing_before"),
-            ("Missing Number After", "Write the number that comes right after in the box.", "missing_after"),
-            ("Shape & Picture Pairs", "Match each picture group on the left to its matching set on the right.", "match_pair"),
-            ("Sort More vs. Less", "Compare Left and Right sets and write > or <.", "compare_sym"),
-            ("Count & Circle Next", "Follow the repeating picture order and circle A, B, or C.", "pattern_abc"),
-            ("Put Together Sets", "Add the numbers and write the total in the box.", "add_row"),
-            ("Left Over Objects", "Subtract the second number from the first and write what remains.", "sub_row"),
-            ("Double the Small Group", "Add the number to itself and write the total.", "double_add"),
-            ("Compare Small Groups", "Compare Left and Right groups and write >, <, or =.", "compare_sym"),
-            ("Complete the Sequence", "Look at the pattern and circle the picture choice (A, B, or C).", "pattern_abc"),
-            ("Count by 1s Grid", "Count the pictures in each grid box and write the count.", "count_box"),
-            ("Match Quantities", "Draw a line from each left picture set to its matching number.", "match_num"),
-            ("Easy Sum Boxes", "Add the numbers and write the sum in the box.", "add_row"),
-            ("Mixed Pre-K Number Check", "Count the pictures in each box and write the number.", "count_box"),
+            ("Know Number Names & Count (1–5)", "Count the objects in each box and write the number.", "count_box"),
+            ("Match Quantities to Numerals (1–5)", "Count objects on the left and match to the number on the right.", "match_num"),
+            ("Compare Groups: Greater / Less / Equal", "Compare left and right groups and write >, <, or =.", "compare_sym"),
+            ("Identify Group With More Objects", "Count both sets and write the greater number.", "pick_max"),
+            ("Identify Group With Fewer Objects", "Count both sets and write the smaller number.", "pick_min"),
+            ("Duplicate & Extend AB Patterns", "Look at the AB pattern and circle A, B, or C for what comes next.", "pattern_abc"),
+            ("Extend ABB Picture Patterns", "Look at the ABB pattern and circle A, B, or C for what comes next.", "pattern_abc"),
+            ("Extend AAB Picture Patterns", "Look at the AAB pattern and circle A, B, or C for what comes next.", "pattern_abc"),
+            ("Put Together Within 5 (+)", "Add the two numbers and write the sum in the box.", "add_row"),
+            ("Take Apart Within 5 (-)", "Subtract the second number from the first and write what remains.", "sub_row"),
+            ("One More Object (Counting On +1)", "Add 1 to the starting number and write the answer.", "step_one_more"),
+            ("One Less Object (Counting Back -1)", "Subtract 1 from the starting number and write the answer.", "step_one_less"),
+            ("Equal Sets Check (=, >, <)", "Compare both sides and write >, <, or =.", "compare_sym"),
+            ("Count Forward by 1s", "Add 1 to each number and write the next number.", "step_one_more"),
+            ("Count Backward by 1s", "Subtract 1 from each number and write the previous number.", "step_one_less"),
+            ("Picture Value Key (1–3)", "Use the picture value key at the top to solve each box.", "value_grid"),
+            ("Number Before (1–5)", "Write the number that comes right before in the box.", "missing_before"),
+            ("Number After (1–5)", "Write the number that comes right after in the box.", "missing_after"),
+            ("Matching Sets (One-to-One)", "Draw a line from each set on the left to its matching set on the right.", "match_pair"),
+            ("Compare Set Sizes (>, <, =)", "Compare left and right sets and write >, <, or =.", "compare_sym"),
+            ("Pattern Choice (A, B, C)", "Follow the picture pattern and circle A, B, or C.", "pattern_abc"),
+            ("Compose Numbers to 5", "Add the numbers and write the total in the box.", "add_row"),
+            ("Decompose Numbers Within 5", "Subtract to find how many are left.", "sub_row"),
+            ("Doubles Within 5", "Add the number to itself and write the sum.", "double_add"),
+            ("More or Less Comparison", "Compare left and right groups and write >, <, or =.", "compare_sym"),
+            ("Next Picture in Pattern", "Circle A, B, or C for the next picture in the sequence.", "pattern_abc"),
+            ("Counting Grid (1–5)", "Count the objects in each grid box and write the count.", "count_box"),
+            ("Connect Sets to Numbers", "Draw a line from each picture set to its matching number.", "match_num"),
+            ("Simple Addition Within 5", "Add the numbers and write the sum in the box.", "add_row"),
+            ("Pre-K Counting & Cardinality Review", "Count the objects in each box and write the number.", "count_box"),
         ]
     elif grade_tag == "Kindergarten":
         specs = [
-            ("Counting & Cardinality (1–10)", "Count the pictures in each box and write the number.", "count_box"),
-            ("Comparing Groups (>, <, =)", "Count both sides and write >, <, or = in the middle box.", "compare_sym"),
-            ("Match Pictures to Numbers", "Count the pictures on the left and draw a line to the matching number.", "match_num"),
-            ("Greater Number Box", "Count both groups and write the greater number.", "pick_max"),
-            ("Less Number Box", "Count both groups and write the smaller number.", "pick_min"),
-            ("Addition to 10", "Solve each addition problem and write the sum in the box.", "add_row"),
-            ("Subtraction from 10", "Solve each subtraction problem and write the answer in the box.", "sub_row"),
-            ("Picture Patterns (A, B, C)", "Look at the pattern and circle the picture choice (A, B, or C) that comes next.", "pattern_abc"),
-            ("Picture Value Grid", "Use the picture values at the top to solve each box.", "value_grid"),
-            ("Make 5 / Make 10 Sums", "Add the numbers and write the sum in the box.", "add_row"),
-            ("Take Apart Within 10", "Subtract the second number from the first and write what is left.", "sub_row"),
-            ("Number After Check", "Write the number that comes right after in the box.", "missing_after"),
-            ("Number Before Check", "Write the number that comes right before in the box.", "missing_before"),
-            ("Count & Compare Sets", "Compare Left and Right groups and write >, <, or =.", "compare_sym"),
-            ("Simple Addition Within 10", "Add the two numbers and write the sum in the box.", "num_step_add"),
-            ("Simple Subtraction Within 10", "Subtract the second number from the first and write the answer in the box.", "num_step_sub"),
-            ("Doubles Within 10", "Add the number to itself and write the sum in the box.", "double_add"),
-            ("1 More Than Number", "Add 1 to the number and write the answer in the box.", "step_one_more"),
-            ("1 Less Than Number", "Subtract 1 from the number and write the answer in the box.", "step_one_less"),
-            ("Matching Sets to Digits", "Draw a line from each group on the left to its matching number.", "match_num"),
+            ("Counting & Cardinality to 10 (K.CC.B)", "Count the objects in each box and write the number.", "count_box"),
+            ("Compare Numbers & Groups (K.CC.C.7)", "Count both sides and write >, <, or = in the middle box.", "compare_sym"),
+            ("Match Sets to Numbers to 10 (K.CC.B.4)", "Count the objects on the left and match to the number.", "match_num"),
+            ("Greater Number Comparison (K.CC.C.6)", "Count both groups and write the greater number.", "pick_max"),
+            ("Less Number Comparison (K.CC.C.6)", "Count both groups and write the smaller number.", "pick_min"),
+            ("Add Within 10 (K.OA.A.2)", "Solve each addition problem and write the sum in the box.", "add_row"),
+            ("Subtract Within 10 (K.OA.A.2)", "Solve each subtraction problem and write the answer in the box.", "sub_row"),
+            ("Repeating Patterns (A, B, C)", "Look at the pattern and circle A, B, or C for what comes next.", "pattern_abc"),
+            ("Picture Value Key", "Use the picture value key at the top to solve each box.", "value_grid"),
+            ("Make 10 Number Bonds (K.OA.A.4)", "Add the numbers and write the sum in the box.", "add_row"),
+            ("Take Apart Within 10 (K.OA.A.3)", "Subtract the second number from the first and write what remains.", "sub_row"),
+            ("Count On: Number After (K.CC.A.2)", "Write the number that comes right after in the box.", "missing_after"),
+            ("Number Before Check (K.CC.A.2)", "Write the number that comes right before in the box.", "missing_before"),
+            ("Compare Quantities (>, <, =)", "Compare left and right groups and write >, <, or =.", "compare_sym"),
+            ("Fluently Add Within 10 (K.OA.A.5)", "Add the two numbers and write the sum in the box.", "num_step_add"),
+            ("Fluently Subtract Within 10 (K.OA.A.5)", "Subtract the second number from the first and write the answer.", "num_step_sub"),
+            ("Doubles Facts to 10", "Add the number to itself and write the sum in the box.", "double_add"),
+            ("One More Than a Number (K.CC.C.6)", "Add 1 to the number and write the answer in the box.", "step_one_more"),
+            ("One Less Than a Number (K.CC.C.6)", "Subtract 1 from the number and write the answer in the box.", "step_one_less"),
+            ("Match Quantities to Digits", "Draw a line from each group on the left to its matching number.", "match_num"),
             ("Which Group Has More?", "Count both groups and write the greater number.", "pick_max"),
             ("Which Group Has Fewer?", "Count both groups and write the smaller number.", "pick_min"),
-            ("Repeating Visual Patterns", "Follow the pattern and circle A, B, or C for the next picture.", "pattern_abc"),
-            ("Picture Value Sums & Diffs", "Use the picture values at the top to solve each box.", "value_grid"),
-            ("Plus 1 / Plus 2 Facts", "Add the numbers and write the sum in the box.", "add_row"),
-            ("Minus 1 / Minus 2 Facts", "Subtract the second number from the first and write what is left.", "sub_row"),
-            ("Equal or Not Equal", "Compare both sides and write >, <, or =.", "compare_sym"),
-            ("Find Missing Number (+)", "Write the missing number in the box to complete the addition.", "missing_add_part"),
-            ("Find Missing Number (-)", "Write the missing number in the box to complete the subtraction.", "missing_sub_part"),
-            ("Kindergarten Math Review", "Count the pictures in each box and write the number.", "count_box"),
+            ("Identify Next in Pattern", "Follow the pattern and circle A, B, or C.", "pattern_abc"),
+            ("Picture Value Sums & Differences", "Use the picture values at the top to solve each box.", "value_grid"),
+            ("Addition Facts Within 10", "Add the numbers and write the sum in the box.", "add_row"),
+            ("Subtraction Facts Within 10", "Subtract the second number from the first and write what is left.", "sub_row"),
+            ("Compare Two Quantities", "Compare both sides and write >, <, or =.", "compare_sym"),
+            ("Missing Addend Within 10", "Write the missing number in the box to complete the sum.", "missing_add_part"),
+            ("Missing Subtrahend Within 10", "Write the missing number in the box to complete the subtraction.", "missing_sub_part"),
+            ("Kindergarten CCSS Math Review", "Count the objects in each box and write the number.", "count_box"),
         ]
     elif grade_tag == "Grade 1":
         specs = [
-            ("Counting to 15 & Beyond", "Count the pictures in each box and write the number.", "count_box"),
-            ("Compare Numbers (>, <, =)", "Count both sides and write >, <, or = in the middle box.", "compare_sym"),
-            ("Match Sets to Numbers", "Count the pictures on the left and draw a line to the matching number.", "match_num"),
-            ("Greater Value Selection", "Count both sides and write the greater number.", "pick_max"),
-            ("Less Value Selection", "Count both sides and write the smaller number.", "pick_min"),
-            ("Addition Within 15", "Solve each addition problem and write the sum in the box.", "add_row"),
-            ("Subtraction Within 15", "Solve each subtraction problem and write the answer in the box.", "sub_row"),
-            ("Picture Pattern Choices", "Look at the pattern and circle the picture choice (A, B, or C) that comes next.", "pattern_abc"),
-            ("Picture Value Grid", "Use the picture values at the top to solve each box.", "value_grid"),
-            ("Missing Addend", "Write the missing number in the box needed to complete the sum.", "missing_add_part"),
-            ("Missing Subtrahend", "Write the missing number in the box subtracted to get the result.", "missing_sub_part"),
-            ("Doubles & Near Doubles", "Add the number to itself and write the sum.", "double_add"),
-            ("Add 3 Numbers", "Add the three numbers together and write the total in the box.", "triple_add"),
-            ("Number Before", "Write the number that comes right before in the box.", "missing_before"),
-            ("Number After", "Write the number that comes right after in the box.", "missing_after"),
-            ("Compare Sums vs. Counts", "Compare both sides and write >, <, or =.", "compare_sym"),
-            ("Take Away & Compare", "Subtract the second number from the first and write what is left.", "sub_row"),
-            ("Skip Count by 2s", "Count by 2s and write the missing number in the box.", "skip_count_2"),
-            ("Even or Odd Check", "Write EVEN or ODD in the box for each number.", "even_odd"),
+            ("Count & Read to 120 / Sets to 15 (1.NBT.A.1)", "Count the objects in each box and write the number.", "count_box"),
+            ("Compare Two-Digit / Set Values (1.NBT.B.3)", "Compare both sides and write >, <, or = in the middle box.", "compare_sym"),
+            ("Match Groups to Numbers", "Count the objects on the left and match to the number.", "match_num"),
+            ("Greater Number Comparison", "Count both sides and write the greater number.", "pick_max"),
+            ("Less Number Comparison", "Count both sides and write the smaller number.", "pick_min"),
+            ("Add Within 20 (1.OA.C.6)", "Solve each addition problem and write the sum in the box.", "add_row"),
+            ("Subtract Within 20 (1.OA.C.6)", "Solve each subtraction problem and write the answer in the box.", "sub_row"),
+            ("Repeating & Growing Patterns", "Look at the pattern and circle A, B, or C for what comes next.", "pattern_abc"),
+            ("Picture Value Equations", "Use the picture values at the top to solve each box.", "value_grid"),
+            ("Missing Addend Problems (1.OA.B.4)", "Write the missing addend in the box to complete the equation.", "missing_add_part"),
+            ("Missing Subtrahend Problems", "Write the missing number in the box to complete the subtraction.", "missing_sub_part"),
+            ("Doubles & Near Doubles (1.OA.C.6)", "Add the number to itself and write the sum.", "double_add"),
+            ("Add Three Whole Numbers (1.OA.A.2)", "Add the three numbers together and write the total in the box.", "triple_add"),
+            ("Number Before (1.NBT.A.1)", "Write the number that comes right before in the box.", "missing_before"),
+            ("Number After (1.NBT.A.1)", "Write the number that comes right after in the box.", "missing_after"),
+            ("Compare Quantities (>, <, =)", "Compare both sides and write >, <, or =.", "compare_sym"),
+            ("Subtract to Compare (1.OA.A.1)", "Subtract the second number from the first and write what is left.", "sub_row"),
+            ("Skip Count by 2s", "Count by 2s and write the next number in the box.", "skip_count_2"),
+            ("Even or Odd Numbers", "Write EVEN or ODD in the box for each number.", "even_odd"),
             ("Fact Family Addition", "Add the numbers and write the sum in the box.", "add_row"),
             ("Fact Family Subtraction", "Subtract the second number from the first and write what is left.", "sub_row"),
             ("Greater Number Challenge", "Count both groups and write the greater number.", "pick_max"),
             ("Smaller Number Challenge", "Count both groups and write the smaller number.", "pick_min"),
             ("Pattern Completion (A/B/C)", "Follow the visual pattern and circle A, B, or C.", "pattern_abc"),
-            ("Picture Value Equations", "Use the picture values at the top to solve each box.", "value_grid"),
-            ("Add Within 15 Grid", "Add the numbers and write the sum in the box.", "add_row"),
-            ("Subtract Within 15 Grid", "Subtract the second number from the first and write what is left.", "sub_row"),
-            ("Match Quantities to Values", "Draw a line from each group on the left to its matching number.", "match_num"),
-            ("Addition Facts Within 15", "Add the two numbers and write the sum in the box.", "num_step_add"),
-            ("Grade 1 Math Mixed Practice", "Count the pictures in each box and write the number.", "count_box"),
+            ("Picture Value Grid", "Use the picture values at the top to solve each box.", "value_grid"),
+            ("Addition Practice Within 20", "Add the numbers and write the sum in the box.", "add_row"),
+            ("Subtraction Practice Within 20", "Subtract the second number from the first and write what is left.", "sub_row"),
+            ("Match Sets to Values", "Draw a line from each group on the left to its matching number.", "match_num"),
+            ("Add Two Numbers (1.OA.C.6)", "Add the two numbers and write the sum in the box.", "num_step_add"),
+            ("Grade 1 CCSS Math Review", "Count the objects in each box and write the number.", "count_box"),
         ]
     elif grade_tag == "Grade 2":
         specs = [
-            ("Counting & Grouping (Up to 20)", "Count the pictures in each box and write the number.", "count_box"),
-            ("Comparing Values (>, <, =)", "Compare both sides and write >, <, or = in the middle box.", "compare_sym"),
-            ("Match Groups to Numbers", "Count the pictures on the left and draw a line to the matching number.", "match_num"),
-            ("Identify Greater Number", "Count both sides and write the greater number.", "pick_max"),
-            ("Identify Lesser Number", "Count both sides and write the smaller number.", "pick_min"),
-            ("Addition Within 20", "Solve each addition problem and write the sum in the box.", "add_row"),
-            ("Subtraction Within 20", "Solve each subtraction problem and write the answer in the box.", "sub_row"),
-            ("Complex Picture Patterns", "Look at the pattern and circle the picture choice (A, B, or C) that comes next.", "pattern_abc"),
+            ("Counting & Grouping to 20 (2.NBT.A.2)", "Count the objects in each box and write the number.", "count_box"),
+            ("Compare Values: >, <, = (2.NBT.A.4)", "Compare both sides and write >, <, or = in the middle box.", "compare_sym"),
+            ("Match Groups to Numbers", "Count the objects on the left and match to the number.", "match_num"),
+            ("Greater Value Comparison", "Count both sides and write the greater number.", "pick_max"),
+            ("Less Value Comparison", "Count both sides and write the smaller number.", "pick_min"),
+            ("Mental Add Within 20 (2.OA.B.2)", "Solve each addition problem and write the sum in the box.", "add_row"),
+            ("Mental Subtract Within 20 (2.OA.B.2)", "Solve each subtraction problem and write the answer in the box.", "sub_row"),
+            ("Pattern Rules (A, B, C)", "Look at the pattern and circle A, B, or C for what comes next.", "pattern_abc"),
             ("Picture Value Grid", "Use the picture values at the top to solve each box.", "value_grid"),
-            ("Missing Addend to 20", "Write the missing addend in the box that completes the addition.", "missing_add_part"),
-            ("Missing Number in Subtraction", "Write the missing number in the box for the subtraction sentence.", "missing_sub_part"),
-            ("Repeated Addition (Groups)", "Add the numbers and write the sum in the box.", "add_row"),
-            ("Skip Counting by 2s", "Complete the skip-counting by 2s in the box.", "skip_count_2"),
-            ("Skip Counting by 5s", "Complete the skip-counting by 5s in the box.", "skip_count_5"),
-            ("Even & Odd Numbers", "Write EVEN or ODD in the box for each number.", "even_odd"),
-            ("Two-Step Add & Subtract", "Add the first two numbers, subtract the third, and write the answer.", "add_sub_mix"),
+            ("Missing Addend to 20", "Write the missing addend in the box that completes the sum.", "missing_add_part"),
+            ("Missing Number in Subtraction", "Write the missing number in the box for the subtraction.", "missing_sub_part"),
+            ("Repeated Addition (2.OA.C.4)", "Add the numbers and write the sum in the box.", "add_row"),
+            ("Skip Count by 2s (2.NBT.A.2)", "Complete the skip-counting by 2s in the box.", "skip_count_2"),
+            ("Skip Count by 5s (2.NBT.A.2)", "Complete the skip-counting by 5s in the box.", "skip_count_5"),
+            ("Even & Odd Groups (2.OA.C.3)", "Write EVEN or ODD in the box for each number.", "even_odd"),
+            ("Two-Step Add & Subtract (2.OA.A.1)", "Add the first two numbers, subtract the third, and write the answer.", "add_sub_mix"),
             ("Number Before", "Write the number that comes right before in the box.", "missing_before"),
             ("Number After", "Write the number that comes right after in the box.", "missing_after"),
             ("Doubles Facts Within 20", "Add the number to itself and write the sum.", "double_add"),
             ("Greater of Two Sets", "Count both groups and write the greater number.", "pick_max"),
             ("Smaller of Two Sets", "Count both groups and write the smaller number.", "pick_min"),
-            ("Compare Expressions (>, <, =)", "Compare both sides and write >, <, or =.", "compare_sym"),
-            ("Subtract & Check Remainder", "Subtract the second number from the first and write what is left.", "sub_row"),
+            ("Compare Quantities (>, <, =)", "Compare both sides and write >, <, or =.", "compare_sym"),
+            ("Subtract Within 20", "Subtract the second number from the first and write what is left.", "sub_row"),
             ("Pattern Recognition (A/B/C)", "Follow the visual sequence and circle A, B, or C.", "pattern_abc"),
             ("Picture Value Algebra", "Use the picture values at the top to solve each box.", "value_grid"),
-            ("Three-Number Addition", "Add the three numbers together and write the sum in the box.", "triple_add"),
+            ("Add Up to Four / Three Numbers", "Add the three numbers together and write the sum in the box.", "triple_add"),
             ("Match Sets to Totals", "Draw a line from each left group to its matching number.", "match_num"),
-            ("Addition & Subtraction Within 20", "Solve the problem and write the answer in the box.", "num_step_add"),
-            ("Subtraction Practice to 20", "Subtract the second number from the first and write what is left.", "sub_row"),
-            ("Grade 2 Math Mixed Review", "Count the pictures in each box and write the number.", "count_box"),
+            ("Add & Subtract Fluency (2.OA.B.2)", "Solve the problem and write the answer in the box.", "num_step_add"),
+            ("Subtraction Fluency (2.OA.B.2)", "Subtract the second number from the first and write what is left.", "sub_row"),
+            ("Grade 2 CCSS Math Review", "Count the objects in each box and write the number.", "count_box"),
         ]
     else:
         specs = [
-            ("Counting & Arrays (Up to 25)", "Count the pictures in each box and write the number.", "count_box"),
-            ("Compare Quantities (>, <, =)", "Compare both sides and write >, <, or = in the middle box.", "compare_sym"),
-            ("Match Arrays to Numbers", "Count the pictures on the left and draw a line to the matching number.", "match_num"),
+            ("Arrays & Counting Sets to 25 (3.OA.A.1)", "Count the objects in each box and write the number.", "count_box"),
+            ("Compare Quantities: >, <, =", "Compare both sides and write >, <, or = in the middle box.", "compare_sym"),
+            ("Match Arrays to Numbers", "Count the objects on the left and match to the number.", "match_num"),
             ("Greater Value Comparison", "Count both sides and write the greater number.", "pick_max"),
             ("Lesser Value Comparison", "Count both sides and write the smaller number.", "pick_min"),
-            ("Addition Within 25", "Solve each addition problem and write the sum in the box.", "add_row"),
-            ("Subtraction Within 25", "Solve each subtraction problem and write the answer in the box.", "sub_row"),
-            ("Pattern Rules (A, B, C)", "Look at the pattern and circle the picture choice (A, B, or C) that comes next.", "pattern_abc"),
+            ("Add Within 25", "Solve each addition problem and write the sum in the box.", "add_row"),
+            ("Subtract Within 25", "Solve each subtraction problem and write the answer in the box.", "sub_row"),
+            ("Pattern Rules (A, B, C)", "Look at the pattern and circle A, B, or C for what comes next.", "pattern_abc"),
             ("Picture Value Grid", "Use the picture values at the top to solve each box.", "value_grid"),
-            ("Equal Groups Multiplication", "Multiply the equal groups and write the total in the box.", "mul_groups"),
-            ("Missing Addend", "Write the missing number in the box to complete the addition.", "missing_add_part"),
-            ("Missing Number Subtraction", "Write the missing number in the box for the subtraction problem.", "missing_sub_part"),
+            ("Equal Groups Multiplication (3.OA.A.1)", "Multiply the equal groups and write the total in the box.", "mul_groups"),
+            ("Unknown Factor / Missing Addend", "Write the missing number in the box to complete the addition.", "missing_add_part"),
+            ("Missing Number Subtraction", "Write the missing number in the box for the subtraction.", "missing_sub_part"),
             ("Skip Count by 2s", "Write the next number in the skip-by-2s sequence in the box.", "skip_count_2"),
             ("Skip Count by 5s", "Write the next number in the skip-by-5s sequence in the box.", "skip_count_5"),
             ("Skip Count by 10s", "Write the next number in the skip-by-10s sequence in the box.", "skip_count_10"),
             ("Even or Odd Numbers", "Write EVEN or ODD in the box for each number.", "even_odd"),
-            ("Two-Step Operations (+ / -)", "Add the first two numbers, subtract the third, and write the answer.", "add_sub_mix"),
+            ("Two-Step Word/Number Ops (3.OA.D.8)", "Add the first two numbers, subtract the third, and write the answer.", "add_sub_mix"),
             ("Three-Term Addition", "Add all three numbers and write the total sum in the box.", "triple_add"),
             ("Doubles Check", "Add the number to itself and write the total.", "double_add"),
             ("Greater Number Challenge", "Count both groups and write the greater number.", "pick_max"),
             ("Smaller Number Challenge", "Count both groups and write the smaller number.", "pick_min"),
             ("Compare Values (>, <, =)", "Compare both sides and write >, <, or =.", "compare_sym"),
-            ("Array Multiplication", "Multiply the equal groups and write the total in the box.", "mul_groups"),
+            ("Multiply Equal Groups (3.OA.C.7)", "Multiply the equal groups and write the total in the box.", "mul_groups"),
             ("Number Before", "Write the number that comes right before in the box.", "missing_before"),
             ("Number After", "Write the number that comes right after in the box.", "missing_after"),
             ("Picture Value Challenge", "Use the picture values at the top to solve each box.", "value_grid"),
             ("Pattern Choices (A, B, C)", "Follow the visual sequence and circle A, B, or C.", "pattern_abc"),
             ("Match Quantities to Counts", "Draw a line from each left group to its matching number.", "match_num"),
             ("Subtraction Within 25", "Subtract the second number from the first and write what is left.", "sub_row"),
-            ("Grade 3 Math Mixed Mastery", "Count the pictures in each box and write the number.", "count_box"),
+            ("Grade 3 CCSS Math Mastery", "Count the objects in each box and write the number.", "count_box"),
         ]
 
     prefix = grade_tag.lower().replace(" ", "_").replace("-", "_")
@@ -509,103 +510,112 @@ def _build_expr_item(
     high: int,
     grade_tag: str,
     rng: random.Random,
+    used_exprs: set[str] | None = None,
 ) -> dict:
     cap_hi = min(12, high) if grade_tag in ("Pre-K", "Kindergarten") else high
-    n1 = rng.randint(low, max(low + 2, cap_hi))
-    n2 = rng.randint(1, max(2, min(7, max(2, cap_hi // 2))))
-    n3 = rng.randint(1, 4)
+    used_set = used_exprs if used_exprs is not None else set()
 
-    if kind == "step_one_more":
-        step = rng.randint(1, 3) if grade_tag not in ("Pre-K",) else 1
-        base_v = max(1, min(cap_hi - step, n1))
-        tokens = [("txt", f"{base_v} + {step} ="), ("box", "ans")]
-        ans = str(base_v + step)
-    elif kind == "step_one_less":
-        step = rng.randint(1, 3) if grade_tag not in ("Pre-K",) else 1
-        base_v = max(step + 1, min(cap_hi, n1))
-        tokens = [("txt", f"{base_v} - {step} ="), ("box", "ans")]
-        ans = str(base_v - step)
-    elif kind == "missing_before":
-        target_n = max(2, min(cap_hi, n1))
-        tokens = [("box", "blank"), ("txt", f", {target_n}")]
-        ans = str(target_n - 1)
-    elif kind == "missing_after":
-        start_n = max(1, min(cap_hi - 1, n1))
-        tokens = [("txt", f"{start_n},"), ("box", "blank")]
-        ans = str(start_n + 1)
-    elif kind == "num_step_add":
-        if grade_tag == "Pre-K":
-            a_v = rng.randint(1, 3)
-            b_v = rng.randint(1, 5 - a_v)
-        elif grade_tag == "Kindergarten":
-            a_v = rng.randint(1, 8)
-            b_v = rng.randint(1, 10 - a_v)
+    for _ in range(50):
+        n1 = rng.randint(low, max(low + 2, cap_hi))
+        n2 = rng.randint(1, max(2, min(7, max(2, cap_hi // 2))))
+        n3 = rng.randint(1, 4)
+
+        if kind == "step_one_more":
+            step = rng.randint(1, 3) if grade_tag not in ("Pre-K",) else 1
+            base_v = max(1, min(cap_hi - step, n1))
+            tokens = [("txt", f"{base_v} + {step} ="), ("box", "ans")]
+            ans = str(base_v + step)
+        elif kind == "step_one_less":
+            step = rng.randint(1, 3) if grade_tag not in ("Pre-K",) else 1
+            base_v = max(step + 1, min(cap_hi, n1))
+            tokens = [("txt", f"{base_v} - {step} ="), ("box", "ans")]
+            ans = str(base_v - step)
+        elif kind == "missing_before":
+            target_n = max(2, min(cap_hi, n1))
+            tokens = [("box", "blank"), ("txt", f", {target_n}")]
+            ans = str(target_n - 1)
+        elif kind == "missing_after":
+            start_n = max(1, min(cap_hi - 1, n1))
+            tokens = [("txt", f"{start_n},"), ("box", "blank")]
+            ans = str(start_n + 1)
+        elif kind == "num_step_add":
+            if grade_tag == "Pre-K":
+                a_v = rng.randint(1, 3)
+                b_v = rng.randint(1, 5 - a_v)
+            elif grade_tag == "Kindergarten":
+                a_v = rng.randint(1, 8)
+                b_v = rng.randint(1, 10 - a_v)
+            else:
+                a_v = rng.randint(low, max(low + 2, cap_hi - 2))
+                b_v = rng.randint(2, max(3, min(12, cap_hi)))
+            tokens = [("txt", f"{a_v} + {b_v} ="), ("box", "ans")]
+            ans = str(a_v + b_v)
+        elif kind == "num_step_sub":
+            if grade_tag == "Pre-K":
+                hi_v = rng.randint(2, 5)
+                sub_v = rng.randint(1, hi_v - 1)
+            elif grade_tag == "Kindergarten":
+                hi_v = rng.randint(3, 10)
+                sub_v = rng.randint(1, hi_v - 1)
+            else:
+                hi_v = rng.randint(max(4, low + 2), max(6, cap_hi))
+                sub_v = rng.randint(2, max(2, hi_v - 1))
+            tokens = [("txt", f"{hi_v} - {sub_v} ="), ("box", "ans")]
+            ans = str(hi_v - sub_v)
+        elif kind == "missing_add_part":
+            if grade_tag in ("Pre-K", "Kindergarten"):
+                part_a = rng.randint(1, 7)
+                part_b = rng.randint(1, 10 - part_a)
+            else:
+                part_a = rng.randint(1, max(2, cap_hi - 2))
+                part_b = rng.randint(1, max(2, min(10, cap_hi - part_a)))
+            total_v = part_a + part_b
+            tokens = [("txt", f"{part_a} +"), ("box", "blank"), ("txt", f"= {total_v}")]
+            ans = str(part_b)
+        elif kind == "missing_sub_part":
+            if grade_tag in ("Pre-K", "Kindergarten"):
+                hi_v = rng.randint(3, 10)
+                sub_v = rng.randint(1, hi_v - 1)
+            else:
+                hi_v = rng.randint(4, max(5, cap_hi))
+                sub_v = rng.randint(1, hi_v - 1)
+            rem_v = hi_v - sub_v
+            tokens = [("txt", f"{hi_v} -"), ("box", "blank"), ("txt", f"= {rem_v}")]
+            ans = str(sub_v)
+        elif kind == "triple_add":
+            tokens = [("txt", f"{n1} + {n2} + {n3} ="), ("box", "ans")]
+            ans = str(n1 + n2 + n3)
+        elif kind == "skip_count_2":
+            s0 = rng.randint(1, 10) * 2
+            tokens = [("txt", f"{s0}, {s0 + 2},"), ("box", "blank")]
+            ans = str(s0 + 4)
+        elif kind == "skip_count_5":
+            s0 = rng.randint(1, 6) * 5
+            tokens = [("txt", f"{s0}, {s0 + 5},"), ("box", "blank")]
+            ans = str(s0 + 10)
+        elif kind == "skip_count_10":
+            s0 = rng.randint(1, 4) * 10
+            tokens = [("txt", f"{s0}, {s0 + 10},"), ("box", "blank")]
+            ans = str(s0 + 20)
+        elif kind == "even_odd":
+            val_eo = rng.randint(low, max(low + 5, high + 3))
+            tokens = [("txt", f"{val_eo} ->"), ("box", "ans")]
+            ans = "EVEN" if val_eo % 2 == 0 else "ODD"
+        elif kind == "add_sub_mix":
+            hi_mix = n1 + n2
+            sub_part = rng.randint(1, max(1, hi_mix - 1))
+            tokens = [("txt", f"{n1} + {n2} - {sub_part} ="), ("box", "ans")]
+            ans = str(hi_mix - sub_part)
         else:
-            a_v = rng.randint(low, max(low + 2, cap_hi - 2))
-            b_v = rng.randint(2, max(3, min(12, cap_hi)))
-        tokens = [("txt", f"{a_v} + {b_v} ="), ("box", "ans")]
-        ans = str(a_v + b_v)
-    elif kind == "num_step_sub":
-        if grade_tag == "Pre-K":
-            hi_v = rng.randint(2, 5)
-            sub_v = rng.randint(1, hi_v - 1)
-        elif grade_tag == "Kindergarten":
-            hi_v = rng.randint(3, 10)
-            sub_v = rng.randint(1, hi_v - 1)
-        else:
-            hi_v = rng.randint(max(4, low + 2), max(6, cap_hi))
-            sub_v = rng.randint(2, max(2, hi_v - 1))
-        tokens = [("txt", f"{hi_v} - {sub_v} ="), ("box", "ans")]
-        ans = str(hi_v - sub_v)
-    elif kind == "missing_add_part":
-        if grade_tag in ("Pre-K", "Kindergarten"):
-            part_a = rng.randint(1, 7)
-            part_b = rng.randint(1, 10 - part_a)
-        else:
-            part_a = rng.randint(1, max(2, cap_hi - 2))
-            part_b = rng.randint(1, max(2, min(10, cap_hi - part_a)))
-        total_v = part_a + part_b
-        tokens = [("txt", f"{part_a} +"), ("box", "blank"), ("txt", f"= {total_v}")]
-        ans = str(part_b)
-    elif kind == "missing_sub_part":
-        if grade_tag in ("Pre-K", "Kindergarten"):
-            hi_v = rng.randint(3, 10)
-            sub_v = rng.randint(1, hi_v - 1)
-        else:
-            hi_v = rng.randint(4, max(5, cap_hi))
-            sub_v = rng.randint(1, hi_v - 1)
-        rem_v = hi_v - sub_v
-        tokens = [("txt", f"{hi_v} -"), ("box", "blank"), ("txt", f"= {rem_v}")]
-        ans = str(sub_v)
-    elif kind == "triple_add":
-        tokens = [("txt", f"{n1} + {n2} + {n3} ="), ("box", "ans")]
-        ans = str(n1 + n2 + n3)
-    elif kind == "skip_count_2":
-        s0 = rng.randint(1, 10) * 2
-        tokens = [("txt", f"{s0}, {s0 + 2},"), ("box", "blank")]
-        ans = str(s0 + 4)
-    elif kind == "skip_count_5":
-        s0 = rng.randint(1, 6) * 5
-        tokens = [("txt", f"{s0}, {s0 + 5},"), ("box", "blank")]
-        ans = str(s0 + 10)
-    elif kind == "skip_count_10":
-        s0 = rng.randint(1, 4) * 10
-        tokens = [("txt", f"{s0}, {s0 + 10},"), ("box", "blank")]
-        ans = str(s0 + 20)
-    elif kind == "even_odd":
-        val_eo = rng.randint(low, max(low + 5, high + 3))
-        tokens = [("txt", f"{val_eo} ->"), ("box", "ans")]
-        ans = "EVEN" if val_eo % 2 == 0 else "ODD"
-    elif kind == "add_sub_mix":
-        hi_mix = n1 + n2
-        sub_part = rng.randint(1, max(1, hi_mix - 1))
-        tokens = [("txt", f"{n1} + {n2} - {sub_part} ="), ("box", "ans")]
-        ans = str(hi_mix - sub_part)
-    else:
-        g_cnt = rng.randint(2, 5)
-        per_g = rng.randint(1, max(2, min(6, high // 2)))
-        tokens = [("txt", f"{g_cnt} x {per_g} ="), ("box", "ans")]
-        ans = str(g_cnt * per_g)
+            g_cnt = rng.randint(2, 5)
+            per_g = rng.randint(1, max(2, min(6, high // 2)))
+            tokens = [("txt", f"{g_cnt} x {per_g} ="), ("box", "ans")]
+            ans = str(g_cnt * per_g)
+
+        sig_txt = " ".join(str(v) for _, v in tokens if str(v).strip())
+        if sig_txt not in used_set:
+            used_set.add(sig_txt)
+            break
 
     return {
         "idx": idx,
@@ -627,10 +637,10 @@ def generate_single_page_data(
 ) -> PageData:
     base_title, base_inst, kind = TOPICS.get(
         topic,
-        ("1. Counting & Cardinality (1–10)", "Count the pictures in each box and write the number.", "count_box"),
+        ("1. Counting & Cardinality to 10 (K.CC.B)", "Count the objects in each box and write the number.", "count_box"),
     )
     grade_tag = GRADE_LEVELS.get(cfg.grade_level, GRADE_LEVELS["Kindergarten (Ages 5-6)"])["grade_tag"]
-    chosen_title_base = f"Math ({grade_tag}): {base_title}"
+    chosen_title_base = f"US Math ({grade_tag}): {base_title}"
     chosen_inst = f"{base_inst} ({grade_tag})"
 
     accent, tint = PALETTES[rng.randrange(len(PALETTES))]
@@ -682,11 +692,18 @@ def generate_single_page_data(
     elif kind == "compare_sym":
         rows = _row_count_for_grade_and_diff(cfg, grade_tag, default_even=4, default_odd=5, variant_index=variant_index, rng=rng)
         srcs = pick_unique_sources(rows * 2, rng, pool)
+        used_pairs: set[tuple[int, int]] = set()
         for i in range(rows):
-            ln = rng.randint(low, high)
-            rn = rng.randint(low, high)
-            if rng.random() < 0.25:
+            ln, rn = rng.randint(low, high), rng.randint(low, high)
+            for _ in range(30):
+                a_t, b_t = rng.randint(low, high), rng.randint(low, high)
+                if (a_t, b_t) not in used_pairs:
+                    ln, rn = a_t, b_t
+                    break
+            used_pairs.add((ln, rn))
+            if rng.random() < 0.2 and (ln, ln) not in used_pairs:
                 rn = ln
+                used_pairs.add((ln, rn))
             sym = ">" if ln > rn else ("<" if ln < rn else "=")
             page.items.append({
                 "idx": i + 1,
@@ -717,8 +734,15 @@ def generate_single_page_data(
     elif kind in ("pick_max", "pick_min"):
         rows = _row_count_for_grade_and_diff(cfg, grade_tag, default_even=4, default_odd=5, variant_index=variant_index, rng=rng)
         srcs = pick_unique_sources(rows * 2, rng, pool)
+        used_sets: set[tuple[int, int]] = set()
         for i in range(rows):
             a, b = rng.sample(range(low, max(high, low + 4) + 1), 2)
+            for _ in range(30):
+                t_pair = tuple(sorted(rng.sample(range(low, max(high, low + 4) + 1), 2)))
+                if t_pair not in used_sets:
+                    a, b = t_pair[0], t_pair[1]
+                    break
+            used_sets.add(tuple(sorted((a, b))))
             ans = max(a, b) if kind == "pick_max" else min(a, b)
             page.items.append({
                 "idx": i + 1,
@@ -731,14 +755,18 @@ def generate_single_page_data(
             })
 
     elif kind in ("add_row", "sub_row", "double_add"):
-        max_sum = 5 if grade_tag == "Pre-K" else (10 if grade_tag == "Kindergarten" else min(30, int(round(GRADE_LEVELS[cfg.grade_level]["max_add"] * DIFFICULTY_PROFILES.get(cfg.difficulty, DIFFICULTY_PROFILES["Medium"])["scale"]))))
+        max_sum = (
+            5 if grade_tag == "Pre-K"
+            else (10 if grade_tag == "Kindergarten"
+            else min(30, int(round(GRADE_LEVELS[cfg.grade_level]["max_add"] * DIFFICULTY_PROFILES.get(cfg.difficulty, DIFFICULTY_PROFILES["Medium"])["scale"]))))
+        )
         num_q = 10
         srcs = pick_unique_sources(num_q, rng, pool)
         used_pairs: set[tuple[str, int, int]] = set()
         for i in range(num_q):
             if kind == "sub_row":
                 total, take, rem = 4, 2, 2
-                for _ in range(40):
+                for _ in range(50):
                     t_try = rng.randint(3, max(4, max_sum))
                     k_try = rng.randint(1, max(1, t_try - 1))
                     if ("-", t_try, k_try) not in used_pairs:
@@ -756,7 +784,7 @@ def generate_single_page_data(
             elif kind == "double_add":
                 half_cap = max(2, max_sum // 2)
                 a = rng.randint(1, half_cap)
-                for _ in range(20):
+                for _ in range(30):
                     a_try = rng.randint(1, half_cap)
                     if ("+", a_try, a_try) not in used_pairs:
                         a = a_try
@@ -772,7 +800,7 @@ def generate_single_page_data(
                 })
             else:
                 a, b = 1, 1
-                for _ in range(40):
+                for _ in range(50):
                     a_try = rng.randint(1, max(1, max_sum - 1))
                     b_try = rng.randint(1, max(1, max_sum - a_try))
                     if ("+", a_try, b_try) not in used_pairs:
@@ -819,17 +847,30 @@ def generate_single_page_data(
         legend = [{"src": srcs[k], "val": vals[k]} for k in range(3)]
         page.extra = {"legend": legend}
         num_q = 4 if grade_tag == "Pre-K" else 6
+        used_v_pairs: set[tuple[str, int, int]] = set()
         for idx in range(num_q):
             l1, l2 = rng.sample(legend, 2)
             is_add = True if grade_tag == "Pre-K" else rng.choice([True, False])
             if not is_add and l1["val"] < l2["val"]:
                 l1, l2 = l2, l1
+            op_ch = "+" if is_add else "-"
+            if (op_ch, l1["val"], l2["val"]) in used_v_pairs and len(legend) >= 2:
+                for cand_a in legend:
+                    for cand_b in legend:
+                        if cand_a != cand_b:
+                            aa, bb = cand_a, cand_b
+                            if not is_add and aa["val"] < bb["val"]:
+                                aa, bb = bb, aa
+                            if (op_ch, aa["val"], bb["val"]) not in used_v_pairs:
+                                l1, l2 = aa, bb
+                                break
+            used_v_pairs.add((op_ch, l1["val"], l2["val"]))
             ans = (l1["val"] + l2["val"]) if is_add else (l1["val"] - l2["val"])
             page.items.append({
                 "idx": idx + 1,
                 "left_src": l1["src"],
                 "right_src": l2["src"],
-                "op": "+" if is_add else "-",
+                "op": op_ch,
                 "answer": str(ans),
             })
 
@@ -861,8 +902,9 @@ def generate_single_page_data(
             "step_one_less",
         ) else 10
         srcs = pick_unique_sources(rows, rng, pool)
+        used_exprs: set[str] = set()
         for i in range(rows):
-            page.items.append(_build_expr_item(kind, i + 1, srcs[i], low, high, grade_tag, rng))
+            page.items.append(_build_expr_item(kind, i + 1, srcs[i], low, high, grade_tag, rng, used_exprs=used_exprs))
 
     return page
 
@@ -1896,7 +1938,7 @@ def render_pdf_from_pages(
     page_w, page_h = letter
     buf = io.BytesIO()
     c = canvas.Canvas(buf, pagesize=letter)
-    c.setTitle(f"Math Worksheets - {cfg.grade_level}")
+    c.setTitle(f"US Math Worksheets - {cfg.grade_level}")
 
     allowed = set(page_subset) if page_subset else None
     total_count = len(pages)
@@ -1924,7 +1966,7 @@ def _draw_outlined_text(
     font,
     fill: tuple[int, int, int],
     outline: tuple[int, int, int] = (255, 255, 255),
-    width: int = 3,
+    width: int = 4,
 ):
     x, y = xy
     for dx in range(-width, width + 1):
@@ -1936,14 +1978,23 @@ def _draw_outlined_text(
 
 def _fit_font_to_width(text: str, max_width: int, start_size: int, bold: bool = True):
     sz = start_size
-    while sz >= 22:
+    while sz >= 20:
         f = _load_pil_font(sz, bold=bold)
         bbox = f.getbbox(text)
         tw = bbox[2] - bbox[0]
         if tw <= max_width:
             return f
         sz -= 4
-    return _load_pil_font(22, bold=bold)
+    return _load_pil_font(20, bold=bold)
+
+
+def _draw_starburst_polygon(draw: ImageDraw.ImageDraw, cx: int, cy: int, outer_r: int, inner_r: int, points: int, fill, outline, width: int = 5):
+    pts: list[tuple[int, int]] = []
+    for k in range(points * 2):
+        ang = math.radians(k * (180.0 / points) - 90.0)
+        rad = outer_r if k % 2 == 0 else inner_r
+        pts.append((int(cx + math.cos(ang) * rad), int(cy + math.sin(ang) * rad)))
+    draw.polygon(pts, fill=fill, outline=outline)
 
 
 def _collect_real_worksheet_images(pages: list[PageData], categories_map: dict[str, list[Path]], cfg: WorksheetConfig) -> list[Path]:
@@ -1986,6 +2037,43 @@ def _collect_real_worksheet_images(pages: list[PageData], categories_map: dict[s
     return found
 
 
+def _draw_detective_mascot(draw: ImageDraw.ImageDraw, cx: int, cy: int, scale_px: int = 230):
+    """วาดตัวละครลูกหมานักสืบถือแว่นขยายมุมขวาล่าง ตามสไตล์ปกที่ส่งมา"""
+    r = int(scale_px * 0.42)
+    fur = (232, 166, 92)
+    fur_dark = (182, 114, 52)
+    coat = (156, 86, 42)
+    cream = (255, 248, 235)
+    ink = (30, 35, 42)
+    lens_col = (186, 235, 255)
+
+    # ลำตัวเสื้อโค้ท
+    draw.rounded_rectangle([cx - int(r * 0.72), cy + int(r * 0.45), cx + int(r * 0.72), cy + int(r * 1.65)], radius=24, fill=coat, outline=ink, width=4)
+    draw.polygon([(cx - 18, cy + int(r * 0.45)), (cx + 18, cy + int(r * 0.45)), (cx, cy + int(r * 1.15))], fill=cream, outline=ink)
+
+    # หูตกสองข้าง
+    draw.ellipse([cx - int(r * 1.15), cy - int(r * 0.35), cx - int(r * 0.55), cy + int(r * 0.55)], fill=fur_dark, outline=ink, width=4)
+    draw.ellipse([cx + int(r * 0.55), cy - int(r * 0.35), cx + int(r * 1.15), cy + int(r * 0.55)], fill=fur_dark, outline=ink, width=4)
+
+    # หัวลูกหมา
+    draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=fur, outline=ink, width=4)
+    draw.ellipse([cx - int(r * 0.42), cy - int(r * 0.1), cx + int(r * 0.42), cy + int(r * 0.65)], fill=cream, outline=ink, width=3)
+
+    # ตาและจมูก
+    draw.ellipse([cx - int(r * 0.45), cy - int(r * 0.35), cx - int(r * 0.15), cy - int(r * 0.05)], fill=ink)
+    draw.ellipse([cx + int(r * 0.15), cy - int(r * 0.35), cx + int(r * 0.45), cy - int(r * 0.05)], fill=ink)
+    draw.ellipse([cx - 10, cy + 4, cx + 10, cy + 20], fill=ink)
+
+    # หมวกนักสืบ
+    draw.pieslice([cx - int(r * 0.95), cy - int(r * 1.45), cx + int(r * 0.95), cy - int(r * 0.35)], start=180, end=360, fill=coat, outline=ink, width=4)
+    draw.ellipse([cx - int(r * 1.12), cy - int(r * 0.98), cx + int(r * 1.12), cy - int(r * 0.72)], fill=coat, outline=ink, width=3)
+
+    # แว่นขยาย
+    mx, my, mr = cx - int(r * 0.85), cy + int(r * 0.85), int(r * 0.45)
+    draw.line([(mx + int(mr * 0.7), my + int(mr * 0.7)), (mx + int(mr * 1.55), my + int(mr * 1.55))], fill=ink, width=9)
+    draw.ellipse([mx - mr, my - mr, mx + mr, my + mr], fill=lens_col, outline=ink, width=5)
+
+
 def render_square_cover_png(
     cfg: WorksheetConfig,
     pages: list[PageData],
@@ -1994,14 +2082,10 @@ def render_square_cover_png(
     size_px: int = 1200,
     cover_plan=None,
 ) -> bytes:
-    bg_top = getattr(cover_plan, "bg_top_rgb", None) or (146, 218, 128)
-    bg_bot = getattr(cover_plan, "bg_bot_rgb", None) or (104, 190, 96)
-    accent_rgb = getattr(cover_plan, "accent_rgb", None) or (9, 126, 122)
-    ink_dark = (22, 36, 48)
-    crimson_badge = (214, 38, 62)
-    amber_badge = (250, 196, 25)
-    cream_card = (255, 252, 240)
-    white = (255, 255, 255)
+    """สร้างหน้าปก 1:1 ตามสไตล์ภาพตัวอย่าง: หัวข้อใหญ่ขอบขาวมีมิติ, ดาว NO PREP, การ์ดใบงานซ้อนกัน, ป้ายจำนวนหน้า และตัวละครนักสืบ"""
+    bg_top = getattr(cover_plan, "bg_top_rgb", None) or (228, 247, 255)
+    bg_bot = getattr(cover_plan, "bg_bot_rgb", None) or (208, 239, 255)
+    accent_rgb = getattr(cover_plan, "accent_rgb", None) or (14, 138, 134)
 
     cover = Image.new("RGB", (size_px, size_px), bg_top)
     draw = ImageDraw.Draw(cover)
@@ -2011,125 +2095,88 @@ def render_square_cover_png(
         col = tuple(max(0, min(255, int(bg_top[i] * (1 - t) + bg_bot[i] * t))) for i in range(3))
         draw.line([(0, y), (size_px, y)], fill=col)
 
-    cx0, cy0 = size_px // 2, 575
-    ray_col = tuple(min(255, int(c * 0.85 + 255 * 0.15)) for c in bg_top)
-    for ray_i in range(14):
-        ang = math.radians(ray_i * (360 / 14) + 7)
-        x_end = int(cx0 + math.cos(ang) * 1200)
-        y_end = int(cy0 + math.sin(ang) * 1200)
-        x_end2 = int(cx0 + math.cos(ang + 0.12) * 1200)
-        y_end2 = int(cy0 + math.sin(ang + 0.12) * 1200)
-        draw.polygon([(cx0, cy0), (x_end, y_end), (x_end2, y_end2)], fill=ray_col)
+    # จุดตกแต่งพื้นหลังรอบปก
+    dot_col = (180, 224, 246)
+    for dx, dy, dr in [(95, 310, 8), (1105, 290, 9), (1125, 650, 7), (75, 760, 8), (620, 1130, 7)]:
+        draw.ellipse([dx - dr, dy - dr, dx + dr, dy + dr], fill=dot_col)
 
-    draw.rounded_rectangle(
-        [44, 345, size_px - 44, 835],
-        radius=38,
-        fill=cream_card,
-        outline=accent_rgb,
-        width=6,
-    )
-
+    # หัวข้อใหญ่ด้านบนแนวเดียวกับภาพที่ส่งมา
     grade_short = GRADE_LEVELS.get(cfg.grade_level, {}).get("grade_tag", cfg.grade_level)
-    line1_text = (getattr(cover_plan, "headline", "") or f"{grade_short} Math").strip()
-    line2_text = (getattr(cover_plan, "subheadline", "") or f"{cfg.difficulty} Story Pack").strip()
+    raw_head = (getattr(cover_plan, "headline", "") or f"{grade_short.upper()} MATH").strip()
+    parts = [p.strip() for p in raw_head.split() if p.strip()]
+    if len(parts) >= 3:
+        top_left_txt = " ".join(parts[:-1])
+        top_right_txt = parts[-1]
+    elif len(parts) == 2:
+        top_left_txt, top_right_txt = parts[0], parts[1]
+    else:
+        top_left_txt, top_right_txt = raw_head, "PACK"
+
+    font_big_title = _fit_font_to_width(top_left_txt, max_width=640, start_size=92, bold=True)
+    font_right_title = _fit_font_to_width(top_right_txt, max_width=420, start_size=96, bold=True)
+    _draw_outlined_text(draw, (42, 24), top_left_txt, font_big_title, (46, 158, 110), (255, 255, 255), width=6)
+    _draw_outlined_text(draw, (735, 34), top_right_txt, font_right_title, (56, 166, 116), (255, 255, 255), width=6)
+
+    # ดาวแฉก NO PREP มุมขวาบน
+    _draw_starburst_polygon(draw, cx=1050, cy=215, outer_r=118, inner_r=86, points=14, fill=(138, 226, 232), outline=(45, 130, 148), width=4)
     badge_txt = (getattr(cover_plan, "badge_text", "") or "NO PREP").strip()
-    story_txt = (getattr(cover_plan, "story_caption", "") or "Real worksheet friends teaming up for math fun!").strip()
+    b_words = badge_txt.split()
+    f_badge_1 = _fit_font_to_width(b_words[0] if b_words else "NO", max_width=135, start_size=34, bold=True)
+    f_badge_2 = _fit_font_to_width(" ".join(b_words[1:]) if len(b_words) > 1 else "PREP", max_width=135, start_size=34, bold=True)
+    w1 = f_badge_1.getbbox(b_words[0] if b_words else "NO")[2]
+    w2 = f_badge_2.getbbox(" ".join(b_words[1:]) if len(b_words) > 1 else "PREP")[2]
+    draw.text((1050 - w1 // 2, 174), b_words[0] if b_words else "NO", fill=(22, 78, 99), font=f_badge_1)
+    draw.text((1050 - w2 // 2, 214), " ".join(b_words[1:]) if len(b_words) > 1 else "PREP", fill=(22, 78, 99), font=f_badge_2)
 
-    font_line1 = _fit_font_to_width(line1_text, max_width=760, start_size=64, bold=True)
-    font_line2 = _fit_font_to_width(line2_text, max_width=760, start_size=44, bold=True)
-
-    _draw_outlined_text(draw, (48, 26), line1_text, font_line1, accent_rgb, white, width=3)
-    _draw_outlined_text(draw, (48, 100), line2_text, font_line2, ink_dark, white, width=3)
-
-    badge_box = [48, 166, 420, 278]
-    draw.rounded_rectangle(badge_box, radius=20, fill=amber_badge, outline=white, width=5)
-    font_noprep = _fit_font_to_width(badge_txt, max_width=330, start_size=30, bold=True)
-    draw.text((70, 178), badge_txt, fill=crimson_badge, font=font_noprep)
-    font_sub_badge = _load_pil_font(22, bold=True)
-    draw.text((70, 224), "PRINTABLE • TPT READY", fill=ink_dark, font=font_sub_badge)
-
-    real_imgs = _collect_real_worksheet_images(pages, categories_map, cfg)
-    story_slots = [
-        (165, 575, 220, -8.0),
-        (430, 520, 245, -3.0),
-        (735, 520, 245, 3.0),
-        (1005, 575, 220, 8.0),
-    ]
-    for idx, (scx, scy, s_sz, rot_deg) in enumerate(story_slots):
-        if idx >= len(real_imgs):
-            break
-        try:
-            with Image.open(real_imgs[idx]) as raw_im:
-                art_im = raw_im.convert("RGBA")
-            art_im.thumbnail((s_sz, s_sz))
-            card_w = art_im.width + 24
-            card_h = art_im.height + 44
-            card_im = Image.new("RGBA", (card_w, card_h), (255, 255, 255, 255))
-            c_draw = ImageDraw.Draw(card_im)
-            c_draw.rounded_rectangle([0, 0, card_w - 1, card_h - 1], radius=18, outline=accent_rgb, width=4)
-            card_im.paste(art_im, (12, 10), art_im if art_im.mode == "RGBA" else None)
-            lbl_font = _load_pil_font(16, bold=True)
-            char_lbl = _clean_label(real_imgs[idx].stem)[:14]
-            c_draw.text((14, card_h - 26), char_lbl, fill=ink_dark, font=lbl_font)
-
-            rotated = card_im.rotate(rot_deg, expand=True, resample=Image.Resampling.BICUBIC)
-            cover.paste(rotated, (int(scx - rotated.width // 2), int(scy - rotated.height // 2)), rotated)
-        except Exception:
-            continue
-
-    story_banner = [68, 756, size_px - 68, 816]
-    draw.rounded_rectangle(story_banner, radius=18, fill=accent_rgb, outline=white, width=3)
-    font_story = _fit_font_to_width(story_txt, max_width=size_px - 170, start_size=26, bold=True)
-    st_bbox = font_story.getbbox(story_txt)
-    st_w = st_bbox[2] - st_bbox[0]
-    draw.text(((size_px - st_w) // 2, 770), story_txt, fill=white, font=font_story)
-
+    # การ์ดพรีวิวใบงานซ้อนกันหลายใบเหมือนภาพตัวอย่าง
     ws_only_count = len(pages)
     avail_ws_pngs = worksheet_png_pages[:ws_only_count] if ws_only_count > 0 else worksheet_png_pages
-    mini_positions = [
-        (0, -5.0, 210, 965),
-        (1, 4.0, 445, 965),
+    card_specs = [
+        (0, -10.0, 225, 430, (370, 470)),
+        (1, 8.0, 565, 420, (370, 470)),
+        (2 if len(avail_ws_pngs) > 2 else 0, -6.0, 210, 815, (350, 445)),
+        (3 if len(avail_ws_pngs) > 3 else 1, 5.0, 560, 775, (370, 470)),
     ]
-    for p_idx, angle_deg, px_center, py_center in mini_positions:
+    for p_idx, angle_deg, px_c, py_c, (max_w, max_h) in card_specs:
         if p_idx < len(avail_ws_pngs):
             try:
                 pg_img = Image.open(io.BytesIO(avail_ws_pngs[p_idx])).convert("RGBA")
-                pg_img.thumbnail((170, 220))
-                framed = Image.new("RGBA", (pg_img.width + 10, pg_img.height + 10), (255, 255, 255, 255))
-                framed.paste(pg_img, (5, 5), pg_img)
+                pg_img.thumbnail((max_w, max_h), Image.Resampling.LANCZOS)
+                framed = Image.new("RGBA", (pg_img.width + 14, pg_img.height + 14), (255, 255, 255, 255))
+                f_draw = ImageDraw.Draw(framed)
+                f_draw.rectangle([0, 0, framed.width - 1, framed.height - 1], outline=(55, 65, 81), width=3)
+                framed.paste(pg_img, (7, 7), pg_img)
                 rot = framed.rotate(angle_deg, expand=True, resample=Image.Resampling.BICUBIC)
-                cover.paste(rot, (int(px_center - rot.width // 2), int(py_center - rot.height // 2)), rot)
+                cover.paste(rot, (int(px_c - rot.width // 2), int(py_c - rot.height // 2)), rot)
             except Exception:
                 pass
 
-    pg_badge = [885, 865, 1152, 1015]
-    draw.rounded_rectangle(pg_badge, radius=22, fill=crimson_badge, outline=white, width=5)
-    pg_str = str(len(pages))
-    font_pages_num = _fit_font_to_width(pg_str, max_width=210, start_size=44, bold=True)
-    font_pages_lbl = _load_pil_font(24, bold=True)
-    num_bbox = font_pages_num.getbbox(pg_str)
-    num_w = num_bbox[2] - num_bbox[0]
-    badge_cx = (885 + 1152) // 2
-    draw.text((badge_cx - num_w // 2, 882), pg_str, fill=white, font=font_pages_num)
-    lbl_bbox = font_pages_lbl.getbbox("PAGES")
-    lbl_w = lbl_bbox[2] - lbl_bbox[0]
-    draw.text((badge_cx - lbl_w // 2, 948), "PAGES", fill=(254, 240, 138), font=font_pages_lbl)
+    # ดาวจำนวนหน้าใบงาน (เช่น 30 PRINTABLE PAGES)
+    _draw_starburst_polygon(draw, cx=845, cy=935, outer_r=112, inner_r=82, points=14, fill=(134, 239, 172), outline=(22, 163, 74), width=4)
+    pg_num_str = str(len(pages))
+    f_pg_big = _fit_font_to_width(pg_num_str, max_width=130, start_size=46, bold=True)
+    f_pg_sub = _load_pil_font(18, bold=True)
+    wn = f_pg_big.getbbox(pg_num_str)[2]
+    draw.text((845 - wn // 2, 886), pg_num_str, fill=(21, 128, 61), font=f_pg_big)
+    draw.text((845 - 48, 938), "PRINTABLE", fill=(21, 128, 61), font=f_pg_sub)
+    draw.text((845 - 26, 958), "PAGES", fill=(21, 128, 61), font=f_pg_sub)
 
-    font_brand = _fit_font_to_width("Happy Paws Learning", max_width=660, start_size=40, bold=True)
-    _draw_outlined_text(draw, (48, 1118), "Happy Paws Learning", font_brand, accent_rgb, white, width=3)
+    # ตัวละครนักสืบมุมขวาล่าง
+    _draw_detective_mascot(draw, cx=1055, cy=945, scale_px=235)
 
-    if real_imgs:
-        try:
-            st_img = Image.open(real_imgs[-1]).convert("RGBA")
-            st_img.thumbnail((165, 165))
-            cover.paste(
-                st_img,
-                (size_px - st_img.width - 42, size_px - st_img.height - 22),
-                st_img if st_img.mode == "RGBA" else None,
-            )
-        except Exception:
-            pass
+    # ป้ายแบรนด์ Happy Paws Learning ด้านล่างซ้าย-กลาง
+    brand_box = [42, 1085, 825, 1168]
+    draw.rounded_rectangle(brand_box, radius=24, fill=(254, 249, 195), outline=(202, 138, 4), width=5)
+    f_brand = _fit_font_to_width("Happy paws learning", max_width=730, start_size=54, bold=True)
+    _draw_outlined_text(draw, (68, 1094), "Happy paws learning", f_brand, (56, 166, 116), (255, 255, 255), width=3)
 
+    # ป้ายชื่อร้านย่อยมุมขวาล่าง
+    mini_tag = [845, 1106, 1162, 1158]
+    draw.rounded_rectangle(mini_tag, radius=14, fill=(254, 240, 138), outline=(180, 83, 9), width=3)
+    f_mini = _load_pil_font(17, bold=True)
+    draw.text((862, 1122), "HAPPY PAWS LEARNING", fill=(120, 53, 15), font=f_mini)
+
+    _ = _collect_real_worksheet_images(pages, categories_map, cfg)
     out_buf = io.BytesIO()
     cover.save(out_buf, format="PNG", optimize=True)
     return out_buf.getvalue()
@@ -2165,18 +2212,18 @@ def build_tpt_listing_kit(cfg: WorksheetConfig, pages: list[PageData]) -> dict[s
             topic_names.append(clean_t)
     topics_bullet = "\n".join(f"• {t}" for t in topic_names[:15])
     if len(topic_names) > 15:
-        topics_bullet += f"\n• ...and {len(topic_names) - 15} more varied math skills"
+        topics_bullet += f"\n• ...and {len(topic_names) - 15} more US math skills"
 
     title = (
         f"{grade_tag} Math No Prep Printable Worksheets | {len(pages)} Pages {cfg.difficulty} "
-        f"(Varied Layouts + Answer Key)"
+        f"(US Standards + Answer Key)"
     )[:100]
 
     tags = ", ".join([
         "no prep printable",
         f"{grade_tag.lower()} math",
         f"{grade_tag.lower()} worksheets",
-        "math worksheets",
+        "common core math",
         "printable worksheets",
         "morning work",
         "math centers",
@@ -2185,7 +2232,7 @@ def build_tpt_listing_kit(cfg: WorksheetConfig, pages: list[PageData]) -> dict[s
         cfg.difficulty.lower(),
     ])
 
-    description = f"""Save time with these No Prep Printable {grade_tag} Math Worksheets ({len(pages)} worksheet pages, {cfg.difficulty} level) plus a full Answer Key overlaid directly on matching worksheet pages, formatted on standard 8.5" x 11" pages!
+    description = f"""Save time with these No Prep Printable {grade_tag} US Math Worksheets ({len(pages)} worksheet pages, {cfg.difficulty} level) plus a full Answer Key overlaid directly on matching worksheet pages, formatted on standard 8.5" x 11" pages!
 
 WHAT IS INCLUDED ({len(pages)} WORKSHEET PAGES + ANSWER KEY):
 {topics_bullet}
@@ -2193,8 +2240,8 @@ WHAT IS INCLUDED ({len(pages)} WORKSHEET PAGES + ANSWER KEY):
 
 KEY FEATURES:
 • No prep printable — just print and go on 8.5" x 11" US Letter paper
-• Varied layouts and fresh math problem sets across pages with overflow-safe image grids
-• Selectable frames and fonts with real-time preview
+• Aligned with US elementary math topics and varied layouts
+• Selectable frames and fonts with instant 1-page preview
 • Ideal for morning work, math centers, small groups, homework, and sub plans"""
 
     return {"title": title, "tags": tags, "description": description}
