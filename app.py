@@ -564,7 +564,7 @@ def _render_bold_tpt_cover_png(
     subheadline_scale: float = 1.1,
     size_px: int = 1200,
 ) -> bytes:
-    """เรนเดอร์ปก 1:1 แสดงใบงานใหญ่ 3 ภาพเรียงเคียงกัน ไม่ซ้อนทับกัน + ป้าย NO PREP PRINTABLE และจำนวนหน้าตัวใหญ่"""
+    """เรนเดอร์ปก 1:1 สัดส่วนใบงานปกติ: 2 แผ่นหลังคู่กัน + แผ่นที่ 3 วางทับตรงกลางเยื้องขึ้นบนนิดนึงแบบเด่นที่สุด"""
     w = h = int(size_px)
     canvas = Image.new("RGBA", (w, h), (222, 245, 255, 255))
     draw = ImageDraw.Draw(canvas)
@@ -609,7 +609,7 @@ def _render_bold_tpt_cover_png(
 
     _draw_outlined_text(
         draw,
-        (70, 62),
+        (70, 56),
         headline_txt,
         font=font_h1,
         fill=(255, 214, 46, 255),
@@ -619,7 +619,7 @@ def _render_bold_tpt_cover_png(
 
     _draw_outlined_text(
         draw,
-        (74, 168),
+        (74, 158),
         sub_txt,
         font=font_h2,
         fill=(255, 255, 255, 255),
@@ -627,10 +627,10 @@ def _render_bold_tpt_cover_png(
         stroke_width=5,
     )
 
-    bar_y0, bar_y1 = 236, 316
+    bar_y0, bar_y1 = 222, 298
     draw.rounded_rectangle(
         [70, bar_y0, 742, bar_y1],
-        radius=22,
+        radius=20,
         fill=(255, 86, 86, 255),
         outline=(255, 255, 255, 255),
         width=5,
@@ -645,7 +645,7 @@ def _render_bold_tpt_cover_png(
 
     draw.rounded_rectangle(
         [764, bar_y0, w - 70, bar_y1],
-        radius=22,
+        radius=20,
         fill=(22, 163, 74, 255),
         outline=(255, 255, 255, 255),
         width=5,
@@ -658,50 +658,98 @@ def _render_bold_tpt_cover_png(
         fill=(255, 255, 255, 255),
     )
 
-    # ใบงาน 3 ภาพ วางเรียงเคียงกัน 3 คอลัมน์แบบไม่ซ้อนทับกัน
-    sheet_top = 352
-    sheet_bottom = h - 72
-    gap_x = 24
-    side_pad = 64
-    sheet_w = (w - 2 * side_pad - 2 * gap_x) // 3
+    # สัดส่วนใบงานปกติ (US Letter 8.5 : 11 -> ratio ~ 0.7727)
+    letter_ratio = 8.5 / 11.0
 
-    slots = [
-        (side_pad + 0 * (sheet_w + gap_x), sheet_top, side_pad + 0 * (sheet_w + gap_x) + sheet_w, sheet_bottom, "PAGE 1"),
-        (side_pad + 1 * (sheet_w + gap_x), sheet_top, side_pad + 1 * (sheet_w + gap_x) + sheet_w, sheet_bottom, "PAGE 2"),
-        (side_pad + 2 * (sheet_w + gap_x), sheet_top, side_pad + 2 * (sheet_w + gap_x) + sheet_w, sheet_bottom, "PAGE 3"),
+    # 2 แผ่นหลังวางคู่กันด้านซ้ายและขวา
+    back_h = 640
+    back_w = int(back_h * letter_ratio)  # ~494 px
+    back_y0 = 382
+    back_y1 = back_y0 + back_h
+
+    back_slots = [
+        (74, back_y0, 74 + back_w, back_y1, "PAGE 1", 5),
+        (w - 74 - back_w, back_y0, w - 74, back_y1, "PAGE 2", 5),
     ]
 
-    for idx, (x0, y0, x1, y1, fallback_lbl) in enumerate(slots):
+    for idx, (x0, y0, x1, y1, fallback_lbl, bw) in enumerate(back_slots):
+        draw.rounded_rectangle(
+            [x0 - 5, y0 + 5, x1 + 5, y1 + 5],
+            radius=18,
+            fill=(15, 23, 42, 45),
+        )
         draw.rounded_rectangle(
             [x0, y0, x1, y1],
-            radius=20,
+            radius=16,
             fill=(255, 255, 255, 255),
-            outline=(30, 64, 120, 255),
-            width=6,
+            outline=(51, 85, 135, 255),
+            width=bw,
         )
         placed = False
         if idx < len(preview_pngs):
             try:
                 p_im = Image.open(io.BytesIO(preview_pngs[idx][1])).convert("RGBA")
-                target_box = p_im.resize((x1 - x0 - 14, y1 - y0 - 14), Image.Resampling.LANCZOS)
-                canvas.alpha_composite(target_box, (x0 + 7, y0 + 7))
+                target_box = p_im.resize((x1 - x0 - 12, y1 - y0 - 12), Image.Resampling.LANCZOS)
+                canvas.alpha_composite(target_box, (x0 + 6, y0 + 6))
                 placed = True
             except Exception:
                 placed = False
 
         if not placed:
-            f_s = _load_bold_font(font_path, 38)
+            f_s = _load_bold_font(font_path, 34)
             sb = draw.textbbox((0, 0), fallback_lbl, font=f_s)
             draw.text(
                 (x0 + ((x1 - x0) - (sb[2] - sb[0])) // 2, y0 + ((y1 - y0) - (sb[3] - sb[1])) // 2),
                 fallback_lbl,
                 font=f_s,
-                fill=(30, 64, 120, 255),
+                fill=(51, 85, 135, 255),
             )
+
+    # แผ่นที่ 3 (หน้าเด่นที่สุด) วางทับตรงกลางด้านหน้า เยื้องขึ้นด้านบนนิดนึง
+    hero_h = 675
+    hero_w = int(hero_h * letter_ratio)  # ~521 px
+    hero_x0 = (w - hero_w) // 2
+    hero_x1 = hero_x0 + hero_w
+    hero_y0 = 338
+    hero_y1 = hero_y0 + hero_h
+
+    draw.rounded_rectangle(
+        [hero_x0 - 8, hero_y0 + 10, hero_x1 + 8, hero_y1 + 12],
+        radius=22,
+        fill=(15, 23, 42, 85),
+    )
+    draw.rounded_rectangle(
+        [hero_x0 - 6, hero_y0 - 6, hero_x1 + 6, hero_y1 + 6],
+        radius=20,
+        fill=(255, 214, 46, 255),
+        outline=(20, 46, 96, 255),
+        width=7,
+    )
+
+    hero_placed = False
+    if len(preview_pngs) >= 3:
+        try:
+            h_im = Image.open(io.BytesIO(preview_pngs[2][1])).convert("RGBA")
+            h_box = h_im.resize((hero_w - 14, hero_h - 14), Image.Resampling.LANCZOS)
+            canvas.alpha_composite(h_box, (hero_x0 + 7, hero_y0 + 7))
+            hero_placed = True
+        except Exception:
+            hero_placed = False
+
+    if not hero_placed:
+        f_h = _load_bold_font(font_path, 42)
+        hb = draw.textbbox((0, 0), "PAGE 3", font=f_h)
+        draw.text(
+            (hero_x0 + (hero_w - (hb[2] - hb[0])) // 2, hero_y0 + (hero_h - (hb[3] - hb[1])) // 2),
+            "PAGE 3",
+            font=f_h,
+            fill=(20, 46, 96, 255),
+        )
 
     out_buf = io.BytesIO()
     canvas.convert("RGB").save(out_buf, format="PNG")
     return out_buf.getvalue()
+
 
 
 def _generate_real_ai_cover_image(
