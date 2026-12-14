@@ -7,6 +7,7 @@ import os
 import random
 import re
 import tempfile
+import time
 import urllib.request
 import zipfile
 from dataclasses import dataclass, field
@@ -116,6 +117,10 @@ FRAME_OPTIONS = _wg(
 WorksheetConfig = _wg("WorksheetConfig", _FallbackConfig)
 
 
+def _generate_fresh_seed() -> int:
+    return random.SystemRandom().randint(100000, 9999999)
+
+
 def _fallback_get_topics_for_grade(grade_level: str) -> dict[str, tuple[str, str, str]]:
     grade_topics = _wg("GRADE_TOPICS", {})
     if isinstance(grade_topics, dict) and grade_level in grade_topics:
@@ -162,10 +167,20 @@ def _fallback_generate_packet_data(cfg, categories_map):
     if not t_keys:
         t_keys = list(topic_map.keys())
 
-    rng = random.Random(int(getattr(cfg, "seed", 2026)))
+    rng = random.Random(int(getattr(cfg, "seed", _generate_fresh_seed())))
     accents = ["#1E3A8A", "#0F766E", "#B45309", "#7E22CE", "#BE123C"]
     pages_out = []
     n_pages = max(1, int(getattr(cfg, "total_pages", 25)))
+
+    pool_imgs: list[tuple[str, str]] = []
+    sel_cats = getattr(cfg, "selected_categories", None) or list(categories_map.keys())
+    for cname in sel_cats:
+        for ip in categories_map.get(cname, []):
+            pool_imgs.append((cname, str(ip)))
+    if not pool_imgs:
+        for cname, ilist in categories_map.items():
+            for ip in ilist:
+                pool_imgs.append((cname, str(ip)))
 
     for p_idx in range(n_pages):
         tk = t_keys[p_idx % len(t_keys)]
@@ -173,15 +188,16 @@ def _fallback_generate_packet_data(cfg, categories_map):
         items = []
         used_sigs = set()
         for q_i in range(1, 11):
-            for _ in range(60):
+            chosen_src = rng.choice(pool_imgs) if pool_imgs else ("cat", None)
+            for _ in range(80):
                 if f_kind == "sub_row":
                     hi = rng.randint(3, max(4, max_n))
                     lo = rng.randint(1, max(1, hi - 1))
-                    it = {"idx": q_i, "op_sym": "-", "left_n": hi, "right_n": lo, "answer": str(hi - lo)}
+                    it = {"idx": q_i, "src": chosen_src, "op_sym": "-", "left_n": hi, "right_n": lo, "answer": str(hi - lo)}
                 else:
                     a = rng.randint(1, max(1, max_n - 1))
                     b = rng.randint(1, max(1, max_n - a))
-                    it = {"idx": q_i, "op_sym": "+", "left_n": a, "right_n": b, "answer": str(a + b)}
+                    it = {"idx": q_i, "src": chosen_src, "op_sym": "+", "left_n": a, "right_n": b, "answer": str(a + b)}
                 sig = f"{f_kind}:{it.get('op_sym')}:{it.get('left_n')}:{it.get('right_n')}"
                 if sig not in used_sigs:
                     used_sigs.add(sig)
@@ -196,8 +212,9 @@ def _fallback_generate_packet_data(cfg, categories_map):
                 title=t_title,
                 instruction=t_inst,
                 format_kind=f_kind,
-                layout_id=p_idx % 9,
+                layout_id=rng.randint(0, 8),
                 accent_hex=accents[p_idx % len(accents)],
+                badge_src=rng.choice(pool_imgs) if pool_imgs else ("cat", None),
                 items=items,
                 extra={},
             )
@@ -248,6 +265,21 @@ def _fallback_render_pdf(pages, cfg, custom_font_path=None, page_subset=None, in
 
 
 def _fallback_rebind(page, categories_map, selected_categories, seed_salt=2026):
+    rng = random.Random(int(seed_salt))
+    pool = []
+    cats = selected_categories or list(categories_map.keys())
+    for c in cats:
+        for p in categories_map.get(c, []):
+            pool.append((c, str(p)))
+    if not pool:
+        for c, plist in categories_map.items():
+            for p in plist:
+                pool.append((c, str(p)))
+    if pool:
+        page.badge_src = rng.choice(pool)
+        for it in getattr(page, "items", []):
+            if isinstance(it, dict):
+                it["src"] = rng.choice(pool)
     return page
 
 
@@ -303,15 +335,43 @@ _wg_render_pdf_from_pages = _wg("render_pdf_from_pages")
 select_4_preview_pages = _wg("select_4_preview_pages", lambda pages: [1, 2, 3, 4][: len(pages)])
 
 
+def _randomize_images_across_pages(pages_list, categories_map, selected_categories, seed_salt: int):
+    rng = random.Random(int(seed_salt))
+    pool = []
+    cats = selected_categories or list(categories_map.keys())
+    for c in cats:
+        for p in categories_map.get(c, []):
+            pool.append((c, str(p)))
+    if not pool:
+        for c, plist in categories_map.items():
+            for p in plist:
+                pool.append((c, str(p)))
+    if not pool:
+        return pages_list
+
+    for p in pages_list:
+        rng.shuffle(pool)
+        try:
+            p.badge_src = pool[0]
+        except Exception:
+            pass
+        for idx_i, it in enumerate(getattr(p, "items", [])):
+            if isinstance(it, dict):
+                it["src"] = pool[idx_i % len(pool)]
+    return pages_list
+
+
 def generate_packet_data(cfg, categories_map):
+    salt = int(getattr(cfg, "seed", _generate_fresh_seed()))
+    res = None
     if callable(_wg_generate_packet_data):
         try:
             res = _wg_generate_packet_data(cfg, categories_map)
-            if res:
-                return res
         except Exception:
-            pass
-    return _fallback_generate_packet_data(cfg, categories_map)
+            res = None
+    if not res:
+        res = _fallback_generate_packet_data(cfg, categories_map)
+    return _randomize_images_across_pages(res, categories_map, getattr(cfg, "selected_categories", []), salt)
 
 
 def render_pdf_from_pages(pages, cfg, custom_font_path=None, page_subset=None, include_answer_key=True):
@@ -395,7 +455,6 @@ def _save_persisted_state(updates: dict):
 
 
 def _load_persistent_categories_meta() -> dict[str, str]:
-    """คืนค่า map ของ {ชื่อหมวดหมู่: โฟลเดอร์ที่บันทึกถาวร}"""
     out: dict[str, str] = {}
     try:
         if PERSISTENT_CAT_META_FILE.exists():
@@ -506,7 +565,6 @@ def _render_bold_tpt_cover_png(
     subheadline_scale: float = 1.1,
     size_px: int = 1200,
 ) -> bytes:
-    """เรนเดอร์ปก 1:1 แบบไม่มีการ์ตูนมุมขวา เน้นใบงานขนาดใหญ่เรียงไม่ทับกัน + ป้าย NO PREP PRINTABLE และจำนวนหน้าตัวใหญ่"""
     w = h = int(size_px)
     canvas = Image.new("RGBA", (w, h), (222, 245, 255, 255))
     draw = ImageDraw.Draw(canvas)
@@ -569,7 +627,6 @@ def _render_bold_tpt_cover_png(
         stroke_width=5,
     )
 
-    # แถบป้ายขนาดใหญ่เด่นชัดด้านบนกลาง: NO PREP PRINTABLE + จำนวนหน้า
     bar_y0, bar_y1 = 244, 326
     draw.rounded_rectangle(
         [76, bar_y0, 745, bar_y1],
@@ -601,10 +658,8 @@ def _render_bold_tpt_cover_png(
         fill=(255, 255, 255, 255),
     )
 
-    # ใบงานขนาดใหญ่ 2 แผ่น วางเรียงเคียงกันแบบตรงๆ ไม่ซ้อนทับกัน
     sheet_top = 356
     sheet_bottom = h - 72
-    sheet_h = sheet_bottom - sheet_top
     gap_x = 36
     side_pad = 76
     sheet_w = (w - 2 * side_pad - gap_x) // 2
@@ -680,7 +735,7 @@ def _generate_real_ai_cover_image(
     return rendered_png, f"สร้างภาพปก 1:1 โหมดฟรีสำเร็จ (ใบงานใหญ่ 2 แผ่นไม่ซ้อนกัน • NO PREP PRINTABLE • {pages_cnt} PAGES)"
 
 
-def _ensure_valid_image_bytes(raw_bytes, fallback_title: str = "KINDERGARTEN MATH", fallback_sub: str = "US Math Pack") -> bytes:
+def _ensure_valid_image_bytes(raw_bytes, fallback_title: str = "KINDERGARTEN MATH", fallback_sub: str = "US Curriculum • Medium") -> bytes:
     if isinstance(raw_bytes, (bytes, bytearray)) and len(raw_bytes) > 100:
         try:
             with Image.open(io.BytesIO(raw_bytes)) as im:
@@ -1133,8 +1188,11 @@ if "2.5" in saved_gemini_model:
     saved_gemini_model = LATEST_GEMINI_MODEL
 saved_gemini_ok = bool(persisted_init.get("gemini_connected") and (saved_gemini_key or secret_gemini_key))
 
+# สุ่ม Seed ใหม่เสมอเมื่อเปิดหน้าเว็บใหม่ เพื่อให้ตัวเลขและรูปภาพเปลี่ยนใหม่ไม่ซ้ำของเก่า
 if "std_seed_val" not in st.session_state:
-    st.session_state["std_seed_val"] = int(persisted_init.get("std_seed_val") or 2026)
+    st.session_state["std_seed_val"] = _generate_fresh_seed()
+if "auto_run_counter" not in st.session_state:
+    st.session_state["auto_run_counter"] = 1
 if "active_font_choice" not in st.session_state:
     saved_font = str(persisted_init.get("active_font_choice") or TPT_15_FONTS[0][0])
     st.session_state["active_font_choice"] = saved_font
@@ -1170,7 +1228,7 @@ if "cat_manage_msg" not in st.session_state:
 
 st.markdown("## 🐾 Happy Paws Learning — Worksheet Studio")
 st.caption(
-    '8.5" x 11" US Letter • หัวข้อคณิตตามหลักสูตรฝั่งอเมริกา • หน้าพรีวิว 1 ใบความเร็วสูงเมื่อเปลี่ยนฟอนต์/ภาพ/กรอบ • '
+    '8.5" x 11" US Letter • เปิดหน้าหรือเปลี่ยนเรื่อง/ตั้งค่าเมื่อไร โจทย์และภาพสุ่มเปลี่ยนใหม่เสมอไม่ซ้ำของเก่า • '
     "ปกสไตล์ TpT ใบงานใหญ่เรียงสวยไม่ทับกัน + NO PREP PRINTABLE + จำนวนหน้าตัวใหญ่"
 )
 
@@ -1271,6 +1329,8 @@ with st.sidebar:
         saved_cnt = _save_files_to_persistent_category(uploaded_imgs, target_upload_cat)
         if saved_cnt > 0:
             st.session_state["cat_manage_msg"] = f"บันทึกรูปภาพ {saved_cnt} ไฟล์ลงหมวด '{target_upload_cat}' แบบถาวรแล้ว"
+            st.session_state["std_seed_val"] = _generate_fresh_seed()
+            st.session_state["auto_run_counter"] += 1
             st.session_state.pop("std_art_cache_key", None)
 
     uploaded_fonts = st.file_uploader(
@@ -1334,16 +1394,22 @@ with st.sidebar:
     difficulty = st.selectbox("ระดับความยาก (Difficulty)", list(DIFFICULTY_PROFILES.keys()), index=1)
     total_pages = st.slider("จำนวนหน้าใบงาน (สูงสุด 100 หน้า)", min_value=1, max_value=100, value=25)
 
-    if "std_seed_input" not in st.session_state:
-        st.session_state["std_seed_input"] = int(st.session_state["std_seed_val"])
-
-    seed = st.number_input(
-        "Seed (สุ่มโจทย์ซ้ำได้)",
-        min_value=1,
-        max_value=999999,
-        key="std_seed_input",
+    # ตรวจจับการเปลี่ยนเรื่อง/ระดับชั้น/ความยาก/จำนวนหน้า/หมวดภาพ ให้สุ่มโจทย์และภาพใหม่เสมอ
+    selection_signature = (
+        grade_level,
+        difficulty,
+        tuple(selected_topics),
+        tuple(selected_categories),
+        int(total_pages),
     )
-    st.session_state["std_seed_val"] = int(seed)
+    if st.session_state.get("last_selection_signature") != selection_signature:
+        st.session_state["last_selection_signature"] = selection_signature
+        st.session_state["std_seed_val"] = _generate_fresh_seed()
+        st.session_state["auto_run_counter"] += 1
+
+    seed = int(st.session_state["std_seed_val"])
+    st.caption(f"🎲 รหัสชุดโจทย์ปัจจุบัน: `{seed}` (เปลี่ยนใหม่ทุกครั้งที่เปิดหน้าหรือเลือกเรื่อง/ตั้งค่าใหม่)")
+
     topic_order_mode = st.selectbox("การเรียงลำดับหน้า", ["Varied Every Page", "Grouped by Topic"], index=0)
     include_answer_key = st.checkbox("รวมหน้าเฉลย (Answer Key Overlay)", value=True)
 
@@ -1389,6 +1455,7 @@ cfg_key = (
     cfg.total_pages,
     cfg.seed,
     cfg.topic_order_mode,
+    st.session_state["auto_run_counter"],
 )
 
 if "std_pages_data" not in st.session_state or st.session_state.get("std_last_cfg_key") != cfg_key:
@@ -1429,7 +1496,7 @@ listing_plan: ListingDesignPlan = st.session_state["listing_plan"]
 
 def _force_mutate_duplicates_and_refresh(current_pages: list) -> tuple[list, int, str]:
     pgs = copy.deepcopy(current_pages)
-    rng = random.Random(int(seed) + random.randint(1000, 999999))
+    rng = random.SystemRandom()
     seen_global: set[str] = set()
     changed = 0
 
@@ -1471,8 +1538,9 @@ def _force_mutate_duplicates_and_refresh(current_pages: list) -> tuple[list, int
             p0.items[0] = mutated0
             changed = 1
 
+    pgs = _randomize_images_across_pages(pgs, categories_map, selected_categories, rng.randint(1, 9999999))
     w_after, c_after = _count_duplicate_issues(pgs)
-    msg = f"แก้ไขโจทย์ซ้ำและอัปเดตโจทย์แล้ว ({changed} ข้อ) — ซ้ำในหน้าเดียวกัน: {w_after} จุด, ซ้ำข้ามหน้า: {c_after} จุด"
+    msg = f"แก้ไขโจทย์ซ้ำและสุ่มภาพ/ตัวเลขใหม่แล้ว ({changed} ข้อ) — ซ้ำในหน้าเดียวกัน: {w_after} จุด, ซ้ำข้ามหน้า: {c_after} จุด"
     return pgs, changed, msg
 
 
@@ -1486,10 +1554,9 @@ def _run_one_click_dedup():
 col_a1, col_a2, col_a3 = st.columns([1.1, 1.1, 2.2])
 with col_a1:
     if st.button("🎲 สร้างชุดโจทย์ใหม่ทั้งหมด", use_container_width=True):
-        next_seed = int(seed) + 1
+        next_seed = _generate_fresh_seed()
         st.session_state["std_seed_val"] = next_seed
-        st.session_state["std_seed_input"] = next_seed
-        _save_persisted_state({"std_seed_val": next_seed})
+        st.session_state["auto_run_counter"] += 1
         cfg.seed = next_seed
         new_cfg_key = (
             cfg.grade_level,
@@ -1499,6 +1566,7 @@ with col_a1:
             cfg.total_pages,
             cfg.seed,
             cfg.topic_order_mode,
+            st.session_state["auto_run_counter"],
         )
         fresh = generate_packet_data(cfg, categories_map)
         fresh, _ = _enforce_strict_dedup(fresh, cfg, categories_map, seed_val=next_seed)
@@ -1511,7 +1579,7 @@ with col_a1:
 with col_a2:
     if st.button("🖼️ เปลี่ยนภาพโจทย์ทั้งชุด", use_container_width=True):
         st.session_state["std_pages_data"] = [
-            rebind_page_to_categories(p, categories_map, selected_categories, seed_salt=int(seed) + random.randint(1, 999))
+            rebind_page_to_categories(p, categories_map, selected_categories, seed_salt=random.SystemRandom().randint(10, 9999999))
             for p in pages_data
         ]
         st.session_state.pop("std_art_cache_key", None)
@@ -1549,7 +1617,7 @@ with col_a3:
                 target_p.title = ai_pack["title"]
                 target_p.instruction = ai_pack["instruction"]
                 pool_now = wg.get_pool_for_categories(categories_map, cfg.selected_categories)
-                srcs_now = wg.pick_unique_sources(len(ai_pack["problems"]), random.Random(int(seed) + int(p_target) * 31), pool_now)
+                srcs_now = wg.pick_unique_sources(len(ai_pack["problems"]), random.SystemRandom(), pool_now)
                 new_items = []
                 for idx_p, pr in enumerate(ai_pack["problems"], start=1):
                     new_items.append({
@@ -1914,7 +1982,7 @@ elif selected_section == section_labels[1]:
                 upd_pgs[int(quick_pg_num) - 1],
                 categories_map,
                 selected_categories,
-                seed_salt=random.randint(10, 99999),
+                seed_salt=random.SystemRandom().randint(10, 9999999),
             )
             st.session_state["std_pages_data"] = upd_pgs
             st.session_state.pop("std_art_cache_key", None)
