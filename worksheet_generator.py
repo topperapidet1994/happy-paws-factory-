@@ -107,7 +107,6 @@ class PageData:
 
 
 def _build_diverse_topics_for_grade(grade_tag: str) -> dict[str, tuple[str, str, str]]:
-    """สร้างชุดหัวข้อคณิตศาสตร์ที่หลากหลายและตัดรูปแบบที่ซ้ำซ้อนออก"""
     if grade_tag == "Pre-K":
         specs = [
             ("Count Sets & Write Numerals", "Count the pictures in each box and write the number.", "count_box"),
@@ -135,7 +134,7 @@ def _build_diverse_topics_for_grade(grade_tag: str) -> dict[str, tuple[str, str,
             ("Doubles Facts to 10", "Add the number to itself and write the sum.", "double_add"),
             ("Missing Addend Within 10", "Write the missing number to complete the sum.", "missing_add_part"),
             ("Missing Subtrahend Within 10", "Write the missing number to complete the subtraction.", "missing_sub_part"),
-            ("Number Before & After", "Write the number that comes right before in the box.", "missing_before"),
+            ("Number Before Check", "Write the number that comes right before in the box.", "missing_before"),
             ("Next Number in Sequence", "Write the number that comes right after in the box.", "missing_after"),
             ("Pattern Sequences (A, B, C)", "Look at the pattern and circle A, B, or C for what comes next.", "pattern_abc"),
             ("Mixed Add & Subtract Steps", "Solve each problem carefully and write the answer.", "num_step_sub"),
@@ -450,7 +449,7 @@ def _row_count_for_grade_and_diff(
     base = default_even if (variant_index % 2 == 0) else default_odd
     if grade_tag == "Pre-K":
         base = min(4, base)
-    return max(3, min(6, base + boost + jitter))
+    return max(3, min(5, base + boost + jitter))
 
 
 def _clean_label(raw: str) -> str:
@@ -458,7 +457,6 @@ def _clean_label(raw: str) -> str:
 
 
 def _subformats_for_single_topic(base_kind: str, grade_tag: str, difficulty: str) -> list[tuple[str, str, str]]:
-    """แตกหลายรูปแบบย่อยเมื่อผู้ใช้เลือกเพียง 1 หัวข้อ พร้อมปรับตามระดับชั้นและความยาก"""
     diff_tag = f"{difficulty} Mode"
     if base_kind == "count_box":
         return [
@@ -541,7 +539,7 @@ def _build_expr_item(
     ans = ""
     candidate: dict = {}
 
-    for _ in range(40):
+    for _ in range(45):
         n1 = rng.randint(low, max(low + 3, cap_hi))
         n2 = rng.randint(1, max(3, min(12, max(3, cap_hi // 2 + 1))))
         n3 = rng.randint(1, max(3, min(8, diff_bonus + 3)))
@@ -684,9 +682,9 @@ def generate_single_page_data(
         if cfg.difficulty == "Easy" or grade_tag == "Pre-K":
             grid_shapes = [(2, 2), (1, 4)]
         elif cfg.difficulty == "Challenge" or grade_tag in ("Grade 2", "Grade 3"):
-            grid_shapes = [(2, 3), (3, 3), (3, 4)]
+            grid_shapes = [(2, 3), (3, 3)]
         else:
-            grid_shapes = [(2, 2), (2, 3), (3, 2)]
+            grid_shapes = [(2, 2), (2, 3)]
         rows, cols = grid_shapes[(layout_id + variant_index) % len(grid_shapes)]
         n = rows * cols
         srcs = pick_unique_sources(n, rng, pool)
@@ -708,7 +706,7 @@ def generate_single_page_data(
             page.items.append(item)
 
     elif kind == "compare_sym":
-        rows = _row_count_for_grade_and_diff(cfg, grade_tag, default_even=4, default_odd=5, variant_index=variant_index, rng=rng)
+        rows = _row_count_for_grade_and_diff(cfg, grade_tag, default_even=4, default_odd=4, variant_index=variant_index, rng=rng)
         srcs = pick_unique_sources(rows * 2, rng, pool)
         for i in range(rows):
             ln, rn = rng.randint(low, high), rng.randint(low, high)
@@ -744,7 +742,7 @@ def generate_single_page_data(
             page.items.append(item)
 
     elif kind == "match_num":
-        rows = _row_count_for_grade_and_diff(cfg, grade_tag, default_even=4, default_odd=5, variant_index=variant_index, rng=rng)
+        rows = _row_count_for_grade_and_diff(cfg, grade_tag, default_even=4, default_odd=4, variant_index=variant_index, rng=rng)
         srcs = pick_unique_sources(rows, rng, pool)
         pool_nums = list(range(low, max(high, low + rows + 4) + 1))
         true_nums = rng.sample(pool_nums, min(rows, len(pool_nums)))
@@ -767,7 +765,7 @@ def generate_single_page_data(
             page.items.append(item)
 
     elif kind in ("pick_max", "pick_min"):
-        rows = _row_count_for_grade_and_diff(cfg, grade_tag, default_even=4, default_odd=5, variant_index=variant_index, rng=rng)
+        rows = _row_count_for_grade_and_diff(cfg, grade_tag, default_even=4, default_odd=4, variant_index=variant_index, rng=rng)
         srcs = pick_unique_sources(rows * 2, rng, pool)
         for i in range(rows):
             a, b = rng.sample(range(low, max(high, low + 5) + 1), 2)
@@ -855,7 +853,7 @@ def generate_single_page_data(
             page.items.append(item)
 
     elif kind == "pattern_abc":
-        rows = _row_count_for_grade_and_diff(cfg, grade_tag, default_even=4, default_odd=5, variant_index=variant_index, rng=rng)
+        rows = _row_count_for_grade_and_diff(cfg, grade_tag, default_even=4, default_odd=4, variant_index=variant_index, rng=rng)
         srcs = pick_unique_sources(rows * 3, rng, pool)
         labels = ["A", "B", "C"]
         for i in range(rows):
@@ -912,7 +910,6 @@ def deduplicate_packet_items(
     categories_map: dict[str, list[Path]],
     rng: random.Random | None = None,
 ) -> list[PageData]:
-    """ตรวจสอบและแทนที่โจทย์ซ้ำทั้งในหน้าเดียวกันและข้ามหน้าให้ไม่ซ้ำกัน"""
     work_rng = rng if rng is not None else random.Random(cfg.seed + 777)
     pool = get_pool_for_categories(categories_map, cfg.selected_categories)
     grade_tag = GRADE_LEVELS.get(cfg.grade_level, GRADE_LEVELS["Kindergarten (Ages 5-6)"])["grade_tag"]
@@ -1334,27 +1331,45 @@ def draw_fallback_animal(c: canvas.Canvas, x: float, y: float, w: float, h: floa
     c.restoreState()
 
 
-def draw_animal_image(c: canvas.Canvas, src: tuple[str, str | None], x: float, y: float, w: float, h: float):
+def draw_animal_image(
+    c: canvas.Canvas,
+    src: tuple[str, str | None],
+    x: float,
+    y: float,
+    w: float,
+    h: float,
+    max_dim: float | None = None,
+):
     if w <= 3 or h <= 3:
         return
+    eff_w = min(w, max_dim) if max_dim is not None else w
+    eff_h = min(h, max_dim) if max_dim is not None else h
+    ox = x + (w - eff_w) / 2.0
+    oy = y + (h - eff_h) / 2.0
+
     _, path_str = src
     if not path_str:
-        draw_fallback_animal(c, x, y, w, h)
+        draw_fallback_animal(c, ox, oy, eff_w, eff_h)
         return
     cached = _get_cached_reader(path_str)
     if cached is None:
-        draw_fallback_animal(c, x, y, w, h)
+        draw_fallback_animal(c, ox, oy, eff_w, eff_h)
         return
     reader, (iw, ih) = cached
-    pad_x = max(1.0, w * 0.04)
-    pad_y = max(1.0, h * 0.04)
-    avail_w = max(2.0, w - 2 * pad_x)
-    avail_h = max(2.0, h - 2 * pad_y)
+    pad_x = max(1.0, eff_w * 0.05)
+    pad_y = max(1.0, eff_h * 0.05)
+    avail_w = max(2.0, eff_w - 2 * pad_x)
+    avail_h = max(2.0, eff_h - 2 * pad_y)
     scale = min(avail_w / iw, avail_h / ih)
     dw = max(2.0, iw * scale)
     dh = max(2.0, ih * scale)
-    dx = x + (w - dw) / 2.0
-    dy = y + (h - dh) / 2.0
+    dx = ox + (eff_w - dw) / 2.0
+    dy = oy + (eff_h - dh) / 2.0
+
+    c.saveState()
+    clip = c.beginPath()
+    clip.rect(x, y, w, h)
+    c.clipPath(clip, stroke=0)
     c.drawImage(
         reader,
         dx,
@@ -1364,6 +1379,7 @@ def draw_animal_image(c: canvas.Canvas, src: tuple[str, str | None], x: float, y
         mask="auto",
         preserveAspectRatio=True,
     )
+    c.restoreState()
 
 
 def _cluster_grid_dims(count: int, w: float, h: float) -> tuple[int, int]:
@@ -1411,6 +1427,7 @@ def draw_animal_cluster(
     gap_y = min(4.0, max(1.0, h * 0.025))
     slot_w = max(2.0, (w - gap_x * (cols - 1)) / cols)
     slot_h = max(2.0, (h - gap_y * (rows - 1)) / rows)
+    max_single_dim = min(slot_w, slot_h, 76.0 if count == 1 else 62.0)
 
     for idx in range(count):
         r, col = divmod(idx, cols)
@@ -1419,7 +1436,7 @@ def draw_animal_cluster(
         row_x = x + (w - row_w) / 2.0
         ix = row_x + col * (slot_w + gap_x)
         iy = y + h - (r + 1) * slot_h - r * gap_y
-        draw_animal_image(c, src, ix, iy, slot_w, slot_h)
+        draw_animal_image(c, src, ix, iy, slot_w, slot_h, max_dim=max_single_dim)
 
     _ = jitter_seed
     c.restoreState()
@@ -1484,7 +1501,7 @@ def draw_page_chrome(
     tint = colors.HexColor("#FEF2F2") if is_answer_overlay else colors.HexColor(page.tint_hex)
     margin_x = 0.36 * inch
     margin_top = 0.30 * inch
-    margin_bottom = 0.40 * inch
+    margin_bottom = 0.42 * inch
     content_w = page_w - 2 * margin_x
 
     c.saveState()
@@ -1592,7 +1609,7 @@ def draw_page_chrome(
     c.setFillColor(colors.white)
     c.setLineWidth(1.0)
     c.roundRect(margin_x, iy - inst_h, content_w, inst_h, radius=6, stroke=1, fill=1)
-    draw_animal_image(c, page.badge_src, margin_x + 6, iy - inst_h + 2, inst_h - 4, inst_h - 4)
+    draw_animal_image(c, page.badge_src, margin_x + 6, iy - inst_h + 2, inst_h - 4, inst_h - 4, max_dim=inst_h - 4)
     c.setFillColor(colors.HexColor("#0F172A"))
     c.setFont("Helvetica-Bold", 8.8)
     c.drawString(margin_x + inst_h + 4, iy - inst_h / 2.0 - 3.0, page.instruction)
@@ -1649,7 +1666,7 @@ def render_page_items(
             c.drawString(cx + 8, cy + ch - 14, f"{item['idx']}.")
 
             bw = min(68.0, cw * 0.46)
-            bh = min(28.0, max(20.0, ch * 0.17))
+            bh = min(26.0, max(19.0, ch * 0.16))
             bx = cx + (cw - bw) / 2.0
             ans_reserve = bh + 12.0
             if box_flip and (idx % 2 == 1):
@@ -1677,7 +1694,7 @@ def render_page_items(
             c.restoreState()
 
     elif kind == "compare_sym":
-        rows = len(page.items)
+        rows = max(1, len(page.items))
         gap = 6.5
         rh = (h - gap * (rows - 1)) / rows
         for idx, item in enumerate(page.items):
@@ -1688,7 +1705,7 @@ def render_page_items(
             c.setLineWidth(1.3)
             c.roundRect(x, ry, w, rh, radius=9, stroke=1, fill=1)
 
-            box_sz = min(38.0, rh * 0.38)
+            box_sz = min(36.0, max(24.0, rh * 0.34))
             mid_x = x + w / 2.0 - box_sz / 2.0
             mid_y = ry + (rh - box_sz) / 2.0 - 2.0
             draw_answer_box(c, mid_x, mid_y, box_sz, box_sz, accent, "> / < / =", overlay_answer=item["answer"] if is_answer_overlay else None)
@@ -1704,13 +1721,13 @@ def render_page_items(
             c.restoreState()
 
     elif kind == "match_num":
-        rows = len(page.items)
+        rows = max(1, len(page.items))
         right_nums = page.extra.get("right_nums", [it["count"] for it in page.items])
         gap = 6.5
         rh = (h - gap * (rows - 1)) / rows
         left_w = w * 0.65
         right_w = w * 0.17
-        num_box_h = min(54.0, rh * 0.60)
+        num_box_h = min(50.0, max(32.0, rh * 0.56))
         for idx, item in enumerate(page.items):
             ry = top_y - (idx + 1) * rh - idx * gap
             c.saveState()
@@ -1748,9 +1765,9 @@ def render_page_items(
             c.restoreState()
 
     elif kind in ("pick_max", "pick_min"):
-        rows = len(page.items)
-        gap = 5.5
-        rh = (h - gap * max(0, rows - 1)) / max(1, rows)
+        rows = max(1, len(page.items))
+        gap = 6.5
+        rh = (h - gap * max(0, rows - 1)) / rows
         for idx, item in enumerate(page.items):
             ry = top_y - (idx + 1) * rh - idx * gap
             c.saveState()
@@ -1759,10 +1776,15 @@ def render_page_items(
             c.setLineWidth(1.3)
             c.roundRect(x, ry, w, rh, radius=8, stroke=1, fill=1)
 
+            prompt_h = 16.0
+            img_bot = ry + prompt_h + 6.0
+            img_top = ry + rh - 6.0
+            img_h = max(16.0, img_top - img_bot)
+
             ans_bw = 62.0
-            ans_bh = min(26.0, max(18.0, rh * 0.23))
+            ans_bh = min(26.0, max(18.0, img_h * 0.42))
             ans_bx = x + w - ans_bw - 10.0
-            ans_by = ry + (rh - ans_bh) / 2.0
+            ans_by = img_bot + (img_h - ans_bh) / 2.0
             draw_answer_box(
                 c,
                 ans_bx,
@@ -1774,10 +1796,6 @@ def render_page_items(
                 overlay_answer=item["answer"] if is_answer_overlay else None,
             )
 
-            prompt_h = 14.0
-            img_bot = ry + prompt_h + 5.0
-            img_top = ry + rh - 5.0
-            img_h = max(14.0, img_top - img_bot)
             groups_w = max(44.0, (ans_bx - 14.0) - (x + 10.0))
             half_w = max(18.0, (groups_w - 14.0) / 2.0)
 
@@ -1792,7 +1810,7 @@ def render_page_items(
                 if ask_max
                 else f"{item['idx']}. Write LESS number ({item['left_n']} or {item['right_n']}):"
             )
-            c.drawString(x + 10.0, ry + 4.5, prompt_txt)
+            c.drawString(x + 10.0, ry + 5.0, prompt_txt)
             c.restoreState()
 
     elif kind in ("add_row", "sub_row", "double_add"):
@@ -1853,7 +1871,7 @@ def render_page_items(
             c.restoreState()
 
     elif kind == "pattern_abc":
-        rows = len(page.items)
+        rows = max(1, len(page.items))
         gap = 6.5
         rh = (h - gap * (rows - 1)) / rows
         for idx, item in enumerate(page.items):
@@ -1879,7 +1897,7 @@ def render_page_items(
             slot_w = max(14.0, (seq_w - 6 * (len(seq) - 1)) / len(seq))
             for s_idx, src in enumerate(seq):
                 sx = x + 8 + s_idx * (slot_w + 6)
-                draw_animal_image(c, src, sx, ry + 7, slot_w, max(18.0, rh - 14))
+                draw_animal_image(c, src, sx, ry + 7, slot_w, max(18.0, rh - 14), max_dim=min(slot_w, rh - 14, 58.0))
 
             choices = item["choices"]
             labels = ["A", "B", "C"]
@@ -1897,7 +1915,7 @@ def render_page_items(
                 c.setFillColor(colors.HexColor("#DC2626") if is_right else accent)
                 c.setFont("Helvetica-Bold", 8.0)
                 c.drawString(cx + 3, cy + ch_h - 10, labels[c_idx])
-                draw_animal_image(c, c_src, cx + 3, cy + 3, max(10.0, ch_w - 6), max(12.0, ch_h - 13))
+                draw_animal_image(c, c_src, cx + 3, cy + 3, max(10.0, ch_w - 6), max(12.0, ch_h - 13), max_dim=min(ch_w - 6, ch_h - 13, 46.0))
             c.restoreState()
 
     else:
