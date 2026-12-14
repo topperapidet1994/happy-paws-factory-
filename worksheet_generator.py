@@ -1,78 +1,116 @@
-import base64
 import copy
-import inspect
 import io
-import json
 import math
-import os
 import random
 import re
-import tempfile
-import urllib.request
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-import streamlit as st
 from PIL import Image, ImageDraw, ImageFont
+from reportlab.lib import colors
+from reportlab.lib.pagesizes import letter
+from reportlab.lib.units import inch
+from reportlab.lib.utils import ImageReader
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
+from reportlab.pdfgen import canvas
 
-st.set_page_config(
-    page_title="Happy Paws Learning — Worksheet Studio",
-    page_icon="🐾",
-    layout="wide",
-)
-
-import worksheet_generator as wg
-from gemini_studio_qa import (
-    LATEST_GEMINI_MODEL,
-    CoverDesignPlan,
-    ListingDesignPlan,
-    generate_creative_math_pack_with_gemini,
-    generate_gemini_cover_and_listing,
-    test_and_cache_gemini_connection,
-    verify_worksheet_packet,
-)
 
 try:
-    from google import genai
-    from google.genai import types as genai_types
-except Exception:
-    genai = None
-    genai_types = None
+    APP_DIR = Path(__file__).resolve().parent
+except NameError:
+    APP_DIR = Path.cwd()
 
-try:
-    import fitz  # PyMuPDF
-except Exception:
-    fitz = None
+SDCARD_DIR = Path("/sdcard/worksheet_factory")
+IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"}
 
-try:
-    from reportlab.lib.pagesizes import letter
-    from reportlab.pdfgen import canvas as rl_canvas
-except Exception:
-    letter = None
-    rl_canvas = None
+GRADE_LEVELS = {
+    "Pre-K (Ages 3-4)": {"min_n": 1, "max_n": 5, "max_add": 5, "grade_tag": "Pre-K"},
+    "Kindergarten (Ages 5-6)": {"min_n": 1, "max_n": 10, "max_add": 10, "grade_tag": "Kindergarten"},
+    "Grade 1 (Ages 6-7)": {"min_n": 1, "max_n": 20, "max_add": 20, "grade_tag": "Grade 1"},
+    "Grade 2 (Ages 7-8)": {"min_n": 2, "max_n": 50, "max_add": 50, "grade_tag": "Grade 2"},
+    "Grade 3 (Ages 8-9)": {"min_n": 5, "max_n": 100, "max_add": 100, "grade_tag": "Grade 3"},
+}
+
+DIFFICULTY_PROFILES = {
+    "Easy": {"label": "Easy", "scale": 0.65, "rows_boost": -1},
+    "Medium": {"label": "Medium", "scale": 0.90, "rows_boost": 0},
+    "Challenge": {"label": "Challenge", "scale": 1.0, "rows_boost": 1},
+}
+
+FRAME_OPTIONS = {
+    "Auto (Varied)": -1,
+    "Rounded Frame": 0,
+    "Double Dashed Frame": 1,
+    "Pill Frame": 2,
+    "Top-Bottom Bar Frame": 3,
+    "Starburst Corner Frame": 4,
+    "Scallop Ribbon Frame": 5,
+    "Notebook Stitch Frame": 6,
+    "Polka Border Frame": 7,
+    "Dotted Pastel Frame": 8,
+}
+
+PALETTES = [
+    ("#0F172A", "#F8FAFC"),
+    ("#1E3A8A", "#EFF6FF"),
+    ("#14532D", "#F0FDF4"),
+    ("#9A3412", "#FFF7ED"),
+    ("#5B21B6", "#F5F3FF"),
+    ("#0E7490", "#ECFEFF"),
+    ("#9D174D", "#FDF2F8"),
+    ("#854D0E", "#FEFCE8"),
+]
+
+FALLBACK_KEYS = [
+    "dolphin", "cat", "bear", "dinosaur", "turtle", "dog",
+    "elephant", "lion", "frog", "owl", "fox", "rabbit",
+    "panda", "monkey", "penguin", "duck", "koala", "giraffe",
+]
+
+CREATIVE_KINDS = {
+    "number_maze",
+    "number_pyramid",
+    "true_false_math",
+    "number_only_dense",
+}
+
+_FONT_DISCOVERY_CACHE: dict[str, dict[str, str]] = {}
+_REGISTERED_PDF_FONTS: set[str] = set()
+_PIL_FONT_CACHE: dict[tuple[int, bool, str], ImageFont.ImageFont | ImageFont.FreeTypeFont] = {}
+_SCAN_CACHE: dict[str, dict[str, list[Path]]] = {}
+_READER_CACHE: dict[str, tuple[ImageReader, tuple[float, float]] | None] = {}
 
 
-def _wg(name: str, fallback=None):
-    return getattr(wg, name, fallback)
+def clear_generator_caches():
+    _FONT_DISCOVERY_CACHE.clear()
+    _REGISTERED_PDF_FONTS.clear()
+    _PIL_FONT_CACHE.clear()
+    _SCAN_CACHE.clear()
+    _READER_CACHE.clear()
+
+
+def _sanitize_text(text: str) -> str:
+    s = str(text or "")
+    s = s.replace("✔", "").replace("✓", "").replace("$", "").replace("\\Box", "").replace("\\boxed", "")
+    s = re.sub(r"\$\(\s*>\s*,\s*<\s*,\s*=\s*,?\s*\$?\s*greater\s*,\s*less\s*\)", "(>, <, =)", s, flags=re.I)
+    s = s.replace("$(>, <, =, $ greater, less)", "(>, <, =)")
+    s = re.sub(r"\.\.+", ".", s)
+    s = re.sub(r"\s{2,}", " ", s).strip()
+    return s
+
+
+def _cmp_symbol(a: int, b: int) -> str:
+    if a > b:
+        return ">"
+    if a < b:
+        return "<"
+    return "="
 
 
 @dataclass
-class _FallbackPage:
-    page_num: int = 1
-    title: str = "US Math Worksheet"
-    instruction: str = "Solve each problem carefully."
-    format_kind: str = "add_row"
-    layout_id: int = 0
-    accent_hex: str = "#1E3A8A"
-    tint_hex: str = "#EFF6FF"
-    badge_src: tuple[str, str | None] = ("cat", None)
-    items: list[dict] = field(default_factory=list)
-    extra: dict = field(default_factory=dict)
-
-
-@dataclass
-class _FallbackConfig:
+class WorksheetConfig:
     grade_level: str = "Kindergarten (Ages 5-6)"
     subject: str = "Math"
     topic_choice: str = "ALL_IN_GRADE"
@@ -82,632 +120,2818 @@ class _FallbackConfig:
     selected_categories: list[str] = field(default_factory=list)
     total_pages: int = 25
     seed: int = 2026
-    variant_offset: int = 0
     topic_order_mode: str = "Varied Every Page"
     include_answer_key: bool = True
     frame_style: str = "Auto (Varied)"
     font_choice: str = "Auto (Default)"
+    variant_offset: int = 0
 
 
-GRADE_LEVELS = _wg(
-    "GRADE_LEVELS",
-    {
-        "Pre-K (Ages 3-4)": {"min_n": 1, "max_n": 5, "max_add": 5, "grade_tag": "Pre-K"},
-        "Kindergarten (Ages 5-6)": {"min_n": 1, "max_n": 10, "max_add": 10, "grade_tag": "Kindergarten"},
-        "Grade 1 (Ages 6-7)": {"min_n": 1, "max_n": 15, "max_add": 15, "grade_tag": "Grade 1"},
-        "Grade 2 (Ages 7-8)": {"min_n": 2, "max_n": 20, "max_add": 20, "grade_tag": "Grade 2"},
-        "Grade 3 (Ages 8-9)": {"min_n": 3, "max_n": 25, "max_add": 25, "grade_tag": "Grade 3"},
-    },
-)
-DIFFICULTY_PROFILES = _wg(
-    "DIFFICULTY_PROFILES",
-    {
-        "Easy": {"label": "Easy", "scale": 0.7},
-        "Medium": {"label": "Medium", "scale": 1.0},
-        "Challenge": {"label": "Challenge", "scale": 1.25},
-    },
-)
-FRAME_OPTIONS = _wg(
-    "FRAME_OPTIONS",
-    {
-        "Auto (Varied)": -1,
-        "Rounded Frame": 0,
-        "Double Dashed Frame": 1,
-        "Pill Frame": 2,
-        "Top-Bottom Bar Frame": 3,
-        "Starburst Corner Frame": 4,
-        "Scallop Ribbon Frame": 5,
-        "Notebook Stitch Frame": 6,
-        "Polka Border Frame": 7,
-        "Dotted Pastel Frame": 8,
-    },
-)
-WorksheetConfig = _wg("WorksheetConfig", _FallbackConfig)
+@dataclass
+class PageData:
+    page_num: int
+    topic: str
+    format_kind: str
+    title: str
+    instruction: str
+    layout_id: int
+    accent_hex: str
+    tint_hex: str
+    badge_src: tuple[str, str | None]
+    items: list[dict] = field(default_factory=list)
+    extra: dict = field(default_factory=dict)
 
 
-def _generate_fresh_seed() -> int:
-    return random.SystemRandom().randint(100000, 9999999)
+def _build_diverse_topics_for_grade(grade_tag: str) -> dict[str, tuple[str, str, str]]:
+    if grade_tag == "Pre-K":
+        specs = [
+            ("Spot & Count Critters (1-5)", "Count the friendly pictures in each big card and write the number.", "prek_spot_count"),
+            ("More or Fewer Picture Sets", "Look at both picture sets and write the number with MORE or FEWER.", "prek_more_less"),
+            ("Neighbor Number Hop (1-5)", "Fill in the missing neighbor number in each short path.", "prek_neighbor_1_5"),
+            ("Add One More Picture (+1)", "Start with the group and add 1 more picture to find the total.", "prek_plus_one"),
+            ("Take One Away (-1)", "Start with the group, take 1 away, and write how many stay.", "prek_minus_one"),
+            ("Finish the AB Picture Pattern", "Look at the repeating pair and pick A or B for the next spot.", "prek_ab_copy"),
+            ("Number Maze Path (1-5)", "Follow the path from START to FINISH with sums matching the target.", "number_maze"),
+        ]
+    elif grade_tag == "Kindergarten":
+        specs = [
+            ("Count & Match Quantities (1-10)", "Count the objects on the left and draw a line to the matching number.", "match_num"),
+            ("Compare Sets with >, <, =", "Compare left and right picture groups and write >, <, or =.", "compare_sym"),
+            ("5-Number Sequence (Fill 2)", "Fill in the 2 missing boxes in each 5-number sequence.", "seq_5_fill2"),
+            ("Addition Within 10", "Solve each addition problem and write the sum.", "add_row"),
+            ("Subtraction Within 10", "Solve each subtraction problem and write what remains.", "sub_row"),
+            ("Pattern Sequences (A, B, C)", "Look at the pattern and circle A, B, or C for what comes next.", "pattern_abc"),
+            ("Number Maze & Pyramid Lab", "Trace the matching sum maze and complete the number pyramids.", "number_maze"),
+            ("True or False Math Check", "Check each equation and mark TRUE or FALSE, then fix mistakes.", "true_false_math"),
+        ]
+    elif grade_tag == "Grade 1":
+        specs = [
+            ("Group & Count Sets to 20", "Count the grouped objects and record the total in the box.", "g1_tenframe_count"),
+            ("Compare Two Sums (>, <, =)", "Find both sides and write >, <, or = in the middle box.", "g1_expr_compare"),
+            ("Missing Addend Detective", "Find the missing number needed to complete each addition sentence.", "missing_add_part"),
+            ("Doubles & Twin Sums", "Solve each double addition fact quickly and accurately.", "double_add"),
+            ("Missing Number Subtraction", "Find the missing number that makes each subtraction true.", "missing_sub_part"),
+            ("Number Rule & Step Chains", "Follow the step rule along the chain and fill the missing box.", "g1_rule_chain"),
+            ("Number Pyramid Puzzles", "Each block above equals the sum of the two blocks below it.", "number_pyramid"),
+            ("True or False & Number Sprint", "Spot wrong answers and fix them, or solve fast number-only drills.", "true_false_math"),
+        ]
+    elif grade_tag == "Grade 2":
+        specs = [
+            ("Tens & Ones Place Value", "Break each two-digit number into Tens and Ones.", "g2_place_value"),
+            ("Three-Number Addition Sprint", "Add all three numbers together and write the total.", "triple_add"),
+            ("Two-Step Add & Subtract", "Add the first two numbers, subtract the third, and write the result.", "add_sub_mix"),
+            ("Skip-Counting Number Tracks", "Complete the missing step in each skip-counting track.", "g2_skip_grid"),
+            ("Balanced Equations (=)", "Find the missing number so both sides equal the same value.", "g2_balance_eq"),
+            ("Growing & Shrinking Patterns", "Spot how the pattern changes and write the next number.", "g2_grow_pattern"),
+            ("Number Pyramid Challenges", "Solve missing values in three-tier number pyramids.", "number_pyramid"),
+            ("Dense Number-Only Fluency", "High-volume number-only equations with no pictures for fast practice.", "number_only_dense"),
+        ]
+    else:
+        specs = [
+            ("Multi-Term Addition to 100", "Add the numbers carefully and write the exact sum.", "g3_multi_add"),
+            ("Two-Digit Subtraction to 100", "Subtract the smaller number from the larger and write the difference.", "g3_high_sub"),
+            ("Mystery Box Equations", "Solve for the missing number in each equation.", "g3_mystery_box"),
+            ("Step-Jump Sequences to 100", "Identify the jump size and fill in the missing number.", "g3_jump_seq"),
+            ("Three-Step Mixed Operations", "Solve step by step from left to right.", "g3_triple_op"),
+            ("Expression Duel (>, <, =)", "Evaluate both expressions and compare using >, <, or =.", "g3_duel_cmp"),
+            ("Number Pyramid & Maze Logic", "Complete number pyramids and trace target-sum paths.", "number_pyramid"),
+            ("Dense Number-Only Mastery", "Packed number-only practice problems with zero pictures.", "number_only_dense"),
+        ]
 
-
-def _topic_cycle_key(
-    grade_level: str,
-    topic_choice: str,
-    custom_topic: str,
-    selected_topics: list[str] | tuple[str, ...],
-) -> tuple:
-    return (
-        str(grade_level),
-        str(topic_choice),
-        str(custom_topic or "").strip().lower(),
-        tuple(selected_topics or ()),
-    )
-
-
-def _get_variant_offset(cycle_key: tuple) -> int:
-    offsets = st.session_state.setdefault("topic_variant_offsets", {})
-    return int(offsets.get(cycle_key, 0))
-
-
-def _advance_variant_offset(cycle_key: tuple, step: int = 1) -> int:
-    offsets = st.session_state.setdefault("topic_variant_offsets", {})
-    cur = int(offsets.get(cycle_key, 0))
-    nxt = cur + max(1, int(step))
-    offsets[cycle_key] = nxt
-    return nxt
-
-
-def _fallback_get_topics_for_grade(grade_level: str) -> dict[str, tuple[str, str, str]]:
-    grade_topics = _wg("GRADE_TOPICS", {})
-    if isinstance(grade_topics, dict) and grade_level in grade_topics:
-        return dict(grade_topics[grade_level])
-    topics_all = _wg("TOPICS", {})
-    if isinstance(topics_all, dict) and topics_all:
-        return dict(topics_all)
-    return {
-        "t_add": ("Add Within 10 (K.OA.A.2)", "Solve each addition problem.", "add_row"),
-        "t_sub": ("Subtract Within 10 (K.OA.A.2)", "Solve each subtraction problem.", "sub_row"),
-    }
-
-
-def _fallback_discover_fonts(extra_font_path=None) -> dict[str, str]:
-    out: dict[str, str] = {}
-    if extra_font_path and Path(extra_font_path).exists():
-        p = Path(extra_font_path)
-        out[f"✨ {p.stem}"] = str(p)
+    prefix = grade_tag.lower().replace(" ", "_").replace("-", "_")
+    out: dict[str, tuple[str, str, str]] = {}
+    for idx, (title, inst, kind) in enumerate(specs, start=1):
+        key = f"{prefix}_t{idx:02d}"
+        out[key] = (f"{idx}. {_sanitize_text(title)}", _sanitize_text(inst), kind)
     return out
 
 
-def _fallback_scan_images(extra_category_dirs=None) -> dict[str, list[Path]]:
-    cats: dict[str, list[Path]] = {}
-    for base_d in [Path("assets"), Path("images")]:
-        if base_d.exists() and base_d.is_dir():
-            imgs = [p for p in sorted(base_d.rglob("*")) if p.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}]
-            if imgs:
-                cats[base_d.name.title()] = imgs
+GRADE_TOPICS: dict[str, dict[str, tuple[str, str, str]]] = {
+    grade_name: _build_diverse_topics_for_grade(meta["grade_tag"])
+    for grade_name, meta in GRADE_LEVELS.items()
+}
+
+TOPICS: dict[str, tuple[str, str, str]] = {}
+for _g_topics in GRADE_TOPICS.values():
+    TOPICS.update(_g_topics)
+
+
+def get_topics_for_grade(grade_level: str) -> dict[str, tuple[str, str, str]]:
+    if grade_level in GRADE_TOPICS:
+        return dict(GRADE_TOPICS[grade_level])
+    return dict(GRADE_TOPICS["Kindergarten (Ages 5-6)"])
+
+
+def discover_available_fonts(extra_font_path: Path | str | None = None) -> dict[str, str]:
+    cache_key = str(Path(extra_font_path).resolve()) if extra_font_path else "__default__"
+    if cache_key in _FONT_DISCOVERY_CACHE:
+        return dict(_FONT_DISCOVERY_CACHE[cache_key])
+
+    fonts: dict[str, str] = {}
+    search_files: list[Path] = []
+
+    if extra_font_path:
+        ep = Path(extra_font_path)
+        if ep.exists() and ep.is_file():
+            search_files.append(ep)
+
+    for base in (APP_DIR, SDCARD_DIR):
+        for sub in (base, base / "fonts"):
+            if sub.exists() and sub.is_dir():
+                for p in sorted(sub.rglob("*.ttf"), key=lambda x: x.name.lower()):
+                    if p not in search_files:
+                        search_files.append(p)
+
+    for p in search_files:
+        label = p.stem
+        if label in fonts and str(fonts[label]) != str(p):
+            label = f"{p.stem} ({p.parent.name})"
+        fonts[label] = str(p)
+
+    _FONT_DISCOVERY_CACHE[cache_key] = dict(fonts)
+    return fonts
+
+
+def register_display_font(
+    font_choice: str = "Auto (Default)",
+    custom_font_path: Path | str | None = None,
+) -> str:
+    safe_tag = "".join(ch if ch.isalnum() else "_" for ch in (font_choice or "default"))[:24]
+    font_name = f"WorksheetDisplayFont_{safe_tag}"
+    if font_name in _REGISTERED_PDF_FONTS:
+        return font_name
+
+    available = discover_available_fonts(extra_font_path=custom_font_path)
+    chosen_path: str | None = None
+    if custom_font_path and Path(custom_font_path).exists():
+        chosen_path = str(custom_font_path)
+    elif font_choice and font_choice != "Auto (Default)" and font_choice in available:
+        chosen_path = available[font_choice]
+    elif available:
+        chosen_path = next(iter(available.values()))
+
+    if chosen_path:
+        try:
+            pdfmetrics.registerFont(TTFont(font_name, chosen_path))
+            _REGISTERED_PDF_FONTS.add(font_name)
+            return font_name
+        except Exception:
+            pass
+    return "Helvetica-Bold"
+
+
+def _resolve_pil_font_path(bold: bool = False, font_choice: str = "Auto (Default)") -> str | None:
+    available = discover_available_fonts()
+    if font_choice and font_choice != "Auto (Default)" and font_choice in available:
+        return available[font_choice]
+
+    preferred_names = [
+        "KGPrimaryPenmanship",
+        "Fredoka",
+        "Baloo2",
+        "Nunito",
+        "Comic",
+    ]
+    for pref in preferred_names:
+        for k, fp in available.items():
+            if pref.lower() in k.lower() and Path(fp).exists():
+                return fp
+
+    if available:
+        first_fp = next(iter(available.values()))
+        if Path(first_fp).exists():
+            return first_fp
+
+    candidates = [
+        Path("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf") if bold else Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
+        Path("/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf") if bold else Path("/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf"),
+        APP_DIR / "fonts" / "KGPrimaryPenmanship.ttf",
+        SDCARD_DIR / "fonts" / "KGPrimaryPenmanship.ttf",
+    ]
+    for fp in candidates:
+        if fp.exists():
+            return str(fp)
+    return None
+
+
+def _load_pil_font(size: int, bold: bool = False, font_choice: str = "Auto (Default)"):
+    sz = max(18, int(size))
+    fp_str = _resolve_pil_font_path(bold=bold, font_choice=font_choice) or "__default__"
+    key = (sz, bool(bold), fp_str)
+    cached = _PIL_FONT_CACHE.get(key)
+    if cached is not None:
+        return cached
+
+    if fp_str != "__default__":
+        try:
+            font_obj = ImageFont.truetype(fp_str, size=sz)
+            _PIL_FONT_CACHE[key] = font_obj
+            return font_obj
+        except Exception:
+            pass
+    fb = ImageFont.load_default()
+    _PIL_FONT_CACHE[key] = fb
+    return fb
+
+
+def _fit_font_to_width(text: str, max_width: int, start_size: int, bold: bool = True, font_choice: str = "Auto (Default)"):
+    sz = start_size
+    while sz >= 28:
+        f = _load_pil_font(sz, bold=bold, font_choice=font_choice)
+        bbox = f.getbbox(text)
+        if (bbox[2] - bbox[0]) <= max_width:
+            return f
+        sz -= 4
+    return _load_pil_font(28, bold=bold, font_choice=font_choice)
+
+
+def scan_categorized_images(
+    extra_category_dirs: dict[str, Path] | None = None,
+) -> dict[str, list[Path]]:
+    cache_sig = "|".join(
+        f"{k}={Path(v).resolve()}" for k, v in sorted((extra_category_dirs or {}).items())
+    ) or "__default__"
+    if cache_sig in _SCAN_CACHE:
+        return {k: list(v) for k, v in _SCAN_CACHE[cache_sig].items()}
+
+    categories: dict[str, list[Path]] = {}
+    seen_resolved: set[Path] = set()
+
+    def add_file(cat_name: str, file_path: Path):
+        if not file_path.is_file() or file_path.suffix.lower() not in IMAGE_EXTENSIONS:
+            return
+        rp = file_path.resolve()
+        if rp in seen_resolved:
+            return
+        seen_resolved.add(rp)
+        clean_cat = cat_name.strip().replace("_", " ").title() or "General"
+        categories.setdefault(clean_cat, []).append(file_path)
+
     if extra_category_dirs:
         for cat_name, folder in extra_category_dirs.items():
-            fp = Path(folder)
-            if fp.exists() and fp.is_dir():
-                imgs = [p for p in sorted(fp.rglob("*")) if p.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}]
-                if imgs:
-                    cats[cat_name] = imgs
-    return cats
+            if folder.exists() and folder.is_dir():
+                for p in sorted(folder.rglob("*"), key=lambda x: str(x).lower()):
+                    add_file(cat_name, p)
 
+    roots = [
+        APP_DIR / "assets",
+        APP_DIR / "images",
+        SDCARD_DIR / "assets",
+        SDCARD_DIR / "images",
+    ]
 
-def _fallback_generate_packet_data(cfg, categories_map):
-    g_info = GRADE_LEVELS.get(cfg.grade_level, GRADE_LEVELS["Kindergarten (Ages 5-6)"])
-    max_n = int(g_info.get("max_add", g_info.get("max_n", 10)))
-    topic_map = _fallback_get_topics_for_grade(cfg.grade_level)
-    t_keys = list(cfg.selected_topics) if getattr(cfg, "selected_topics", None) else list(topic_map.keys())
-    if not t_keys:
-        t_keys = list(topic_map.keys())
-
-    v_offset = int(getattr(cfg, "variant_offset", 0) or 0)
-    seed_val = int(getattr(cfg, "seed", _generate_fresh_seed()))
-    rng = random.Random(seed_val + v_offset * 7919)
-    accents = ["#1E3A8A", "#0F766E", "#B45309", "#7E22CE", "#BE123C"]
-    pages_out = []
-    n_pages = max(1, int(getattr(cfg, "total_pages", 25)))
-    order_mode = str(getattr(cfg, "topic_order_mode", "Varied Every Page"))
-    is_custom = getattr(cfg, "topic_choice", "") == "CUSTOM_TOPIC" and bool(str(getattr(cfg, "custom_topic", "")).strip())
-    custom_title = str(getattr(cfg, "custom_topic", "")).strip()
-
-    pool_imgs: list[tuple[str, str]] = []
-    sel_cats = getattr(cfg, "selected_categories", None) or list(categories_map.keys())
-    for cname in sel_cats:
-        for ip in categories_map.get(cname, []):
-            pool_imgs.append((cname, str(ip)))
-    if not pool_imgs:
-        for cname, ilist in categories_map.items():
-            for ip in ilist:
-                pool_imgs.append((cname, str(ip)))
-
-    for p_idx in range(n_pages):
-        rotated_p = p_idx + v_offset
-        if order_mode == "Grouped by Topic":
-            grp_size = max(1, math.ceil(n_pages / max(1, len(t_keys))))
-            tk = t_keys[min(len(t_keys) - 1, (rotated_p % max(1, n_pages)) // grp_size)]
-        else:
-            tk = t_keys[rotated_p % len(t_keys)]
-
-        t_title, t_inst, f_kind = topic_map.get(tk, ("US Math Practice", "Solve each problem.", "add_row"))
-        if is_custom:
-            t_title = custom_title
-            t_inst = f"Practice {custom_title} and show your work."
-            if "sub" in custom_title.lower() or "minus" in custom_title.lower() or "-" in custom_title:
-                f_kind = "sub_row"
-            else:
-                f_kind = "add_row"
-
-        items = []
-        used_sigs = set()
-        for q_i in range(1, 11):
-            chosen_src = rng.choice(pool_imgs) if pool_imgs else ("cat", None)
-            it = {"idx": q_i, "src": chosen_src, "op_sym": "+", "left_n": 1, "right_n": 1, "answer": "2"}
-            for _ in range(80):
-                if f_kind == "sub_row":
-                    hi = rng.randint(3, max(4, max_n))
-                    lo = rng.randint(1, max(1, hi - 1))
-                    it = {"idx": q_i, "src": chosen_src, "op_sym": "-", "left_n": hi, "right_n": lo, "answer": str(hi - lo)}
+    for root in roots:
+        if not root.exists() or not root.is_dir():
+            continue
+        for item in sorted(root.iterdir(), key=lambda x: x.name.lower()):
+            if item.is_file():
+                add_file("General", item)
+            elif item.is_dir():
+                if item.name.lower() == "color":
+                    subdirs = [sub for sub in item.iterdir() if sub.is_dir()]
+                    if subdirs:
+                        for sub in sorted(subdirs, key=lambda x: x.name.lower()):
+                            for p in sorted(sub.rglob("*"), key=lambda x: str(x).lower()):
+                                add_file(sub.name, p)
+                    else:
+                        for p in sorted(item.rglob("*"), key=lambda x: str(x).lower()):
+                            add_file("Animals (Color)", p)
                 else:
-                    a = rng.randint(1, max(1, max_n - 1))
-                    b = rng.randint(1, max(1, max_n - a))
-                    it = {"idx": q_i, "src": chosen_src, "op_sym": "+", "left_n": a, "right_n": b, "answer": str(a + b)}
-                sig = f"{f_kind}:{it.get('op_sym')}:{it.get('left_n')}:{it.get('right_n')}"
-                if sig not in used_sigs:
-                    used_sigs.add(sig)
+                    for p in sorted(item.rglob("*"), key=lambda x: str(x).lower()):
+                        add_file(item.name, p)
+
+    for cat in categories:
+        categories[cat].sort(key=lambda x: x.name.lower())
+
+    _SCAN_CACHE[cache_sig] = {k: list(v) for k, v in categories.items()}
+    return {k: list(v) for k, v in categories.items()}
+
+
+def get_pool_for_categories(
+    categories_map: dict[str, list[Path]],
+    selected_categories: list[str] | None,
+) -> list[Path]:
+    pool: list[Path] = []
+    seen: set[Path] = set()
+    target_cats = (
+        [c for c in selected_categories if c in categories_map]
+        if selected_categories
+        else list(categories_map.keys())
+    )
+    for cat in target_cats:
+        for p in categories_map.get(cat, []):
+            rp = p.resolve()
+            if rp not in seen:
+                seen.add(rp)
+                pool.append(p)
+    return pool
+
+
+def pick_unique_sources(
+    num_items: int,
+    rng: random.Random,
+    image_pool: list[Path],
+) -> list[tuple[str, str | None]]:
+    selected: list[tuple[str, str | None]] = []
+    used_paths: set[Path] = set()
+    if image_pool:
+        sample_n = min(num_items, len(image_pool))
+        for img_path in rng.sample(image_pool, sample_n):
+            rp = img_path.resolve()
+            if rp not in used_paths:
+                used_paths.add(rp)
+                selected.append((img_path.stem, str(img_path)))
+
+    if len(selected) < num_items:
+        used_keys = {k for k, _ in selected}
+        fb = list(FALLBACK_KEYS)
+        rng.shuffle(fb)
+        for k in fb:
+            if len(selected) >= num_items:
+                break
+            if k not in used_keys:
+                used_keys.add(k)
+                selected.append((k, None))
+
+    while len(selected) < num_items:
+        idx_num = len(selected) + 1
+        selected.append((f"critter_{idx_num}", None))
+
+    return selected
+
+
+def _number_range(cfg: WorksheetConfig, grade_tag: str) -> tuple[int, int]:
+    g = GRADE_LEVELS.get(cfg.grade_level, GRADE_LEVELS["Kindergarten (Ages 5-6)"])
+    d = DIFFICULTY_PROFILES.get(cfg.difficulty, DIFFICULTY_PROFILES["Medium"])
+    low = g["min_n"]
+    high = max(low + 2, min(g["max_n"], int(round(g["max_n"] * d["scale"]))))
+    if grade_tag == "Pre-K":
+        low = 1
+        high = 3 if cfg.difficulty == "Easy" else (4 if cfg.difficulty == "Medium" else 5)
+    return low, high
+
+
+def _row_count_for_grade_and_diff(
+    cfg: WorksheetConfig,
+    grade_tag: str,
+    default_even: int = 4,
+    default_odd: int = 4,
+    variant_index: int = 0,
+    rng: random.Random | None = None,
+) -> int:
+    boost = DIFFICULTY_PROFILES.get(cfg.difficulty, DIFFICULTY_PROFILES["Medium"])["rows_boost"]
+    jitter = rng.choice([-1, 0, 0]) if rng is not None else 0
+    base = default_even if (variant_index % 2 == 0) else default_odd
+    if grade_tag == "Pre-K":
+        base = min(3, base)
+    return max(3, min(5, base + boost + jitter))
+
+
+def _clean_label(raw: str) -> str:
+    return raw.replace("_", " ").replace("-", " ").strip().title() or "Item"
+
+
+def _resolve_custom_topic_subkinds(custom_text: str, grade_tag: str) -> list[tuple[str, str, str]]:
+    t = (custom_text or "").strip().lower()
+    if any(k in t for k in ("maze", "เขาวงกต", "path", "เส้นทาง")):
+        return [("number_maze", f"{custom_text.strip()} — Number Maze", "Follow the path from START to FINISH with matching sums.")]
+    if any(k in t for k in ("pyramid", "พีระมิด", "bond", "แยกส่วน")):
+        return [("number_pyramid", f"{custom_text.strip()} — Number Pyramid", "Find each missing block in the number pyramid.")]
+    if any(k in t for k in ("true", "false", "ถูก", "ผิด", "check", "จับผิด")):
+        return [("true_false_math", f"{custom_text.strip()} — True or False", "Mark TRUE or FALSE and fix any wrong answers.")]
+    if any(k in t for k in ("dense", "ล้วน", "drill", "คล่อง", "no pic", "ไม่มีรูป")):
+        return [("number_only_dense", f"{custom_text.strip()} — Number-Only Drill", "Solve all number-only problems quickly and accurately.")]
+    if any(k in t for k in ("count", "นับ", "number", "เลข", "sequence", "ลำดับ", "skip", "ข้าม")):
+        if grade_tag == "Pre-K":
+            return [("prek_spot_count", f"{custom_text.strip()} — Count", "Count and write the number."), ("prek_neighbor_1_5", f"{custom_text.strip()} — Next Number", "Fill in the missing number.")]
+        if grade_tag == "Grade 1":
+            return [("g1_tenframe_count", f"{custom_text.strip()} — Group Count", "Count the grouped items."), ("g1_rule_chain", f"{custom_text.strip()} — Step Chain", "Follow the step rule.")]
+        if grade_tag in ("Grade 2", "Grade 3"):
+            return [("g2_skip_grid", f"{custom_text.strip()} — Skip Track", "Complete the sequence."), ("number_only_dense", f"{custom_text.strip()} — Number Drill", "Solve number-only equations.")]
+        return [("seq_5_fill2", f"{custom_text.strip()} — Sequence", "Fill in the 2 missing boxes."), ("match_num", f"{custom_text.strip()} — Match", "Match sets to numbers.")]
+    if any(k in t for k in ("sub", "ลบ", "take", "minus")):
+        if grade_tag == "Pre-K":
+            return [("prek_minus_one", f"{custom_text.strip()} — Take 1", "Take 1 away and write how many remain.")]
+        if grade_tag == "Grade 1":
+            return [("missing_sub_part", f"{custom_text.strip()} — Missing Subtrahend", "Write the missing number."), ("true_false_math", f"{custom_text.strip()} — True/False Check", "Check subtraction statements.")]
+        if grade_tag == "Grade 2":
+            return [("add_sub_mix", f"{custom_text.strip()} — Add & Subtract", "Solve step by step."), ("number_only_dense", f"{custom_text.strip()} — Number Drill", "Number-only practice.")]
+        if grade_tag == "Grade 3":
+            return [("g3_high_sub", f"{custom_text.strip()} — Subtraction to 100", "Subtract carefully."), ("number_only_dense", f"{custom_text.strip()} — Number Drill", "Number-only practice.")]
+        return [("sub_row", f"{custom_text.strip()} — Subtraction", "Subtract and write what remains.")]
+    if any(k in t for k in ("pattern", "แบบรูป", "shape", "รูปทรง")):
+        if grade_tag == "Pre-K":
+            return [("prek_ab_copy", f"{custom_text.strip()} — AB Pattern", "Choose A or B.")]
+        if grade_tag in ("Grade 2", "Grade 3"):
+            return [("g2_grow_pattern", f"{custom_text.strip()} — Number Pattern", "Find the next number."), ("number_pyramid", f"{custom_text.strip()} — Pyramid Logic", "Solve number pyramids.")]
+        return [("pattern_abc", f"{custom_text.strip()} — A/B/C Pattern", "Circle A, B, or C.")]
+    if grade_tag == "Pre-K":
+        return [("prek_plus_one", f"{custom_text.strip()} — Add 1", "Add 1 more and write the total."), ("number_maze", f"{custom_text.strip()} — Maze Path", "Follow the target sum path.")]
+    if grade_tag == "Grade 1":
+        return [("missing_add_part", f"{custom_text.strip()} — Missing Addend", "Write the missing number."), ("number_pyramid", f"{custom_text.strip()} — Pyramid Sum", "Complete the pyramid.")]
+    if grade_tag == "Grade 2":
+        return [("triple_add", f"{custom_text.strip()} — 3-Number Sum", "Add all three numbers."), ("number_pyramid", f"{custom_text.strip()} — Pyramid Sum", "Complete the pyramid."), ("number_only_dense", f"{custom_text.strip()} — Number Drill", "Dense number practice.")]
+    if grade_tag == "Grade 3":
+        return [("g3_multi_add", f"{custom_text.strip()} — Multi-Term Add", "Find the sum."), ("number_pyramid", f"{custom_text.strip()} — Pyramid Sum", "Complete the pyramid."), ("number_only_dense", f"{custom_text.strip()} — Number Drill", "Dense number practice.")]
+    return [("add_row", f"{custom_text.strip()} — Addition", "Solve and write the sum."), ("true_false_math", f"{custom_text.strip()} — True/False", "Check each sum.")]
+
+
+def _grade_name_from_tag(grade_tag: str) -> str:
+    for k, v in GRADE_LEVELS.items():
+        if v["grade_tag"] == grade_tag:
+            return k
+    return "Kindergarten (Ages 5-6)"
+
+
+def _subformats_for_single_topic(
+    topic_key: str,
+    base_kind: str,
+    grade_tag: str,
+    difficulty: str,
+    custom_topic: str = "",
+    variant_index: int = 0,
+    variant_offset: int = 0,
+) -> list[tuple[str, str, str]]:
+    eff_offset = int(variant_offset or 0)
+    rot_idx = int(variant_index or 0) + eff_offset
+    if topic_key == "CUSTOM_TOPIC" and custom_topic.strip():
+        specs = _resolve_custom_topic_subkinds(custom_topic, grade_tag)
+    else:
+        g_map = GRADE_TOPICS.get(_grade_name_from_tag(grade_tag), GRADE_TOPICS["Kindergarten (Ages 5-6)"])
+        all_specs = list(g_map.values())
+        specs = [(kind, title.split(". ", 1)[-1], inst) for title, inst, kind in all_specs]
+    if not specs:
+        return [(base_kind, custom_topic.strip() or "Practice", "Solve each problem carefully.")]
+    shift = rot_idx % len(specs)
+    return specs[shift:] + specs[:shift]
+
+
+def _item_signature(item: dict) -> str:
+    kind = item.get("kind", "")
+    if kind == "number_maze":
+        return f"maze|{item.get('idx', '')}|{item.get('expr', '')}|{item.get('answer', '')}"
+    if kind == "number_pyramid":
+        return f"pyramid|{item.get('idx', '')}|{tuple(item.get('vals', []))}|{tuple(item.get('hidden', []))}"
+    if kind == "true_false_math":
+        return f"tf|{item.get('left_n', '')}{item.get('op_sym', '')}{item.get('right_n', '')}={item.get('shown_ans', '')}|{item.get('real_ans', '')}"
+    if kind == "number_only_dense":
+        return f"dense|{item.get('left_n', '')}{item.get('op_sym', '')}{item.get('right_n', '')}={item.get('answer', '')}"
+    if kind == "compare_sym" or ("left_n" in item and "right_n" in item and kind in ("compare_sym", "")):
+        ln = int(item.get("left_n", 0))
+        rn = int(item.get("right_n", 0))
+        return f"compare_sym|{ln}|{rn}|{_cmp_symbol(ln, rn)}"
+    if kind == "seq_5_fill2":
+        vals = item.get("seq_vals", [])
+        blanks = tuple(sorted(item.get("blank_indices", [])))
+        return f"seq5|{item.get('step_mode', '')}|{tuple(vals)}|{blanks}"
+    if "tokens" in item and item["tokens"]:
+        tok_part = " ".join(f"{t_type}:{t_val}" for t_type, t_val in item["tokens"])
+        return f"{kind}|{tok_part}|{item.get('answer', '')}"
+    if "left_n" in item and "right_n" in item:
+        return f"{kind}|{item.get('op_sym', '')}|{item['left_n']}|{item['right_n']}|{item.get('answer', '')}"
+    if "count" in item:
+        src_key = (item.get("src") or ("", ""))[0]
+        return f"{kind}|{src_key}|{item['count']}|{item.get('answer', '')}"
+    if "seq" in item:
+        seq_key = ",".join((s or ("", ""))[0] for s in item.get("seq", []))
+        c_key = ",".join((s or ("", ""))[0] for s in item.get("choices", []))
+        return f"pattern|{seq_key}|{c_key}|{item.get('correct_idx', 0)}"
+    return f"{kind}|{item.get('idx', '')}|{item.get('answer', '')}"
+
+
+def build_creative_page_items(
+    format_kind: str,
+    max_n: int = 20,
+    seed: int = 2026,
+    num_items: int = 10,
+    used_sigs: set[str] | None = None,
+) -> tuple[list[dict], dict]:
+    """สร้างโจทย์และเฉลยแบบสุ่มสำหรับรูปแบบสร้างสรรค์ใหม่ (number_maze, number_pyramid, true_false_math, number_only_dense)"""
+    rng = random.Random(int(seed))
+    safe_max = max(5, int(max_n))
+    seen_set = used_sigs if used_sigs is not None else set()
+    items: list[dict] = []
+    extra: dict = {}
+
+    if format_kind == "number_maze":
+        rows, cols = 4, 4
+        target_sum = rng.randint(min(5, safe_max), safe_max)
+        r, c_idx = 0, 0
+        path = [(r, c_idx)]
+        while (r, c_idx) != (rows - 1, cols - 1):
+            moves = []
+            if r < rows - 1:
+                moves.append((r + 1, c_idx))
+            if c_idx < cols - 1:
+                moves.append((r, c_idx + 1))
+            r, c_idx = rng.choice(moves)
+            path.append((r, c_idx))
+
+        path_set = set(path)
+        grid = [[None for _ in range(cols)] for _ in range(rows)]
+        for idx_cell, (pr, pc) in enumerate(path):
+            a = rng.randint(1, max(1, target_sum - 1))
+            b = target_sum - a
+            grid[pr][pc] = {
+                "expr": f"{a} + {b}",
+                "ans": target_sum,
+                "is_path": True,
+                "step": idx_cell + 1,
+            }
+
+        for rr in range(rows):
+            for cc in range(cols):
+                if (rr, cc) not in path_set:
+                    decoy_sum = max(2, target_sum + rng.choice([-2, -1, 1, 2, 3]))
+                    if decoy_sum == target_sum:
+                        decoy_sum += 1
+                    da = rng.randint(1, max(1, decoy_sum - 1))
+                    db = decoy_sum - da
+                    grid[rr][cc] = {
+                        "expr": f"{da} + {db}",
+                        "ans": decoy_sum,
+                        "is_path": False,
+                        "step": None,
+                    }
+
+        extra = {
+            "maze_rows": rows,
+            "maze_cols": cols,
+            "target_sum": target_sum,
+            "grid": grid,
+            "path": path,
+        }
+        items = [
+            {
+                "idx": i + 1,
+                "kind": "number_maze",
+                "expr": f"Step {i + 1}: {grid[pr][pc]['expr']} = {target_sum}",
+                "answer": f"{pr + 1},{pc + 1}[pc]['expr']}={target_sum}",
+            }
+            for i, (pr, pc) in enumerate(path)
+        ]
+
+    elif format_kind == "number_pyramid":
+        pyramids = []
+        used_tops: set[int] = set()
+        n_pyr = max(4, min(6, int(num_items)))
+        for p_i in range(n_pyr):
+            b0 = b1 = b2 = 1
+            m0 = m1 = 2
+            top = 4
+            for _ in range(60):
+                b0 = rng.randint(1, max(2, safe_max // 3))
+                b1 = rng.randint(1, max(2, safe_max // 3))
+                b2 = rng.randint(1, max(2, safe_max // 3))
+                m0 = b0 + b1
+                m1 = b1 + b2
+                top = m0 + m1
+                if top not in used_tops:
+                    used_tops.add(top)
                     break
+            vals = [b0, b1, b2, m0, m1, top]
+            hidden_idxs = sorted(rng.sample([0, 1, 2, 3, 4, 5], k=2))
+            pyr_obj = {"vals": vals, "hidden": hidden_idxs}
+            pyramids.append(pyr_obj)
+            ans_str = ", ".join(f"pos{h + 1}={vals[h]}" for h in hidden_idxs)
+            it = {
+                "idx": p_i + 1,
+                "kind": "number_pyramid",
+                "vals": vals,
+                "hidden": hidden_idxs,
+                "answer": ans_str,
+            }
+            seen_set.add(_item_signature(it))
+            items.append(it)
+        extra = {"pyramids": pyramids}
+
+    elif format_kind == "true_false_math":
+        target_q = max(6, min(10, int(num_items)))
+        for idx_q in range(1, target_q + 1):
+            it: dict = {}
+            for _ in range(100):
+                op = rng.choice(["+", "-"])
+                if op == "+":
+                    a = rng.randint(1, max(2, safe_max - 1))
+                    b = rng.randint(1, max(2, safe_max - a))
+                    real_ans = a + b
+                else:
+                    a = rng.randint(3, max(4, safe_max))
+                    b = rng.randint(1, max(1, a - 1))
+                    real_ans = a - b
+                is_true = rng.choice([True, False])
+                if is_true:
+                    shown_ans = real_ans
+                else:
+                    delta = rng.choice([-2, -1, 1, 2])
+                    shown_ans = max(0, real_ans + delta)
+                    if shown_ans == real_ans:
+                        shown_ans = real_ans + 1
+                it = {
+                    "idx": idx_q,
+                    "kind": "true_false_math",
+                    "left_n": a,
+                    "op_sym": op,
+                    "right_n": b,
+                    "shown_ans": shown_ans,
+                    "real_ans": real_ans,
+                    "is_true": is_true,
+                    "answer": "TRUE" if is_true else f"FALSE ({real_ans})",
+                }
+                if _item_signature(it) not in seen_set:
+                    break
+            seen_set.add(_item_signature(it))
             items.append(it)
 
-        pages_out.append(
-            _FallbackPage(
-                page_num=p_idx + 1,
-                title=t_title,
-                instruction=t_inst,
-                format_kind=f_kind,
-                layout_id=(rotated_p + rng.randint(0, 8)) % 9,
-                accent_hex=accents[rotated_p % len(accents)],
-                badge_src=rng.choice(pool_imgs) if pool_imgs else ("cat", None),
-                items=items,
-                extra={"variant_offset": v_offset},
-            )
+    else:
+        # number_only_dense: โจทย์ตัวเลขล้วนจำนวนมาก ไม่มีรูปภาพ
+        dense_count = max(int(num_items), 20)
+        for idx_d in range(1, dense_count + 1):
+            it: dict = {}
+            for _ in range(120):
+                op = rng.choice(["+", "-"])
+                if op == "+":
+                    a = rng.randint(1, max(2, safe_max - 1))
+                    b = rng.randint(1, max(2, safe_max - a))
+                    ans = a + b
+                else:
+                    a = rng.randint(3, max(4, safe_max))
+                    b = rng.randint(1, max(1, a - 1))
+                    ans = a - b
+                it = {
+                    "idx": idx_d,
+                    "kind": "number_only_dense",
+                    "left_n": a,
+                    "op_sym": op,
+                    "right_n": b,
+                    "answer": str(ans),
+                }
+                if _item_signature(it) not in seen_set:
+                    break
+            seen_set.add(_item_signature(it))
+            items.append(it)
+
+    return items, extra
+
+
+def _build_seq5_item(
+    idx: int,
+    src: tuple[str, str | None],
+    low: int,
+    high: int,
+    grade_tag: str,
+    difficulty: str,
+    rng: random.Random,
+    used_sigs: set[str] | None = None,
+) -> dict:
+    used_set = used_sigs if used_sigs is not None else set()
+    modes: list[tuple[str, int]] = [("inc", 1)]
+    if grade_tag in ("Kindergarten", "Grade 1", "Grade 2", "Grade 3"):
+        modes.append(("inc", 2))
+    if grade_tag in ("Grade 1", "Grade 2", "Grade 3"):
+        modes.append(("dec", 1))
+    if grade_tag in ("Grade 2", "Grade 3"):
+        modes.append(("inc", 5))
+    if grade_tag == "Grade 3":
+        modes.append(("inc", 10))
+
+    blank_patterns = [(0, 1), (3, 4), (1, 3), (2, 4), (0, 3)]
+    candidate: dict = {}
+    for _ in range(120):
+        direction, step = rng.choice(modes)
+        if difficulty == "Easy":
+            step = 1
+            direction = "inc"
+        span = 4 * step
+        if span > (high - low):
+            step = 1
+            span = min(4, max(1, high - low))
+        if direction == "inc":
+            max_start = max(low, high - span)
+            start_v = rng.randint(low, max_start)
+            seq_vals = [start_v + i * step for i in range(5)]
+        else:
+            min_start = min(high, low + span)
+            start_v = rng.randint(min_start, high)
+            seq_vals = [start_v - i * step for i in range(5)]
+
+        b_idx_1, b_idx_2 = rng.choice(blank_patterns)
+        blanks = sorted({b_idx_1, b_idx_2})
+        missing_ans = [str(seq_vals[b]) for b in blanks]
+        candidate = {
+            "idx": idx,
+            "kind": "seq_5_fill2",
+            "src": src,
+            "seq_vals": seq_vals,
+            "blank_indices": blanks,
+            "step_mode": f"{direction}_{step}",
+            "answer": f"{missing_ans[0]}, {missing_ans[1]}",
+        }
+        sig = _item_signature(candidate)
+        if sig not in used_set:
+            used_set.add(sig)
+            return candidate
+    return candidate
+
+
+def _build_expr_item(
+    kind: str,
+    idx: int,
+    src: tuple[str, str | None],
+    low: int,
+    high: int,
+    grade_tag: str,
+    difficulty: str,
+    rng: random.Random,
+    used_sigs: set[str] | None = None,
+) -> dict:
+    if kind == "seq_5_fill2":
+        return _build_seq5_item(idx, src, low, high, grade_tag, difficulty, rng, used_sigs=used_sigs)
+
+    cap_hi = max(5, high)
+    used_set = used_sigs if used_sigs is not None else set()
+    candidate: dict = {}
+
+    for _ in range(120):
+        if kind == "missing_add_part":
+            total_v = rng.randint(max(3, low + 2), cap_hi)
+            part_a = rng.randint(1, max(1, total_v - 1))
+            part_b = total_v - part_a
+            tokens = [("txt", f"{part_a} +"), ("box", "blank"), ("txt", f"= {total_v}")]
+            ans = str(part_b)
+        elif kind == "missing_sub_part":
+            hi_v = rng.randint(max(3, low + 2), cap_hi)
+            sub_v = rng.randint(1, max(1, hi_v - 1))
+            rem_v = hi_v - sub_v
+            tokens = [("txt", f"{hi_v} -"), ("box", "blank"), ("txt", f"= {rem_v}")]
+            ans = str(sub_v)
+        elif kind == "triple_add":
+            part_cap = max(2, cap_hi // 3)
+            a_t = rng.randint(1, part_cap)
+            b_t = rng.randint(1, part_cap)
+            c_t = rng.randint(1, max(1, cap_hi - a_t - b_t))
+            tokens = [("txt", f"{a_t} + {b_t} + {c_t} ="), ("box", "ans")]
+            ans = str(a_t + b_t + c_t)
+        elif kind == "add_sub_mix":
+            a_m = rng.randint(1, max(2, cap_hi // 2))
+            b_m = rng.randint(1, max(2, cap_hi - a_m))
+            hi_mix = a_m + b_m
+            sub_part = rng.randint(1, max(1, hi_mix - 1))
+            tokens = [("txt", f"{a_m} + {b_m} - {sub_part} ="), ("box", "ans")]
+            ans = str(hi_mix - sub_part)
+        elif kind == "g1_expr_compare":
+            l1 = rng.randint(1, max(2, cap_hi // 2))
+            l2 = rng.randint(1, max(2, cap_hi - l1))
+            r1 = rng.randint(1, max(2, cap_hi // 2))
+            r2 = rng.randint(1, max(2, cap_hi - r1))
+            lv = l1 + l2
+            rv = r1 + r2
+            tokens = [("txt", f"{l1}+{l2}"), ("box", "cmp"), ("txt", f"{r1}+{r2}")]
+            ans = _cmp_symbol(lv, rv)
+        elif kind == "g1_rule_chain":
+            step_r = 2 if idx % 2 == 0 else 5
+            if step_r * 3 > cap_hi:
+                step_r = 1
+            st = rng.randint(low, max(low, cap_hi - step_r * 3))
+            v1, v2, v3, v4 = st, st + step_r, st + 2 * step_r, st + 3 * step_r
+            tokens = [("txt", f"+{step_r}:  {v1} -> {v2} -> {v3} ->"), ("box", "ans")]
+            ans = str(v4)
+        elif kind == "g2_place_value":
+            num_pv = rng.randint(max(10, low), cap_hi)
+            tens_v = num_pv // 10
+            ones_v = num_pv % 10
+            if idx % 2 == 0:
+                tokens = [("txt", f"{num_pv} = {tens_v} tens +"), ("box", "ans"), ("txt", "ones")]
+                ans = str(ones_v)
+            else:
+                tokens = [("txt", f"{tens_v} tens + {ones_v} ones ="), ("box", "ans")]
+                ans = str(num_pv)
+        elif kind == "g2_skip_grid":
+            step_s = rng.choice([2, 5, 10])
+            if step_s * 4 > cap_hi:
+                step_s = 2
+            st_s = rng.randint(low, max(low, cap_hi - step_s * 3))
+            seq_s = [st_s + k * step_s for k in range(4)]
+            tokens = [("txt", f"{seq_s[0]}, {seq_s[1]}, {seq_s[2]},"), ("box", "ans")]
+            ans = str(seq_s[3])
+        elif kind == "g2_balance_eq":
+            target_b = rng.randint(max(6, low + 4), cap_hi)
+            l_a = rng.randint(1, target_b - 1)
+            l_b = target_b - l_a
+            r_a = rng.randint(1, target_b - 1)
+            r_b = target_b - r_a
+            tokens = [("txt", f"{l_a} + {l_b} = {r_a} +"), ("box", "ans")]
+            ans = str(r_b)
+        elif kind == "g2_grow_pattern":
+            step_g = rng.randint(2, 6)
+            st_g = rng.randint(low, max(low, cap_hi - step_g * 3))
+            p_vals = [st_g + k * step_g for k in range(4)]
+            tokens = [("txt", f"{p_vals[0]}, {p_vals[1]}, {p_vals[2]},"), ("box", "ans")]
+            ans = str(p_vals[3])
+        elif kind == "g3_multi_add":
+            a3 = rng.randint(max(5, low), max(10, cap_hi // 2))
+            b3 = rng.randint(max(5, low), max(10, cap_hi - a3))
+            tokens = [("txt", f"{a3} + {b3} ="), ("box", "ans")]
+            ans = str(a3 + b3)
+        elif kind == "g3_high_sub":
+            hi3 = rng.randint(max(12, low + 6), cap_hi)
+            lo3 = rng.randint(max(3, low), hi3 - 1)
+            tokens = [("txt", f"{hi3} - {lo3} ="), ("box", "ans")]
+            ans = str(hi3 - lo3)
+        elif kind == "g3_mystery_box":
+            m_tot = rng.randint(max(12, low + 6), cap_hi)
+            m_a = rng.randint(max(3, low), m_tot - 2)
+            m_b = m_tot - m_a
+            tokens = [("txt", "?"), ("txt", f"+ {m_a} = {m_tot}  ( ? ="), ("box", "ans"), ("txt", ")")]
+            ans = str(m_b)
+        elif kind == "g3_jump_seq":
+            jump = rng.choice([5, 10])
+            st_j = rng.randint(low, max(low, cap_hi - jump * 3))
+            j_vals = [st_j + k * jump for k in range(4)]
+            tokens = [("txt", f"{j_vals[0]}, {j_vals[1]},"), ("box", "ans"), ("txt", f", {j_vals[3]}")]
+            ans = str(j_vals[2])
+        elif kind == "g3_triple_op":
+            t1 = rng.randint(max(5, low), max(15, cap_hi // 2))
+            t2 = rng.randint(2, max(4, cap_hi - t1))
+            t3 = rng.randint(1, max(1, t1 + t2 - 1))
+            tokens = [("txt", f"{t1} + {t2} - {t3} ="), ("box", "ans")]
+            ans = str(t1 + t2 - t3)
+        elif kind == "g3_duel_cmp":
+            d1 = rng.randint(max(5, low), max(15, cap_hi // 2))
+            d2 = rng.randint(2, max(4, cap_hi - d1))
+            d3 = rng.randint(max(5, low), max(15, cap_hi // 2))
+            d4 = rng.randint(2, max(4, cap_hi - d3))
+            tokens = [("txt", f"{d1}+{d2}"), ("box", "cmp"), ("txt", f"{d3}+{d4}")]
+            ans = _cmp_symbol(d1 + d2, d3 + d4)
+        else:
+            sum_target = rng.randint(max(2, low + 1), cap_hi)
+            a_v = rng.randint(1, max(1, sum_target - 1))
+            b_v = sum_target - a_v
+            tokens = [("txt", f"{a_v} + {b_v} ="), ("box", "ans")]
+            ans = str(sum_target)
+
+        candidate = {
+            "idx": idx,
+            "kind": kind,
+            "src": src,
+            "tokens": tokens,
+            "answer": ans,
+        }
+        sig = _item_signature(candidate)
+        if sig not in used_set:
+            used_set.add(sig)
+            return candidate
+
+    return candidate
+
+
+def generate_single_page_data(
+    page_num: int,
+    topic: str,
+    cfg: WorksheetConfig,
+    pool: list[Path],
+    rng: random.Random,
+    variant_index: int = 0,
+    single_topic_mode: bool = False,
+    page_seen: set[str] | None = None,
+    global_seen: set[str] | None = None,
+    variant_offset: int | None = None,
+) -> PageData:
+    eff_offset = int(variant_offset if variant_offset is not None else getattr(cfg, "variant_offset", 0) or 0)
+    rot_variant = int(variant_index or 0) + eff_offset
+
+    grade_tag = GRADE_LEVELS.get(cfg.grade_level, GRADE_LEVELS["Kindergarten (Ages 5-6)"])["grade_tag"]
+    low, high = _number_range(cfg, grade_tag)
+    accent, tint = PALETTES[(rng.randrange(len(PALETTES)) + eff_offset) % len(PALETTES)]
+    badge = pick_unique_sources(1, rng, pool)[0]
+    layout_id = rng.randint(0, 9999) + eff_offset * 37
+    set_badge = f" • Set #{eff_offset + 1}" if eff_offset > 0 else ""
+    local_seen: set[str] = page_seen if page_seen is not None else set()
+    all_seen: set[str] = global_seen if global_seen is not None else set()
+
+    def _is_dup(sig: str) -> bool:
+        return (sig in local_seen) or (sig in all_seen)
+
+    def _mark_seen(sig: str):
+        local_seen.add(sig)
+        all_seen.add(sig)
+
+    if topic == "CUSTOM_TOPIC" and cfg.custom_topic.strip():
+        clean_custom = _sanitize_text(cfg.custom_topic.strip())
+        sub_choices = _subformats_for_single_topic(
+            "CUSTOM_TOPIC",
+            "add_row",
+            grade_tag,
+            cfg.difficulty,
+            custom_topic=clean_custom,
+            variant_index=variant_index,
+            variant_offset=eff_offset,
         )
-    return pages_out
+        kind, sub_label, sub_inst = sub_choices[rot_variant % len(sub_choices)]
+        chosen_title = _sanitize_text(f"{clean_custom} ({grade_tag} • {cfg.difficulty}){set_badge}")
+        chosen_inst = _sanitize_text(f"{sub_inst}  [{sub_label}]")
+    else:
+        base_title, base_inst, base_kind = TOPICS.get(
+            topic,
+            ("1. Counting & Cardinality", "Count objects and write how many are in each box.", "count_box"),
+        )
+        clean_topic_name = base_title.split(". ", 1)[-1] if ". " in base_title else base_title
+        if single_topic_mode:
+            sub_choices = _subformats_for_single_topic(
+                topic,
+                base_kind,
+                grade_tag,
+                cfg.difficulty,
+                custom_topic=cfg.custom_topic,
+                variant_index=variant_index,
+                variant_offset=eff_offset,
+            )
+            kind, sub_label, sub_inst = sub_choices[rot_variant % len(sub_choices)]
+            chosen_title = _sanitize_text(f"{clean_topic_name} — {sub_label} ({grade_tag}){set_badge}")
+            chosen_inst = _sanitize_text(f"{sub_inst}  •  {cfg.difficulty}")
+        else:
+            kind = base_kind
+            chosen_title = _sanitize_text(f"{clean_topic_name} ({grade_tag}){set_badge}")
+            chosen_inst = _sanitize_text(f"{base_inst}  •  {cfg.difficulty}")
+
+    page = PageData(
+        page_num=page_num,
+        topic=topic,
+        format_kind=kind,
+        title=chosen_title,
+        instruction=chosen_inst,
+        layout_id=layout_id,
+        accent_hex=accent,
+        tint_hex=tint,
+        badge_src=badge,
+    )
+
+    if kind in CREATIVE_KINDS:
+        g_meta = GRADE_LEVELS.get(cfg.grade_level, GRADE_LEVELS["Kindergarten (Ages 5-6)"])
+        max_cap = max(high, g_meta["max_add"] if cfg.difficulty == "Challenge" else high)
+        num_q = 24 if (kind == "number_only_dense" and cfg.difficulty == "Challenge") else (
+            20 if kind == "number_only_dense" else (6 if kind == "number_pyramid" else 10)
+        )
+        c_seed = int(cfg.seed) + page_num * 997 + rot_variant * 131 + eff_offset * 4099
+        c_items, c_extra = build_creative_page_items(
+            kind,
+            max_n=max_cap,
+            seed=c_seed,
+            num_items=num_q,
+            used_sigs=local_seen,
+        )
+        for it in c_items:
+            all_seen.add(_item_signature(it))
+        page.items = c_items
+        page.extra = c_extra
+        return page
+
+    if kind == "seq_5_fill2":
+        rows = _row_count_for_grade_and_diff(cfg, grade_tag, default_even=5, default_odd=5, variant_index=rot_variant, rng=rng)
+        srcs = pick_unique_sources(rows, rng, pool)
+        for i in range(rows):
+            item = _build_seq5_item(i + 1, srcs[i], low, high, grade_tag, cfg.difficulty, rng, used_sigs=local_seen)
+            all_seen.add(_item_signature(item))
+            page.items.append(item)
+
+    elif kind in ("count_box", "prek_spot_count", "g1_tenframe_count"):
+        if grade_tag == "Pre-K":
+            grid_shapes = [(1, 3), (2, 2)]
+        elif cfg.difficulty == "Easy":
+            grid_shapes = [(2, 2), (1, 4)]
+        elif cfg.difficulty == "Challenge" or grade_tag in ("Grade 2", "Grade 3"):
+            grid_shapes = [(2, 3), (3, 3)]
+        else:
+            grid_shapes = [(2, 2), (2, 3)]
+        rows, cols = grid_shapes[(layout_id + rot_variant) % len(grid_shapes)]
+        n = rows * cols
+        srcs = pick_unique_sources(n, rng, pool)
+        page.extra = {"rows": rows, "cols": cols, "box_flip": bool((layout_id + rot_variant) % 2)}
+
+        used_counts: set[int] = set()
+        for i in range(n):
+            cnt = rng.randint(low, high)
+            for _ in range(100):
+                cand_cnt = rng.randint(low, high)
+                cand_item = {"idx": i + 1, "kind": kind, "src": srcs[i], "count": cand_cnt, "answer": str(cand_cnt)}
+                if cand_cnt not in used_counts and not _is_dup(_item_signature(cand_item)):
+                    cnt = cand_cnt
+                    break
+            used_counts.add(cnt)
+            item = {"idx": i + 1, "kind": kind, "src": srcs[i], "count": cnt, "answer": str(cnt)}
+            _mark_seen(_item_signature(item))
+            page.items.append(item)
+
+    elif kind == "compare_sym":
+        rows = _row_count_for_grade_and_diff(cfg, grade_tag, default_even=4, default_odd=4, variant_index=rot_variant, rng=rng)
+        srcs = pick_unique_sources(rows * 2, rng, pool)
+        for i in range(rows):
+            ln, rn = rng.randint(low, high), rng.randint(low, high)
+            for _ in range(100):
+                a_t = rng.randint(low, high)
+                b_t = a_t if ((i + rot_variant) % 3 == 0) else rng.randint(low, high)
+                sym_t = _cmp_symbol(a_t, b_t)
+                cand = {
+                    "idx": i + 1,
+                    "kind": "compare_sym",
+                    "left_src": srcs[2 * i],
+                    "right_src": srcs[2 * i + 1],
+                    "left_n": a_t,
+                    "right_n": b_t,
+                    "answer": sym_t,
+                }
+                if not _is_dup(_item_signature(cand)):
+                    ln, rn = a_t, b_t
+                    break
+            sym = _cmp_symbol(ln, rn)
+            item = {
+                "idx": i + 1,
+                "kind": "compare_sym",
+                "left_src": srcs[2 * i],
+                "right_src": srcs[2 * i + 1],
+                "left_n": ln,
+                "right_n": rn,
+                "answer": sym,
+            }
+            _mark_seen(_item_signature(item))
+            page.items.append(item)
+
+    elif kind == "match_num":
+        rows = _row_count_for_grade_and_diff(cfg, grade_tag, default_even=4, default_odd=4, variant_index=rot_variant, rng=rng)
+        srcs = pick_unique_sources(rows, rng, pool)
+        pool_nums = list(range(low, max(high, low + rows - 1) + 1))
+        true_nums = rng.sample(pool_nums, min(rows, len(pool_nums)))
+        while len(true_nums) < rows:
+            true_nums.append(rng.randint(low, high))
+        right_nums = list(true_nums)
+        while len(right_nums) > 1 and right_nums == true_nums:
+            rng.shuffle(right_nums)
+        page.extra = {"right_nums": right_nums}
+        for i in range(rows):
+            item = {
+                "idx": i + 1,
+                "kind": "match_num",
+                "src": srcs[i],
+                "count": true_nums[i],
+                "answer": str(true_nums[i]),
+            }
+            _mark_seen(_item_signature(item))
+            page.items.append(item)
+
+    elif kind in ("pick_max", "pick_min", "prek_more_less"):
+        rows = _row_count_for_grade_and_diff(cfg, grade_tag, default_even=3 if grade_tag == "Pre-K" else 4, default_odd=3 if grade_tag == "Pre-K" else 4, variant_index=rot_variant, rng=rng)
+        srcs = pick_unique_sources(rows * 2, rng, pool)
+        ask_max = (kind == "pick_max") or (kind == "prek_more_less" and (rot_variant + page_num) % 2 == 0)
+        for i in range(rows):
+            a, b = low, min(high, low + 1)
+            for _ in range(100):
+                if (high - low + 1) >= 2:
+                    t_pair = rng.sample(range(low, high + 1), 2)
+                else:
+                    t_pair = [low, low]
+                ans_t = str(max(t_pair[0], t_pair[1]) if ask_max else min(t_pair[0], t_pair[1]))
+                cand = {
+                    "idx": i + 1,
+                    "kind": kind,
+                    "ask_max": ask_max,
+                    "left_src": srcs[2 * i],
+                    "right_src": srcs[2 * i + 1],
+                    "left_n": t_pair[0],
+                    "right_n": t_pair[1],
+                    "answer": ans_t,
+                }
+                if not _is_dup(_item_signature(cand)):
+                    a, b = t_pair[0], t_pair[1]
+                    break
+            ans = max(a, b) if ask_max else min(a, b)
+            item = {
+                "idx": i + 1,
+                "kind": kind,
+                "ask_max": ask_max,
+                "left_src": srcs[2 * i],
+                "right_src": srcs[2 * i + 1],
+                "left_n": a,
+                "right_n": b,
+                "answer": str(ans),
+            }
+            _mark_seen(_item_signature(item))
+            page.items.append(item)
+
+    elif kind in ("prek_plus_one", "prek_minus_one"):
+        rows = 3 if cfg.difficulty == "Easy" else 4
+        srcs = pick_unique_sources(rows, rng, pool)
+        for i in range(rows):
+            item: dict = {}
+            for _ in range(100):
+                if kind == "prek_plus_one":
+                    base_n = rng.randint(1, max(1, high - 1))
+                    item = {
+                        "idx": i + 1,
+                        "kind": kind,
+                        "src": srcs[i],
+                        "op_sym": "+",
+                        "left_n": base_n,
+                        "right_n": 1,
+                        "answer": str(base_n + 1),
+                    }
+                else:
+                    base_n = rng.randint(2, max(2, high))
+                    item = {
+                        "idx": i + 1,
+                        "kind": kind,
+                        "src": srcs[i],
+                        "op_sym": "-",
+                        "left_n": base_n,
+                        "right_n": 1,
+                        "answer": str(base_n - 1),
+                    }
+                if not _is_dup(_item_signature(item)):
+                    break
+            _mark_seen(_item_signature(item))
+            page.items.append(item)
+
+    elif kind == "prek_neighbor_1_5":
+        rows = 4
+        srcs = pick_unique_sources(rows, rng, pool)
+        for i in range(rows):
+            item: dict = {}
+            for _ in range(100):
+                st_n = rng.randint(1, max(1, high - 2))
+                vals3 = [st_n, st_n + 1, st_n + 2]
+                blank_pos = rng.choice([0, 1, 2])
+                item = {
+                    "idx": i + 1,
+                    "kind": kind,
+                    "src": srcs[i],
+                    "seq_vals": vals3,
+                    "blank_idx": blank_pos,
+                    "answer": str(vals3[blank_pos]),
+                }
+                if not _is_dup(_item_signature(item)):
+                    break
+            _mark_seen(_item_signature(item))
+            page.items.append(item)
+
+    elif kind == "prek_ab_copy":
+        rows = 4
+        srcs = pick_unique_sources(rows * 2, rng, pool)
+        for i in range(rows):
+            a, b = srcs[2 * i], srcs[2 * i + 1]
+            correct = a if (i + rot_variant) % 2 == 0 else b
+            choices = [a, b] if (i + rot_variant) % 2 == 0 else [b, a]
+            c_idx = choices.index(correct)
+            item = {
+                "idx": i + 1,
+                "kind": "prek_ab_copy",
+                "seq": [a, b, a, b],
+                "choices": choices,
+                "correct_idx": c_idx,
+                "answer": f"{['A', 'B'][c_idx]} ({_clean_label(correct[0])[:8]})",
+            }
+            _mark_seen(_item_signature(item))
+            page.items.append(item)
+
+    elif kind in ("add_row", "sub_row", "double_add"):
+        g_meta = GRADE_LEVELS.get(cfg.grade_level, GRADE_LEVELS["Kindergarten (Ages 5-6)"])
+        d_scale = DIFFICULTY_PROFILES.get(cfg.difficulty, DIFFICULTY_PROFILES["Medium"])["scale"]
+        max_sum = max(5, min(g_meta["max_add"], int(round(g_meta["max_add"] * d_scale))))
+        num_q = 8 if cfg.difficulty == "Easy" else (10 if cfg.difficulty == "Medium" else 12)
+        srcs = pick_unique_sources(num_q, rng, pool)
+
+        for i in range(num_q):
+            item: dict = {}
+            for _ in range(120):
+                if kind == "sub_row":
+                    total = rng.randint(max(3, low + 1), max(4, max_sum))
+                    take = rng.randint(1, max(1, total - 1))
+                    item = {
+                        "idx": i + 1,
+                        "kind": kind,
+                        "src": srcs[i],
+                        "op_sym": "-",
+                        "left_n": total,
+                        "right_n": take,
+                        "answer": str(total - take),
+                    }
+                elif kind == "double_add":
+                    half_cap = max(2, max_sum // 2)
+                    a = rng.randint(1, half_cap)
+                    item = {
+                        "idx": i + 1,
+                        "kind": kind,
+                        "src": srcs[i],
+                        "op_sym": "+",
+                        "left_n": a,
+                        "right_n": a,
+                        "answer": str(a * 2),
+                    }
+                else:
+                    sum_v = rng.randint(max(2, low + 1), max(3, max_sum))
+                    a = rng.randint(1, max(1, sum_v - 1))
+                    b = sum_v - a
+                    item = {
+                        "idx": i + 1,
+                        "kind": kind,
+                        "src": srcs[i],
+                        "op_sym": "+",
+                        "left_n": a,
+                        "right_n": b,
+                        "answer": str(sum_v),
+                    }
+                if not _is_dup(_item_signature(item)):
+                    break
+            _mark_seen(_item_signature(item))
+            page.items.append(item)
+
+    elif kind == "pattern_abc":
+        rows = _row_count_for_grade_and_diff(cfg, grade_tag, default_even=4, default_odd=4, variant_index=rot_variant, rng=rng)
+        srcs = pick_unique_sources(rows * 3, rng, pool)
+        labels = ["A", "B", "C"]
+        for i in range(rows):
+            a, b, c_dist = srcs[3 * i], srcs[3 * i + 1], srcs[3 * i + 2]
+            if (i + rot_variant) % 2 == 0:
+                seq, correct = [a, b, a, b], a
+            else:
+                seq, correct = [a, a, b, b], b
+            choices = [a, b, c_dist]
+            rng.shuffle(choices)
+            c_idx = choices.index(correct)
+            item = {
+                "idx": i + 1,
+                "kind": "pattern_abc",
+                "seq": seq,
+                "choices": choices,
+                "correct_idx": c_idx,
+                "answer": f"{labels[c_idx]} ({_clean_label(correct[0])[:8]})",
+            }
+            _mark_seen(_item_signature(item))
+            page.items.append(item)
+
+    else:
+        rows = 8 if cfg.difficulty == "Easy" else (10 if cfg.difficulty == "Medium" else 12)
+        srcs = pick_unique_sources(rows, rng, pool)
+        for i in range(rows):
+            item = _build_expr_item(
+                kind,
+                i + 1,
+                srcs[i],
+                low,
+                high,
+                grade_tag,
+                cfg.difficulty,
+                rng,
+                used_sigs=local_seen,
+            )
+            all_seen.add(_item_signature(item))
+            page.items.append(item)
+
+    return page
 
 
-def _fallback_render_pdf(pages, cfg, custom_font_path=None, page_subset=None, include_answer_key=True) -> bytes:
-    if not rl_canvas or not letter:
-        return b""
+def _regenerate_single_item_distinct(
+    item: dict,
+    kind: str,
+    idx: int,
+    cfg: WorksheetConfig,
+    pool: list[Path],
+    rng: random.Random,
+    forbidden_sigs: set[str],
+) -> dict:
+    grade_tag = GRADE_LEVELS.get(cfg.grade_level, GRADE_LEVELS["Kindergarten (Ages 5-6)"])["grade_tag"]
+    low, high = _number_range(cfg, grade_tag)
+    new_item = copy.deepcopy(item)
+
+    if kind in CREATIVE_KINDS:
+        c_items, _ = build_creative_page_items(
+            kind,
+            max_n=max(high, 10),
+            seed=rng.randint(1000, 9999999),
+            num_items=2,
+            used_sigs=forbidden_sigs,
+        )
+        if c_items:
+            picked = copy.deepcopy(c_items[0])
+            picked["idx"] = idx
+            return picked
+        return new_item
+
+    if kind == "seq_5_fill2":
+        src = new_item.get("src") or pick_unique_sources(1, rng, pool)[0]
+        return _build_seq5_item(idx, src, low, high, grade_tag, cfg.difficulty, rng, used_sigs=forbidden_sigs)
+
+    if kind in ("add_row", "sub_row", "double_add", "prek_plus_one", "prek_minus_one"):
+        op_s = new_item.get("op_sym", "-" if kind in ("sub_row", "prek_minus_one") else "+")
+        for _ in range(120):
+            if kind == "prek_plus_one":
+                base_n = rng.randint(1, max(1, high - 1))
+                new_item["left_n"] = base_n
+                new_item["right_n"] = 1
+                new_item["answer"] = str(base_n + 1)
+            elif kind == "prek_minus_one":
+                base_n = rng.randint(2, max(2, high))
+                new_item["left_n"] = base_n
+                new_item["right_n"] = 1
+                new_item["answer"] = str(base_n - 1)
+            elif op_s == "-":
+                hi_n = rng.randint(max(3, low + 1), max(4, high))
+                lo_n = rng.randint(1, max(1, hi_n - 1))
+                new_item["left_n"] = hi_n
+                new_item["right_n"] = lo_n
+                new_item["answer"] = str(hi_n - lo_n)
+            elif kind == "double_add":
+                half_cap = max(2, high // 2)
+                a_new = rng.randint(1, half_cap)
+                new_item["left_n"] = a_new
+                new_item["right_n"] = a_new
+                new_item["answer"] = str(a_new * 2)
+            else:
+                sum_n = rng.randint(max(2, low + 1), max(3, high))
+                a_new = rng.randint(1, max(1, sum_n - 1))
+                b_new = sum_n - a_new
+                new_item["left_n"] = a_new
+                new_item["right_n"] = b_new
+                new_item["answer"] = str(sum_n)
+            if _item_signature(new_item) not in forbidden_sigs:
+                return new_item
+        return new_item
+
+    if kind in ("compare_sym", "pick_max", "pick_min", "prek_more_less"):
+        for _ in range(120):
+            a_new = rng.randint(low, high)
+            b_new = rng.randint(low, high)
+            if kind != "compare_sym" and a_new == b_new and (high - low) >= 1:
+                b_new = a_new + 1 if a_new < high else max(low, a_new - 1)
+            new_item["left_n"] = a_new
+            new_item["right_n"] = b_new
+            if kind == "compare_sym":
+                new_item["answer"] = _cmp_symbol(a_new, b_new)
+            elif kind in ("pick_max", "prek_more_less"):
+                ask_max = new_item.get("ask_max", kind == "pick_max")
+                new_item["answer"] = str(max(a_new, b_new) if ask_max else min(a_new, b_new))
+            else:
+                new_item["answer"] = str(min(a_new, b_new))
+            if _item_signature(new_item) not in forbidden_sigs:
+                return new_item
+        return new_item
+
+    if kind in ("count_box", "match_num", "prek_spot_count", "g1_tenframe_count"):
+        for _ in range(120):
+            c_new = rng.randint(low, high)
+            new_item["count"] = c_new
+            new_item["answer"] = str(c_new)
+            if _item_signature(new_item) not in forbidden_sigs:
+                return new_item
+        return new_item
+
+    src = new_item.get("src") or pick_unique_sources(1, rng, pool)[0]
+    return _build_expr_item(kind, idx, src, low, high, grade_tag, cfg.difficulty, rng, used_sigs=forbidden_sigs)
+
+
+def deduplicate_packet_items(
+    pages: list[PageData],
+    cfg: WorksheetConfig,
+    categories_map: dict[str, list[Path]],
+    rng: random.Random | None = None,
+) -> list[PageData]:
+    eff_offset = int(getattr(cfg, "variant_offset", 0) or 0)
+    work_rng = rng if rng is not None else random.Random(cfg.seed + 777 + eff_offset * 1009)
+    pool = get_pool_for_categories(categories_map, cfg.selected_categories)
+    packet_seen: set[str] = set()
+
+    for p in pages:
+        p.title = _sanitize_text(p.title)
+        p.instruction = _sanitize_text(p.instruction)
+        page_seen: set[str] = set()
+        for idx, item in enumerate(p.items):
+            if p.format_kind == "compare_sym":
+                ln = int(item.get("left_n", 1))
+                rn = int(item.get("right_n", 1))
+                item["answer"] = _cmp_symbol(ln, rn)
+            sig = _item_signature(item)
+            if sig in page_seen or sig in packet_seen:
+                kind = item.get("kind", p.format_kind)
+                forbidden = page_seen | packet_seen
+                fresh = _regenerate_single_item_distinct(item, kind, idx + 1, cfg, pool, work_rng, forbidden)
+                p.items[idx] = fresh
+                sig = _item_signature(fresh)
+            page_seen.add(sig)
+            packet_seen.add(sig)
+
+        if p.format_kind == "match_num" and p.items:
+            r_nums = [it.get("count", 1) for it in p.items]
+            orig = list(r_nums)
+            while len(r_nums) > 1 and r_nums == orig:
+                work_rng.shuffle(r_nums)
+            if not isinstance(p.extra, dict):
+                p.extra = {}
+            p.extra["right_nums"] = r_nums
+
+    return pages
+
+
+def generate_packet_data(
+    cfg: WorksheetConfig,
+    categories_map: dict[str, list[Path]],
+    variant_offset: int | None = None,
+) -> list[PageData]:
+    eff_offset = int(variant_offset if variant_offset is not None else getattr(cfg, "variant_offset", 0) or 0)
+    rng = random.Random(int(cfg.seed) + eff_offset * 100003)
+    pool = get_pool_for_categories(categories_map, cfg.selected_categories)
+    grade_map = get_topics_for_grade(cfg.grade_level)
+    valid_grade_keys = list(grade_map.keys())
+
+    if cfg.topic_choice == "CUSTOM_TOPIC" and cfg.custom_topic.strip():
+        active_topics = ["CUSTOM_TOPIC"]
+    else:
+        active_topics = [t for t in cfg.selected_topics if t in grade_map] or valid_grade_keys
+
+    total_pages = max(1, min(100, int(cfg.total_pages)))
+    single_topic_mode = len(active_topics) == 1
+
+    topic_seq: list[tuple[str, int]] = []
+    topic_counts: dict[str, int] = {}
+
+    if single_topic_mode:
+        only_t = active_topics[0]
+        for idx in range(total_pages):
+            topic_seq.append((only_t, idx + eff_offset))
+    elif cfg.topic_order_mode == "Grouped by Topic":
+        per_topic = max(1, total_pages // len(active_topics))
+        for t in active_topics:
+            for v_i in range(per_topic):
+                topic_seq.append((t, v_i + eff_offset))
+        while len(topic_seq) < total_pages:
+            t_next = rng.choice(active_topics)
+            v_next = topic_counts.get(t_next, 0) + eff_offset
+            topic_seq.append((t_next, v_next))
+            topic_counts[t_next] = topic_counts.get(t_next, 0) + 1
+        topic_seq = topic_seq[:total_pages]
+        if eff_offset and len(topic_seq) > 1:
+            rot_p = eff_offset % len(topic_seq)
+            topic_seq = topic_seq[rot_p:] + topic_seq[:rot_p]
+    else:
+        for idx in range(total_pages):
+            t_pick = active_topics[(idx + eff_offset) % len(active_topics)]
+            v_pick = topic_counts.get(t_pick, 0) + eff_offset
+            topic_seq.append((t_pick, v_pick))
+            topic_counts[t_pick] = topic_counts.get(t_pick, 0) + 1
+        rng.shuffle(topic_seq)
+
+    global_seen: set[str] = set()
+    pages: list[PageData] = []
+    for p_idx in range(total_pages):
+        page_rng = random.Random(int(cfg.seed) + (p_idx + 1) * 7919 + eff_offset * 104729)
+        page_obj = generate_single_page_data(
+            p_idx + 1,
+            topic_seq[p_idx][0],
+            cfg,
+            pool,
+            page_rng,
+            variant_index=topic_seq[p_idx][1],
+            single_topic_mode=single_topic_mode,
+            page_seen=set(),
+            global_seen=global_seen,
+            variant_offset=eff_offset,
+        )
+        pages.append(page_obj)
+    return deduplicate_packet_items(pages, cfg, categories_map, rng=rng)
+
+
+def rebind_page_to_categories(
+    page: PageData,
+    categories_map: dict[str, list[Path]],
+    selected_categories: list[str],
+    seed_salt: int = 0,
+) -> PageData:
+    updated = copy.deepcopy(page)
+    pool = get_pool_for_categories(categories_map, selected_categories)
+    rng = random.Random(updated.page_num * 97 + seed_salt)
+    updated.badge_src = pick_unique_sources(1, rng, pool)[0]
+    kind = updated.format_kind
+
+    if kind in CREATIVE_KINDS:
+        return updated
+
+    if kind in ("count_box", "match_num", "seq_5_fill2", "prek_spot_count", "g1_tenframe_count", "prek_plus_one", "prek_minus_one", "prek_neighbor_1_5"):
+        srcs = pick_unique_sources(len(updated.items), rng, pool)
+        for idx, it in enumerate(updated.items):
+            it["src"] = srcs[idx]
+    elif kind == "sub_row":
+        srcs = pick_unique_sources(len(updated.items), rng, pool)
+        for idx, it in enumerate(updated.items):
+            it["left_src"] = srcs[idx]
+            it["right_src"] = srcs[idx]
+    elif kind in ("compare_sym", "pick_max", "pick_min", "prek_more_less", "add_row", "double_add"):
+        srcs = pick_unique_sources(len(updated.items) * 2, rng, pool)
+        for idx, it in enumerate(updated.items):
+            it["left_src"] = srcs[2 * idx]
+            it["right_src"] = srcs[2 * idx + 1]
+    elif kind == "prek_ab_copy":
+        srcs = pick_unique_sources(len(updated.items) * 2, rng, pool)
+        for idx, it in enumerate(updated.items):
+            a, b = srcs[2 * idx], srcs[2 * idx + 1]
+            correct = a if idx % 2 == 0 else b
+            choices = [a, b] if idx % 2 == 0 else [b, a]
+            c_idx = choices.index(correct)
+            it["seq"] = [a, b, a, b]
+            it["choices"] = choices
+            it["correct_idx"] = c_idx
+            it["answer"] = f"{['A', 'B'][c_idx]} ({_clean_label(correct[0])[:8]})"
+    elif kind == "pattern_abc":
+        srcs = pick_unique_sources(len(updated.items) * 3, rng, pool)
+        labels = ["A", "B", "C"]
+        for idx, it in enumerate(updated.items):
+            a, b, c_dist = srcs[3 * idx], srcs[3 * idx + 1], srcs[3 * idx + 2]
+            if idx % 2 == 0:
+                seq, correct = [a, b, a, b], a
+            else:
+                seq, correct = [a, a, b, b], b
+            choices = [a, b, c_dist]
+            rng.shuffle(choices)
+            c_idx = choices.index(correct)
+            it["seq"] = seq
+            it["choices"] = choices
+            it["correct_idx"] = c_idx
+            it["answer"] = f"{labels[c_idx]} ({_clean_label(correct[0])[:8]})"
+    else:
+        srcs = pick_unique_sources(len(updated.items), rng, pool)
+        for idx, it in enumerate(updated.items):
+            it["src"] = srcs[idx]
+
+    return updated
+
+
+def apply_real_patch_to_pages(
+    pages: list[PageData],
+    page_num: int,
+    item_num: int,
+    action_type: str,
+    custom_text: str,
+    num_a: int | None,
+    num_b: int | None,
+    cfg: WorksheetConfig,
+    categories_map: dict[str, list[Path]],
+) -> tuple[list[PageData], str]:
+    updated = copy.deepcopy(pages)
+    if page_num < 1 or page_num > len(updated):
+        return updated, f"ไม่พบหน้าที่ {page_num}"
+
+    target_page = updated[page_num - 1]
+    pool = get_pool_for_categories(categories_map, cfg.selected_categories)
+    rng = random.Random(random.randint(10000, 99999999))
+
+    if action_type == "เปลี่ยนหัวข้อหน้านี้ (Title)":
+        if custom_text.strip():
+            target_page.title = _sanitize_text(custom_text.strip())
+            return updated, f"แก้สำเร็จแล้ว — เปลี่ยนหัวข้อหน้า {page_num} เป็น '{target_page.title}' เรียบร้อยแล้ว"
+
+    if action_type == "เปลี่ยนคำสั่งหน้านี้ (Instruction)":
+        if custom_text.strip():
+            target_page.instruction = _sanitize_text(custom_text.strip())
+            return updated, f"แก้สำเร็จแล้ว — เปลี่ยนคำสั่งหน้า {page_num} เรียบร้อยแล้ว"
+
+    if action_type == "สุ่มหน้านี้ใหม่ทั้งหมด (Regenerate Page)":
+        packet_other_sigs = {
+            _item_signature(o_it)
+            for p_i, p_obj in enumerate(updated)
+            if p_i != (page_num - 1)
+            for o_it in p_obj.items
+        }
+        new_p = generate_single_page_data(
+            page_num,
+            target_page.topic,
+            cfg,
+            pool,
+            rng,
+            variant_index=rng.randint(1, 500),
+            single_topic_mode=(len(updated) > 1 and all(x.topic == target_page.topic for x in updated)),
+            page_seen=set(),
+            global_seen=packet_other_sigs,
+        )
+        updated[page_num - 1] = new_p
+        return updated, f"แก้สำเร็จแล้ว — สร้างโจทย์ใหม่หน้า {page_num} เรียบร้อยแล้ว"
+
+    if item_num < 1 or item_num > len(target_page.items):
+        return updated, f"หน้า {page_num} มีทั้งหมด {len(target_page.items)} ข้อ กรุณาระบุข้อ 1-{len(target_page.items)}"
+
+    item = target_page.items[item_num - 1]
+    kind = item.get("kind", target_page.format_kind)
+
+    if "แก้โจทย์ซ้ำ" in action_type or "Duplicate" in action_type:
+        seen_now: set[str] = set()
+        replaced_count = 0
+        for i_idx, it_obj in enumerate(target_page.items):
+            sig_now = _item_signature(it_obj)
+            if sig_now in seen_now:
+                other_sigs = {
+                    _item_signature(o_it)
+                    for j_idx, o_it in enumerate(target_page.items)
+                    if j_idx != i_idx
+                }
+                k_now = it_obj.get("kind", target_page.format_kind)
+                fresh_dup = _regenerate_single_item_distinct(
+                    it_obj, k_now, i_idx + 1, cfg, pool, rng, forbidden_sigs=other_sigs
+                )
+                target_page.items[i_idx] = fresh_dup
+                seen_now.add(_item_signature(fresh_dup))
+                replaced_count += 1
+            else:
+                seen_now.add(sig_now)
+
+        if replaced_count == 0:
+            page_other_sigs: set[str] = {
+                _item_signature(o_it)
+                for j_idx, o_it in enumerate(target_page.items)
+                if j_idx != (item_num - 1)
+            }
+            fresh_item = _regenerate_single_item_distinct(
+                item,
+                kind,
+                item_num,
+                cfg,
+                pool,
+                rng,
+                forbidden_sigs=page_other_sigs,
+            )
+            target_page.items[item_num - 1] = fresh_item
+            replaced_count = 1
+
+        if kind == "match_num":
+            r_nums = [it.get("count", 1) for it in target_page.items]
+            orig = list(r_nums)
+            while len(r_nums) > 1 and r_nums == orig:
+                rng.shuffle(r_nums)
+            if not isinstance(target_page.extra, dict):
+                target_page.extra = {}
+            target_page.extra["right_nums"] = r_nums
+
+        return updated, f"แก้สำเร็จแล้ว — ตรวจสอบและอัปเดตโจทย์หน้า {page_num} ({replaced_count} ข้อ) ไม่ให้ซ้ำในหน้าเดียวกันเรียบร้อยแล้ว"
+
+    if action_type == "สุ่มรูปภาพข้อนี้ใหม่ (Change Picture)":
+        if kind in CREATIVE_KINDS:
+            return updated, f"หน้า {page_num} รูปแบบ {kind} ใช้ตัวเลข/ปริศนาเป็นหลัก (ไม่มีรูปภาพข้อ)"
+        new_srcs = pick_unique_sources(3, rng, pool)
+        if kind == "sub_row":
+            item["left_src"] = new_srcs[0]
+            item["right_src"] = new_srcs[0]
+        else:
+            if "src" in item:
+                item["src"] = new_srcs[0]
+            if "left_src" in item:
+                item["left_src"] = new_srcs[0]
+            if "right_src" in item:
+                item["right_src"] = new_srcs[1]
+        if kind in ("pattern_abc", "prek_ab_copy"):
+            a, b, c_dist = new_srcs[0], new_srcs[1], new_srcs[2]
+            item["seq"] = [a, b, a, b]
+            choices = [a, b] if kind == "prek_ab_copy" else [a, b, c_dist]
+            rng.shuffle(choices)
+            c_idx = choices.index(a)
+            item["choices"] = choices
+            item["correct_idx"] = c_idx
+            labels = ["A", "B"] if kind == "prek_ab_copy" else ["A", "B", "C"]
+            item["answer"] = f"{labels[c_idx]} ({_clean_label(a[0])[:8]})"
+        return updated, f"แก้สำเร็จแล้ว — เปลี่ยนรูปภาพหน้า {page_num} ข้อ {item_num} เรียบร้อยแล้ว"
+
+    a_val = max(1, min(100, int(num_a or 1)))
+    b_val = max(1, min(100, int(num_b or 1)))
+
+    if kind in ("count_box", "match_num", "prek_spot_count", "g1_tenframe_count"):
+        item["count"] = a_val
+        item["answer"] = str(a_val)
+        if kind == "match_num":
+            if not isinstance(target_page.extra, dict):
+                target_page.extra = {}
+            target_page.extra["right_nums"] = [it.get("count", 1) for it in target_page.items]
+            rng.shuffle(target_page.extra["right_nums"])
+        return updated, f"แก้สำเร็จแล้ว — แก้จำนวนหน้า {page_num} ข้อ {item_num} เป็น {a_val} แล้ว"
+
+    if kind == "compare_sym":
+        item["left_n"] = a_val
+        item["right_n"] = b_val
+        item["answer"] = _cmp_symbol(a_val, b_val)
+        return updated, f"แก้สำเร็จแล้ว — แก้ข้อเปรียบเทียบหน้า {page_num} ข้อ {item_num} เป็น {a_val} กับ {b_val} ({item['answer']}) แล้ว"
+
+    if kind in ("pick_max", "pick_min", "prek_more_less"):
+        if a_val == b_val:
+            b_val = a_val + 1 if a_val < 100 else a_val - 1
+        item["left_n"] = a_val
+        item["right_n"] = b_val
+        ask_max = item.get("ask_max", target_page.extra.get("ask_max", kind == "pick_max"))
+        item["answer"] = str(max(a_val, b_val) if ask_max else min(a_val, b_val))
+        return updated, f"แก้สำเร็จแล้ว — แก้หน้า {page_num} ข้อ {item_num} เป็น {a_val} กับ {b_val} (คำตอบ {item['answer']}) แล้ว"
+
+    if kind in ("add_row", "sub_row", "double_add", "prek_plus_one", "prek_minus_one", "number_only_dense"):
+        op_s = item.get("op_sym", "-" if kind in ("sub_row", "prek_minus_one") else "+")
+        if op_s == "-":
+            if a_val <= b_val:
+                a_val = b_val + 1
+            item["left_n"] = a_val
+            item["right_n"] = b_val
+            item["answer"] = str(a_val - b_val)
+            return updated, f"แก้สำเร็จแล้ว — แก้โจทย์ลบหน้า {page_num} ข้อ {item_num} เป็น {a_val} - {b_val} = {a_val - b_val} แล้ว"
+        item["left_n"] = a_val
+        item["right_n"] = b_val
+        item["answer"] = str(a_val + b_val)
+        return updated, f"แก้สำเร็จแล้ว — แก้โจทย์บวกหน้า {page_num} ข้อ {item_num} เป็น {a_val} + {b_val} = {a_val + b_val} แล้ว"
+
+    item["answer"] = str(a_val)
+    return updated, f"แก้สำเร็จแล้ว — อัปเดตหน้า {page_num} ข้อ {item_num} เรียบร้อยแล้ว"
+
+
+def _get_cached_reader(path_str: str):
+    if path_str in _READER_CACHE:
+        return _READER_CACHE[path_str]
+    p = Path(path_str)
+    if not p.exists():
+        _READER_CACHE[path_str] = None
+        return None
+    try:
+        reader = ImageReader(str(p))
+        iw, ih = reader.getSize()
+        if iw <= 0 or ih <= 0:
+            _READER_CACHE[path_str] = None
+            return None
+        entry = (reader, (float(iw), float(ih)))
+        _READER_CACHE[path_str] = entry
+        return entry
+    except Exception:
+        _READER_CACHE[path_str] = None
+        return None
+
+
+def draw_fallback_animal(c: canvas.Canvas, x: float, y: float, w: float, h: float):
+    c.saveState()
+    c.setStrokeColor(colors.HexColor("#1E293B"))
+    c.setFillColor(colors.HexColor("#E0F2FE"))
+    c.setLineWidth(1.2)
+    cx, cy = x + w / 2.0, y + h / 2.0
+    r = min(w, h) * 0.34
+    c.circle(cx, cy, r * 0.82, stroke=1, fill=1)
+    c.circle(cx - r * 0.62, cy + r * 0.62, r * 0.25, stroke=1, fill=1)
+    c.circle(cx + r * 0.62, cy + r * 0.62, r * 0.25, stroke=1, fill=1)
+    c.restoreState()
+
+
+def draw_animal_image(
+    c: canvas.Canvas,
+    src: tuple[str, str | None],
+    x: float,
+    y: float,
+    w: float,
+    h: float,
+    max_dim: float | None = None,
+):
+    if w <= 3 or h <= 3:
+        return
+    eff_w = min(w, max_dim) if max_dim is not None else w
+    eff_h = min(h, max_dim) if max_dim is not None else h
+    ox = x + (w - eff_w) / 2.0
+    oy = y + (h - eff_h) / 2.0
+
+    _, path_str = src
+    if not path_str:
+        draw_fallback_animal(c, ox, oy, eff_w, eff_h)
+        return
+    cached = _get_cached_reader(path_str)
+    if cached is None:
+        draw_fallback_animal(c, ox, oy, eff_w, eff_h)
+        return
+    reader, (iw, ih) = cached
+    pad_x = max(1.0, eff_w * 0.05)
+    pad_y = max(1.0, eff_h * 0.05)
+    avail_w = max(2.0, eff_w - 2 * pad_x)
+    avail_h = max(2.0, eff_h - 2 * pad_y)
+    scale = min(avail_w / iw, avail_h / ih)
+    dw = max(2.0, iw * scale)
+    dh = max(2.0, ih * scale)
+    dx = ox + (eff_w - dw) / 2.0
+    dy = oy + (eff_h - dh) / 2.0
+
+    c.saveState()
+    clip = c.beginPath()
+    clip.rect(x, y, w, h)
+    c.clipPath(clip, stroke=0)
+    c.drawImage(
+        reader,
+        dx,
+        dy,
+        width=dw,
+        height=dh,
+        mask="auto",
+        preserveAspectRatio=True,
+    )
+    c.restoreState()
+
+
+def _cluster_grid_dims(count: int, w: float, h: float) -> tuple[int, int]:
+    if count <= 1:
+        return (1, 1)
+    if count == 2:
+        return (1, 2) if w >= h * 1.15 else (2, 1)
+    if count <= 4:
+        return (2, 2)
+    if count <= 6:
+        return (2, 3) if w >= h * 0.95 else (3, 2)
+    if count <= 9:
+        return (3, 3)
+    if count <= 12:
+        return (3, 4) if w >= h * 0.95 else (4, 3)
+    if count <= 15:
+        return (3, 5) if w >= h * 1.1 else (5, 3)
+    if count <= 20:
+        return (4, 5) if w >= h * 0.9 else (5, 4)
+    return (5, 6)
+
+
+def draw_animal_cluster(
+    c: canvas.Canvas,
+    src: tuple[str, str | None],
+    x: float,
+    y: float,
+    w: float,
+    h: float,
+    count: int,
+    jitter_seed: int = 0,
+):
+    if count <= 0 or w <= 4 or h <= 4:
+        return
+
+    c.saveState()
+    clip_path = c.beginPath()
+    clip_path.rect(x, y, w, h)
+    c.clipPath(clip_path, stroke=0)
+
+    rows, cols = _cluster_grid_dims(count, w, h)
+    rows = max(rows, math.ceil(count / cols))
+
+    gap_x = min(4.0, max(1.0, w * 0.02))
+    gap_y = min(4.0, max(1.0, h * 0.025))
+    slot_w = max(2.0, (w - gap_x * (cols - 1)) / cols)
+    slot_h = max(2.0, (h - gap_y * (rows - 1)) / rows)
+    max_single_dim = min(slot_w, slot_h, 74.0 if count == 1 else 60.0)
+
+    for idx in range(count):
+        r, col = divmod(idx, cols)
+        items_in_row = min(cols, count - r * cols)
+        row_w = items_in_row * slot_w + max(0, items_in_row - 1) * gap_x
+        row_x = x + (w - row_w) / 2.0
+        ix = row_x + col * (slot_w + gap_x)
+        iy = y + h - (r + 1) * slot_h - r * gap_y
+        draw_animal_image(c, src, ix, iy, slot_w, slot_h, max_dim=max_single_dim)
+
+    _ = jitter_seed
+    c.restoreState()
+
+
+def draw_answer_box(
+    c: canvas.Canvas,
+    bx: float,
+    by: float,
+    bw: float,
+    bh: float,
+    accent: colors.Color,
+    hint: str = "",
+    overlay_answer: str | None = None,
+    font_size_override: float | None = None,
+    font_name: str = "Helvetica-Bold",
+):
+    c.saveState()
+    is_ans = overlay_answer is not None
+    c.setStrokeColor(colors.HexColor("#DC2626") if is_ans else accent)
+    c.setFillColor(colors.HexColor("#FEF2F2") if is_ans else colors.white)
+    c.setLineWidth(2.2 if is_ans else 1.6)
+    if not is_ans:
+        c.setDash([4, 2.5])
+    c.roundRect(bx, by, bw, bh, radius=6, stroke=1, fill=1)
+    c.setDash([])
+
+    if hint and not is_ans:
+        c.setFillColor(colors.HexColor("#475569"))
+        c.setFont("Helvetica-Bold", 7.0)
+        c.drawCentredString(bx + bw / 2.0, by + bh + 2.0, hint)
+
+    if is_ans:
+        c.setFillColor(colors.HexColor("#DC2626"))
+        ans_text = str(overlay_answer)
+        if font_size_override is not None:
+            font_sz = font_size_override
+        else:
+            font_sz = 14.0 if len(ans_text) <= 2 else (10.5 if len(ans_text) <= 6 else 8.0)
+        c.setFont(font_name, font_sz)
+        c.drawCentredString(bx + bw / 2.0, by + bh / 2.0 - font_sz * 0.35, ans_text)
+    c.restoreState()
+
+
+def _resolve_frame_mode(page: PageData, frame_style: str) -> int:
+    fixed = FRAME_OPTIONS.get(frame_style, -1)
+    if fixed >= 0:
+        return fixed
+    return page.layout_id % len(FRAME_OPTIONS)
+
+
+def draw_page_chrome(
+    c: canvas.Canvas,
+    font_name: str,
+    page_w: float,
+    page_h: float,
+    page: PageData,
+    total_pages: int,
+    cfg: WorksheetConfig,
+    is_answer_overlay: bool = False,
+):
+    accent = colors.HexColor("#DC2626") if is_answer_overlay else colors.HexColor(page.accent_hex)
+    tint = colors.HexColor("#FEF2F2") if is_answer_overlay else colors.HexColor(page.tint_hex)
+    margin_x = 0.36 * inch
+    margin_top = 0.30 * inch
+    margin_bottom = 0.42 * inch
+    content_w = page_w - 2 * margin_x
+
+    c.saveState()
+    mode = _resolve_frame_mode(page, cfg.frame_style)
+    c.setStrokeColor(accent)
+    frame_bottom = 20.0
+    frame_h = page_h - 32.0
+    fx, fy, fw = 14.0, frame_bottom, page_w - 28.0
+
+    if mode == 0:
+        c.setLineWidth(2.0)
+        c.roundRect(fx, fy, fw, frame_h, radius=12, stroke=1, fill=0)
+    elif mode == 1:
+        c.setLineWidth(1.6)
+        c.rect(fx, fy, fw, frame_h, stroke=1, fill=0)
+        c.setDash([5, 3])
+        c.rect(fx + 4.5, fy + 4.5, fw - 9, frame_h - 9, stroke=1, fill=0)
+    elif mode == 2:
+        c.setLineWidth(2.2)
+        c.roundRect(fx + 2, fy, fw - 4, frame_h, radius=16, stroke=1, fill=0)
+    elif mode == 3:
+        c.setFillColor(accent)
+        c.rect(fx, page_h - 18, fw, 6, stroke=1, fill=1)
+        c.rect(fx, fy, fw, 6, stroke=1, fill=1)
+        c.setLineWidth(1.1)
+        c.line(fx, fy + 6, fx, page_h - 18)
+        c.line(fx + fw, fy + 6, fx + fw, page_h - 18)
+    elif mode == 4:
+        c.setLineWidth(2.0)
+        c.roundRect(fx, fy, fw, frame_h, radius=10, stroke=1, fill=0)
+        c.setFillColor(accent)
+        for corner_x, corner_y in [
+            (fx, fy + frame_h),
+            (fx + fw, fy + frame_h),
+            (fx, fy),
+            (fx + fw, fy),
+        ]:
+            c.circle(corner_x, corner_y, 5.5, stroke=1, fill=1)
+    elif mode == 5:
+        c.setLineWidth(1.8)
+        c.roundRect(fx, fy, fw, frame_h, radius=14, stroke=1, fill=0)
+        c.setDash([2.5, 4.5])
+        c.setLineWidth(2.4)
+        c.roundRect(fx + 5, fy + 5, fw - 10, frame_h - 10, radius=11, stroke=1, fill=0)
+    elif mode == 6:
+        c.setLineWidth(1.5)
+        c.rect(fx, fy, fw, frame_h, stroke=1, fill=0)
+        c.setDash([7, 4])
+        c.line(fx + 6, fy + 6, fx + fw - 6, fy + 6)
+        c.line(fx + 6, fy + frame_h - 6, fx + fw - 6, fy + frame_h - 6)
+        c.line(fx + 6, fy + 6, fx + 6, fy + frame_h - 6)
+        c.line(fx + fw - 6, fy + 6, fx + fw - 6, fy + frame_h - 6)
+    elif mode == 7:
+        c.setLineWidth(1.8)
+        c.roundRect(fx, fy, fw, frame_h, radius=8, stroke=1, fill=0)
+        c.setFillColor(accent)
+        step_x = 26.0
+        cur = fx + 12.0
+        while cur < fx + fw - 10.0:
+            c.circle(cur, fy + frame_h - 3.0, 2.0, stroke=0, fill=1)
+            c.circle(cur, fy + 3.0, 2.0, stroke=0, fill=1)
+            cur += step_x
+    else:
+        c.setLineWidth(2.2)
+        c.setDash([1.5, 5.0])
+        c.roundRect(fx, fy, fw, frame_h, radius=14, stroke=1, fill=0)
+        c.setDash([])
+        c.setLineWidth(1.0)
+        c.roundRect(fx + 4.0, fy + 4.0, fw - 8.0, frame_h - 8.0, radius=11, stroke=1, fill=0)
+    c.restoreState()
+
+    clean_title = _sanitize_text(page.title)
+    clean_inst = _sanitize_text(page.instruction)
+
+    header_h = 52.0
+    hy = page_h - margin_top
+    c.saveState()
+    c.setStrokeColor(accent)
+    c.setFillColor(tint)
+    c.setLineWidth(1.2)
+    c.roundRect(margin_x, hy - header_h, content_w, header_h, radius=8, stroke=1, fill=1)
+
+    if is_answer_overlay:
+        display_title = f"[ANSWER KEY — Page {page.page_num}] {clean_title}"
+        title_font_sz = 12.0 if len(display_title) > 54 else 13.5
+    else:
+        display_title = clean_title
+        title_font_sz = 13.5 if len(display_title) > 46 else 15.5
+
+    c.setFillColor(accent)
+    c.setFont(font_name, title_font_sz)
+    c.drawCentredString(margin_x + content_w / 2.0, hy - 21, display_title)
+
+    c.setFillColor(colors.HexColor("#1E293B"))
+    c.setFont("Helvetica-Bold" if is_answer_overlay else "Helvetica", 9.0)
+    sub_line = (
+        f"Answer Key for Page {page.page_num} of {total_pages}  •  {cfg.grade_level}  •  {cfg.difficulty}"
+        if is_answer_overlay
+        else "Name: _____________________________     Date: ___________________"
+    )
+    c.drawCentredString(margin_x + content_w / 2.0, hy - header_h + 9, sub_line)
+    c.restoreState()
+
+    inst_h = 24.0
+    iy = hy - header_h - 5.0
+    c.saveState()
+    c.setStrokeColor(accent)
+    c.setFillColor(colors.white)
+    c.setLineWidth(1.0)
+    c.roundRect(margin_x, iy - inst_h, content_w, inst_h, radius=6, stroke=1, fill=1)
+    if page.format_kind != "number_only_dense":
+        draw_animal_image(c, page.badge_src, margin_x + 6, iy - inst_h + 2, inst_h - 4, inst_h - 4, max_dim=inst_h - 4)
+        text_x = margin_x + inst_h + 4
+    else:
+        text_x = margin_x + 10
+    c.setFillColor(colors.HexColor("#0F172A"))
+    c.setFont("Helvetica-Bold", 8.8)
+    c.drawString(text_x, iy - inst_h / 2.0 - 3.0, clean_inst)
+    c.restoreState()
+
+    c.saveState()
+    c.setFillColor(colors.HexColor("#DC2626") if is_answer_overlay else colors.HexColor("#475569"))
+    c.setFont("Helvetica-Bold" if is_answer_overlay else "Helvetica", 8.5)
+    footer_str = (
+        f"ANSWER KEY — Page {page.page_num} of {total_pages}  •  {cfg.grade_level}  •  {cfg.difficulty}"
+        if is_answer_overlay
+        else f"Page {page.page_num} of {total_pages}  •  {cfg.grade_level}  •  {cfg.difficulty}"
+    )
+    c.drawCentredString(page_w / 2.0, 9.0, footer_str)
+    c.restoreState()
+
+    body_top = iy - inst_h - 6.0
+    body_h = body_top - margin_bottom
+    return margin_x, body_top, content_w, body_h
+
+
+def render_page_items(
+    c: canvas.Canvas,
+    x: float,
+    top_y: float,
+    w: float,
+    h: float,
+    page: PageData,
+    is_answer_overlay: bool = False,
+    font_name: str = "Helvetica-Bold",
+):
+    accent = colors.HexColor(page.accent_hex)
+    tint = colors.HexColor(page.tint_hex)
+    kind = page.format_kind
+    extra = page.extra if isinstance(page.extra, dict) else {}
+
+    if kind == "number_maze" and "grid" in extra:
+        grid = extra["grid"]
+        rows = max(1, int(extra.get("maze_rows", len(grid))))
+        cols = max(1, int(extra.get("maze_cols", len(grid[0]) if grid and grid[0] else 4)))
+        target_sum = extra.get("target_sum", "")
+        path_set = set(tuple(pt) for pt in (extra.get("path") or []))
+
+        c.saveState()
+        banner_h = 26.0
+        c.setStrokeColor(accent)
+        c.setFillColor(tint)
+        c.setLineWidth(1.2)
+        c.roundRect(x, top_y - banner_h, w, banner_h, radius=7, stroke=1, fill=1)
+        c.setFillColor(accent)
+        c.setFont(font_name, 11.5)
+        c.drawCentredString(
+            x + w / 2.0,
+            top_y - banner_h / 2.0 - 4.0,
+            f"Maze Rule: Follow boxes from START to FINISH where sum = {target_sum}",
+        )
+
+        grid_top = top_y - banner_h - 10.0
+        grid_h = max(120.0, h - banner_h - 14.0)
+        gap_m = 6.0
+        cell_w = (w - gap_m * (cols - 1)) / cols
+        cell_h = (grid_h - gap_m * (rows - 1)) / rows
+
+        for r in range(rows):
+            for col in range(cols):
+                cx = x + col * (cell_w + gap_m)
+                cy = grid_top - (r + 1) * cell_h - r * gap_m
+                cell_obj = grid[r][col] if r < len(grid) and col < len(grid[r]) else {"expr": "", "ans": ""}
+                on_path = is_answer_overlay and ((r, col) in path_set)
+
+                c.setStrokeColor(colors.HexColor("#DC2626") if on_path else accent)
+                c.setFillColor(colors.HexColor("#FEF2F2") if on_path else (colors.white if (r + col) % 2 == 0 else tint))
+                c.setLineWidth(2.4 if on_path else 1.4)
+                c.roundRect(cx, cy, cell_w, cell_h, radius=8, stroke=1, fill=1)
+
+                expr_txt = str(cell_obj.get("expr", ""))
+                c.setFillColor(colors.HexColor("#DC2626") if on_path else colors.HexColor("#0F172A"))
+                c.setFont(font_name, 16.0 if cell_w >= 100 else 13.5)
+                c.drawCentredString(cx + cell_w / 2.0, cy + cell_h / 2.0 - 5.0, expr_txt)
+
+                if r == 0 and col == 0:
+                    c.setFont("Helvetica-Bold", 8.5)
+                    c.setFillColor(colors.HexColor("#15803D"))
+                    c.drawString(cx + 8, cy + cell_h - 13, "START")
+                elif r == rows - 1 and col == cols - 1:
+                    c.setFont("Helvetica-Bold", 8.5)
+                    c.setFillColor(colors.HexColor("#B91C1C"))
+                    c.drawString(cx + 8, cy + cell_h - 13, "FINISH")
+
+                if is_answer_overlay:
+                    c.setFont("Helvetica-Bold", 8.5)
+                    c.setFillColor(colors.HexColor("#DC2626"))
+                    c.drawRightString(cx + cell_w - 8, cy + 7, f"={cell_obj.get('ans', '')}")
+        c.restoreState()
+
+    elif kind == "number_pyramid" and "pyramids" in extra:
+        pyramids = extra["pyramids"]
+        n_pyr = max(1, min(6, len(pyramids)))
+        cols_p = 2
+        rows_p = max(1, math.ceil(n_pyr / cols_p))
+        gap_x = 12.0
+        gap_y = 10.0
+        pw = (w - gap_x * (cols_p - 1)) / cols_p
+        ph = (h - gap_y * (rows_p - 1)) / rows_p
+
+        for idx_p, pyr in enumerate(pyramids[:6]):
+            r_i, c_i = divmod(idx_p, cols_p)
+            px = x + c_i * (pw + gap_x)
+            py = top_y - (r_i + 1) * ph - r_i * gap_y
+            vals = pyr.get("vals", [1, 2, 3, 3, 5, 8])
+            hidden = set(pyr.get("hidden", []))
+
+            c.saveState()
+            c.setStrokeColor(accent)
+            c.setFillColor(colors.white if (r_i + c_i) % 2 == 0 else tint)
+            c.setLineWidth(1.3)
+            c.roundRect(px, py, pw, ph, radius=9, stroke=1, fill=1)
+
+            c.setFillColor(accent)
+            c.setFont("Helvetica-Bold", 10.0)
+            c.drawString(px + 9, py + ph - 14, f"#{idx_p + 1}")
+
+            bw = min(56.0, max(38.0, pw * 0.18))
+            bh = min(34.0, max(24.0, (ph - 26.0) / 3.4))
+            step_x = bw + 8.0
+            step_y = bh + 6.0
+            base_y = py + 10.0
+            cx_mid = px + pw / 2.0
+
+            for k in range(3):
+                bx = cx_mid + (k - 1) * step_x - bw / 2.0
+                if k in hidden:
+                    draw_answer_box(c, bx, base_y, bw, bh, accent, "", overlay_answer=str(vals[k]) if is_answer_overlay else None, font_size_override=13.5, font_name=font_name)
+                else:
+                    c.setStrokeColor(accent)
+                    c.setFillColor(colors.white)
+                    c.setLineWidth(1.3)
+                    c.roundRect(bx, base_y, bw, bh, radius=5, stroke=1, fill=1)
+                    c.setFillColor(colors.HexColor("#0F172A"))
+                    c.setFont(font_name, 13.5)
+                    c.drawCentredString(bx + bw / 2.0, base_y + bh / 2.0 - 4.5, str(vals[k]))
+
+            mid_y = base_y + step_y
+            for k in range(2):
+                bx = cx_mid + (k - 0.5) * step_x - bw / 2.0
+                v_idx = 3 + k
+                if v_idx in hidden:
+                    draw_answer_box(c, bx, mid_y, bw, bh, accent, "", overlay_answer=str(vals[v_idx]) if is_answer_overlay else None, font_size_override=13.5, font_name=font_name)
+                else:
+                    c.setStrokeColor(accent)
+                    c.setFillColor(tint)
+                    c.setLineWidth(1.3)
+                    c.roundRect(bx, mid_y, bw, bh, radius=5, stroke=1, fill=1)
+                    c.setFillColor(colors.HexColor("#0F172A"))
+                    c.setFont(font_name, 13.5)
+                    c.drawCentredString(bx + bw / 2.0, mid_y + bh / 2.0 - 4.5, str(vals[v_idx]))
+
+            top_by = base_y + 2 * step_y
+            tx = cx_mid - bw / 2.0
+            if 5 in hidden:
+                draw_answer_box(c, tx, top_by, bw, bh, accent, "", overlay_answer=str(vals[5]) if is_answer_overlay else None, font_size_override=13.5, font_name=font_name)
+            else:
+                c.setStrokeColor(accent)
+                c.setFillColor(tint)
+                c.setLineWidth(1.5)
+                c.roundRect(tx, top_by, bw, bh, radius=5, stroke=1, fill=1)
+                c.setFillColor(accent)
+                c.setFont(font_name, 14.0)
+                c.drawCentredString(tx + bw / 2.0, top_by + bh / 2.0 - 4.5, str(vals[5]))
+
+            c.restoreState()
+
+    elif kind == "true_false_math":
+        n_tf = max(1, len(page.items))
+        gap_tf = 6.0
+        rh = (h - gap_tf * max(0, n_tf - 1)) / n_tf
+
+        for idx, item in enumerate(page.items):
+            ry = top_y - (idx + 1) * rh - idx * gap_tf
+            c.saveState()
+            c.setStrokeColor(accent)
+            c.setFillColor(colors.white if idx % 2 == 0 else tint)
+            c.setLineWidth(1.2)
+            c.roundRect(x, ry, w, rh, radius=8, stroke=1, fill=1)
+
+            c.setFillColor(accent)
+            c.setFont("Helvetica-Bold", 11.0)
+            c.drawString(x + 10, ry + rh / 2.0 - 4.0, f"{item.get('idx', idx + 1)}.")
+
+            eq_txt = f"{item.get('left_n')} {item.get('op_sym')} {item.get('right_n')} = {item.get('shown_ans')}"
+            c.setFillColor(colors.HexColor("#0F172A"))
+            c.setFont(font_name, 15.0)
+            c.drawString(x + 34, ry + rh / 2.0 - 5.0, eq_txt)
+
+            is_true_ans = bool(item.get("is_true", True))
+            real_ans = item.get("real_ans", item.get("shown_ans", ""))
+
+            t_box_w, t_box_h = 64.0, min(30.0, max(22.0, rh * 0.54))
+            t_x = x + w * 0.45
+            f_x = t_x + t_box_w + 10.0
+            b_y = ry + (rh - t_box_h) / 2.0
+
+            t_hi = is_answer_overlay and is_true_ans
+            c.setStrokeColor(colors.HexColor("#DC2626") if t_hi else accent)
+            c.setFillColor(colors.HexColor("#FEF2F2") if t_hi else colors.white)
+            c.setLineWidth(2.0 if t_hi else 1.2)
+            c.roundRect(t_x, b_y, t_box_w, t_box_h, radius=5, stroke=1, fill=1)
+            c.setFillColor(colors.HexColor("#DC2626") if t_hi else colors.HexColor("#0F172A"))
+            c.setFont("Helvetica-Bold", 10.0)
+            c.drawCentredString(t_x + t_box_w / 2.0, b_y + t_box_h / 2.0 - 3.5, "TRUE")
+
+            f_hi = is_answer_overlay and (not is_true_ans)
+            c.setStrokeColor(colors.HexColor("#DC2626") if f_hi else accent)
+            c.setFillColor(colors.HexColor("#FEF2F2") if f_hi else colors.white)
+            c.setLineWidth(2.0 if f_hi else 1.2)
+            c.roundRect(f_x, b_y, t_box_w, t_box_h, radius=5, stroke=1, fill=1)
+            c.setFillColor(colors.HexColor("#DC2626") if f_hi else colors.HexColor("#0F172A"))
+            c.setFont("Helvetica-Bold", 10.0)
+            c.drawCentredString(f_x + t_box_w / 2.0, b_y + t_box_h / 2.0 - 3.5, "FALSE")
+
+            fix_x = f_x + t_box_w + 14.0
+            fix_w = max(54.0, (x + w - 10.0) - fix_x)
+            fix_overlay = str(real_ans) if (is_answer_overlay and not is_true_ans) else None
+            draw_answer_box(c, fix_x, b_y, fix_w, t_box_h, accent, "Fix", overlay_answer=fix_overlay, font_size_override=13.0, font_name=font_name)
+
+            c.restoreState()
+
+    elif kind == "number_only_dense":
+        n_items = max(1, len(page.items))
+        cols = 2
+        rows = max(1, math.ceil(n_items / cols))
+        gap_x = 12.0
+        gap_y = 4.5
+        cw = (w - gap_x * (cols - 1)) / cols
+        ch = (h - gap_y * (rows - 1)) / rows
+
+        for idx, item in enumerate(page.items):
+            r, col = divmod(idx, cols)
+            cx = x + col * (cw + gap_x)
+            cy = top_y - (r + 1) * ch - r * gap_y
+            left_n = item.get("left_n", 0)
+            op_sym = item.get("op_sym", "+")
+            right_n = item.get("right_n", 0)
+            ans_str = str(item.get("answer", ""))
+
+            c.saveState()
+            c.setStrokeColor(accent)
+            c.setFillColor(colors.white if (r + col) % 2 == 0 else tint)
+            c.setLineWidth(0.9)
+            c.roundRect(cx, cy, cw, ch, radius=5, stroke=1, fill=1)
+
+            c.setFillColor(accent)
+            c.setFont("Helvetica-Bold", 9.0)
+            c.drawString(cx + 7, cy + ch / 2.0 - 3.0, f"{item.get('idx', idx + 1)}.")
+
+            eq_str = f"{left_n} {op_sym} {right_n} ="
+            f_sz = 13.5 if ch >= 26 else 11.5
+            c.setFillColor(colors.HexColor("#0F172A"))
+            c.setFont(font_name, f_sz)
+            c.drawString(cx + 30, cy + ch / 2.0 - f_sz * 0.34, eq_str)
+
+            box_w = 48.0
+            box_h = min(24.0, max(17.0, ch * 0.72))
+            bx = cx + cw - box_w - 8.0
+            by = cy + (ch - box_h) / 2.0
+            draw_answer_box(c, bx, by, box_w, box_h, accent, "", overlay_answer=ans_str if is_answer_overlay else None, font_size_override=12.5, font_name=font_name)
+            c.restoreState()
+
+    elif kind == "prek_neighbor_1_5":
+        rows = max(1, len(page.items))
+        gap = 8.0
+        rh = (h - gap * (rows - 1)) / rows
+        for idx, item in enumerate(page.items):
+            ry = top_y - (idx + 1) * rh - idx * gap
+            c.saveState()
+            c.setStrokeColor(accent)
+            c.setFillColor(colors.white if idx % 2 == 0 else tint)
+            c.setLineWidth(1.4)
+            c.roundRect(x, ry, w, rh, radius=10, stroke=1, fill=1)
+            c.setFillColor(accent)
+            c.setFont("Helvetica-Bold", 12.0)
+            c.drawString(x + 12, ry + rh - 18, f"{item['idx']}.")
+            icon_sz = min(44.0, rh * 0.50)
+            draw_animal_image(c, item.get("src") or page.badge_src, x + 32, ry + (rh - icon_sz) / 2.0, icon_sz, icon_sz, max_dim=icon_sz)
+            vals3 = item.get("seq_vals", [1, 2, 3])
+            blank_pos = int(item.get("blank_idx", 1))
+            box_w, box_h = 64.0, min(44.0, rh * 0.56)
+            step_w = 96.0
+            start_x = x + (w - (3 * box_w + 2 * (step_w - box_w))) / 2.0 + 20.0
+            mid_y = ry + rh / 2.0
+            for pos in range(3):
+                sx = start_x + pos * step_w
+                if pos == blank_pos:
+                    draw_answer_box(c, sx, mid_y - box_h / 2.0, box_w, box_h, accent, "", overlay_answer=str(vals3[pos]) if is_answer_overlay else None, font_size_override=18.0, font_name=font_name)
+                else:
+                    c.setFillColor(colors.HexColor("#0F172A"))
+                    c.setFont(font_name, 22.0)
+                    c.drawCentredString(sx + box_w / 2.0, mid_y - 7.0, str(vals3[pos]))
+                if pos < 2:
+                    c.setFillColor(accent)
+                    c.setFont("Helvetica-Bold", 14.0)
+                    c.drawCentredString(sx + box_w + (step_w - box_w) / 2.0, mid_y - 5.0, "->")
+            c.restoreState()
+
+    elif kind in ("prek_plus_one", "prek_minus_one"):
+        rows = max(1, len(page.items))
+        gap = 8.0
+        rh = (h - gap * (rows - 1)) / rows
+        for idx, item in enumerate(page.items):
+            ry = top_y - (idx + 1) * rh - idx * gap
+            c.saveState()
+            c.setStrokeColor(accent)
+            c.setFillColor(colors.white if idx % 2 == 0 else tint)
+            c.setLineWidth(1.4)
+            c.roundRect(x, ry, w, rh, radius=10, stroke=1, fill=1)
+            c.setFillColor(accent)
+            c.setFont("Helvetica-Bold", 12.0)
+            c.drawString(x + 12, ry + rh - 18, f"{item['idx']}.")
+            ln = int(item.get("left_n", 1))
+            op_s = item.get("op_sym", "+")
+            cluster_w = w * 0.44
+            draw_animal_cluster(c, item.get("src") or page.badge_src, x + 30, ry + 8, cluster_w, max(24.0, rh - 16), ln, jitter_seed=page.layout_id + idx)
+            eq_x = x + 36 + cluster_w
+            mid_y = ry + rh / 2.0
+            c.setFillColor(colors.HexColor("#0F172A"))
+            c.setFont(font_name, 20.0)
+            eq_txt = f"{ln} {op_s} 1 ="
+            c.drawString(eq_x, mid_y - 6.0, eq_txt)
+            eq_w = c.stringWidth(eq_txt, font_name, 20.0)
+            draw_answer_box(c, eq_x + eq_w + 12.0, mid_y - 21.0, 62.0, 42.0, accent, "", overlay_answer=str(item.get("answer", "")) if is_answer_overlay else None, font_size_override=18.0, font_name=font_name)
+            c.restoreState()
+
+    elif kind == "prek_ab_copy":
+        rows = max(1, len(page.items))
+        gap = 7.0
+        rh = (h - gap * (rows - 1)) / rows
+        for idx, item in enumerate(page.items):
+            ry = top_y - (idx + 1) * rh - idx * gap
+            c.saveState()
+            c.setStrokeColor(accent)
+            c.setFillColor(colors.white if idx % 2 == 0 else tint)
+            c.setLineWidth(1.3)
+            c.roundRect(x, ry, w, rh, radius=9, stroke=1, fill=1)
+            panel_w = w * 0.28
+            panel_x = x + w - panel_w - 8
+            c.setFillColor(tint)
+            c.roundRect(panel_x, ry + 6, panel_w, rh - 12, radius=7, stroke=1, fill=1)
+            c.setFillColor(accent)
+            c.setFont("Helvetica-Bold", 8.5)
+            c.drawCentredString(panel_x + panel_w / 2.0, ry + rh - 15, "Pick A or B:")
+            seq = item.get("seq", [])
+            seq_w = max(30.0, panel_x - 16 - (x + 10))
+            slot_w = max(18.0, (seq_w - 8 * max(1, len(seq) - 1)) / max(1, len(seq)))
+            for s_idx, src in enumerate(seq):
+                draw_animal_image(c, src, x + 10 + s_idx * (slot_w + 8), ry + 8, slot_w, max(20.0, rh - 16), max_dim=min(slot_w, rh - 16, 62.0))
+            choices = item.get("choices", [])
+            c_idx_ans = item.get("correct_idx", 0)
+            ch_w = max(20.0, (panel_w - 18) / 2.0)
+            ch_h = max(24.0, rh - 26)
+            for c_i, c_src in enumerate(choices[:2]):
+                cx = panel_x + 6 + c_i * (ch_w + 6)
+                cy = ry + 7
+                is_right = is_answer_overlay and (c_i == c_idx_ans)
+                c.setStrokeColor(colors.HexColor("#DC2626") if is_right else accent)
+                c.setFillColor(colors.HexColor("#FEF2F2") if is_right else colors.white)
+                c.setLineWidth(2.2 if is_right else 1.2)
+                c.roundRect(cx, cy, ch_w, ch_h, radius=6, stroke=1, fill=1)
+                c.setFillColor(colors.HexColor("#DC2626") if is_right else accent)
+                c.setFont(font_name, 9.0)
+                c.drawString(cx + 4, cy + ch_h - 11, ["A", "B"][c_i])
+                draw_animal_image(c, c_src, cx + 4, cy + 4, max(12.0, ch_w - 8), max(14.0, ch_h - 15), max_dim=min(ch_w - 8, ch_h - 15, 50.0))
+            c.restoreState()
+
+    elif kind == "seq_5_fill2":
+        rows = max(1, len(page.items))
+        gap = 7.0
+        rh = (h - gap * max(0, rows - 1)) / rows
+        for idx, item in enumerate(page.items):
+            ry = top_y - (idx + 1) * rh - idx * gap
+            c.saveState()
+            c.setStrokeColor(accent)
+            c.setFillColor(colors.white if idx % 2 == 0 else tint)
+            c.setLineWidth(1.3)
+            c.roundRect(x, ry, w, rh, radius=9, stroke=1, fill=1)
+
+            c.setFillColor(accent)
+            c.setFont("Helvetica-Bold", 11.0)
+            c.drawString(x + 10, ry + rh - 15, f"{item['idx']}.")
+
+            icon_sz = min(34.0, max(22.0, rh * 0.44))
+            draw_animal_image(c, item.get("src") or page.badge_src, x + 26.0, ry + (rh - icon_sz) / 2.0, icon_sz, icon_sz, max_dim=icon_sz)
+
+            seq_vals = item.get("seq_vals", [1, 2, 3, 4, 5])
+            blanks = set(item.get("blank_indices", [1, 3]))
+            track_left = x + 26.0 + icon_sz + 12.0
+            track_w = max(140.0, (x + w - 12.0) - track_left)
+            slot_gap = min(12.0, max(6.0, track_w * 0.02))
+            box_w = min(56.0, max(34.0, (track_w - 4.0 * slot_gap) / 5.0))
+            box_h = min(36.0, max(26.0, rh * 0.52))
+            total_slots_w = 5.0 * box_w + 4.0 * slot_gap
+            start_x = track_left + max(0.0, (track_w - total_slots_w) / 2.0)
+            mid_y = ry + rh / 2.0
+
+            for pos in range(5):
+                sx = start_x + pos * (box_w + slot_gap)
+                val_str = str(seq_vals[pos])
+                if pos in blanks:
+                    draw_answer_box(c, sx, mid_y - box_h / 2.0, box_w, box_h, accent, "", overlay_answer=val_str if is_answer_overlay else None, font_size_override=15.0 if box_w >= 46.0 else 12.5, font_name=font_name)
+                else:
+                    c.setFillColor(colors.HexColor("#0F172A"))
+                    f_sz = 18.0 if len(val_str) <= 2 else 14.5
+                    c.setFont(font_name, f_sz)
+                    c.drawCentredString(sx + box_w / 2.0, mid_y - f_sz * 0.34, val_str)
+
+                if pos < 4:
+                    c.setFillColor(colors.HexColor("#64748B"))
+                    c.setFont("Helvetica-Bold", 12.0)
+                    c.drawCentredString(sx + box_w + slot_gap / 2.0, mid_y - 4.0, ",")
+            c.restoreState()
+
+    elif kind in ("count_box", "prek_spot_count", "g1_tenframe_count"):
+        rows = page.extra.get("rows", 2)
+        cols = page.extra.get("cols", 3)
+        box_flip = page.extra.get("box_flip", False)
+        gap = 7.0
+        cw = (w - gap * (cols - 1)) / cols
+        ch = (h - gap * (rows - 1)) / rows
+        for idx, item in enumerate(page.items):
+            r, col = divmod(idx, cols)
+            cx = x + col * (cw + gap)
+            cy = top_y - (r + 1) * ch - r * gap
+            c.saveState()
+            c.setStrokeColor(accent)
+            c.setFillColor(colors.white if idx % 2 == 0 else tint)
+            c.setLineWidth(1.3)
+            c.roundRect(cx, cy, cw, ch, radius=9, stroke=1, fill=1)
+
+            c.setFillColor(accent)
+            c.setFont("Helvetica-Bold", 10.5)
+            c.drawString(cx + 8, cy + ch - 14, f"{item['idx']}.")
+
+            bw = min(68.0, cw * 0.46)
+            bh = min(28.0 if kind == "prek_spot_count" else 26.0, max(19.0, ch * 0.16))
+            bx = cx + (cw - bw) / 2.0
+            ans_reserve = bh + 12.0
+            if box_flip and (idx % 2 == 1):
+                by = cy + ch - bh - 16.0
+                draw_answer_box(c, bx, by, bw, bh, accent, "Answer", overlay_answer=item["answer"] if is_answer_overlay else None, font_name=font_name)
+                img_top = by - 5.0
+                img_bot = cy + 5.0
+            else:
+                by = cy + 5.0
+                draw_answer_box(c, bx, by, bw, bh, accent, "Answer", overlay_answer=item["answer"] if is_answer_overlay else None, font_name=font_name)
+                img_top = cy + ch - 16.0
+                img_bot = cy + 5.0 + ans_reserve
+
+            img_h = max(18.0, img_top - img_bot)
+            draw_animal_cluster(c, item["src"], cx + 6, img_bot, cw - 12, img_h, item["count"], jitter_seed=page.layout_id + idx)
+            c.restoreState()
+
+    elif kind == "compare_sym":
+        rows = max(1, len(page.items))
+        gap = 6.5
+        rh = (h - gap * (rows - 1)) / rows
+        for idx, item in enumerate(page.items):
+            ry = top_y - (idx + 1) * rh - idx * gap
+            c.saveState()
+            c.setStrokeColor(accent)
+            c.setFillColor(colors.white if idx % 2 == 0 else tint)
+            c.setLineWidth(1.3)
+            c.roundRect(x, ry, w, rh, radius=9, stroke=1, fill=1)
+
+            box_sz = min(36.0, max(24.0, rh * 0.34))
+            mid_x = x + w / 2.0 - box_sz / 2.0
+            mid_y = ry + (rh - box_sz) / 2.0 - 2.0
+            ln = int(item.get("left_n", 1))
+            rn = int(item.get("right_n", 1))
+            ans_sym = _cmp_symbol(ln, rn)
+            draw_answer_box(c, mid_x, mid_y, box_sz, box_sz, accent, "> / < / =", overlay_answer=ans_sym if is_answer_overlay else None, font_name=font_name)
+
+            left_x = x + 8
+            left_w = max(24.0, (mid_x - 8) - left_x)
+            right_x = mid_x + box_sz + 8
+            right_w = max(24.0, (x + w - 8) - right_x)
+            inner_y = ry + 6
+            inner_h = max(18.0, rh - 12)
+            draw_animal_cluster(c, item["left_src"], left_x, inner_y, left_w, inner_h, ln, jitter_seed=page.layout_id + idx * 2)
+            draw_animal_cluster(c, item["right_src"], right_x, inner_y, right_w, inner_h, rn, jitter_seed=page.layout_id + idx * 2 + 1)
+            c.restoreState()
+
+    elif kind == "match_num":
+        rows = max(1, len(page.items))
+        right_nums = page.extra.get("right_nums", [it["count"] for it in page.items])
+        if len(right_nums) < rows:
+            right_nums = list(right_nums) + [it.get("count", 1) for it in page.items[len(right_nums):]]
+        gap = 6.5
+        rh = (h - gap * (rows - 1)) / rows
+        left_w = w * 0.65
+        right_w = w * 0.17
+        num_box_h = min(50.0, max(32.0, rh * 0.56))
+        for idx, item in enumerate(page.items):
+            ry = top_y - (idx + 1) * rh - idx * gap
+            c.saveState()
+            c.setStrokeColor(accent)
+            c.setFillColor(colors.white if idx % 2 == 0 else tint)
+            c.setLineWidth(1.2)
+            c.roundRect(x, ry, left_w, rh, radius=8, stroke=1, fill=1)
+            draw_animal_cluster(c, item["src"], x + 6, ry + 5, left_w - 12, max(18.0, rh - 10), item["count"], jitter_seed=page.layout_id + idx)
+
+            rx = x + w - right_w
+            ny = ry + (rh - num_box_h) / 2.0
+            c.setFillColor(tint)
+            c.roundRect(rx, ny, right_w, num_box_h, radius=8, stroke=1, fill=1)
+            c.setFillColor(accent)
+            c.setFont(font_name, 20)
+            c.drawCentredString(rx + right_w / 2.0, ny + num_box_h / 2.0 - 7, str(right_nums[idx]))
+
+            left_dot_x = x + left_w + 13
+            left_dot_y = ry + rh / 2.0
+            c.setFillColor(accent)
+            c.circle(left_dot_x, left_dot_y, 4.0, stroke=1, fill=1)
+
+            if is_answer_overlay:
+                match_row = right_nums.index(item["count"]) if item["count"] in right_nums else idx
+                m_ry = top_y - (match_row + 1) * rh - match_row * gap
+                right_dot_x = rx - 13
+                right_dot_y = m_ry + rh / 2.0
+                c.setStrokeColor(colors.HexColor("#DC2626"))
+                c.setLineWidth(2.4)
+                c.line(left_dot_x, left_dot_y, right_dot_x, right_dot_y)
+                c.setFillColor(colors.HexColor("#DC2626"))
+                c.circle(right_dot_x, right_dot_y, 4.5, stroke=1, fill=1)
+            else:
+                c.circle(rx - 13, ry + rh / 2.0, 4.0, stroke=1, fill=1)
+            c.restoreState()
+
+    elif kind in ("pick_max", "pick_min", "prek_more_less"):
+        rows = max(1, len(page.items))
+        gap = 6.5
+        rh = (h - gap * max(0, rows - 1)) / rows
+        for idx, item in enumerate(page.items):
+            ry = top_y - (idx + 1) * rh - idx * gap
+            c.saveState()
+            c.setStrokeColor(accent)
+            c.setFillColor(colors.white if idx % 2 == 0 else tint)
+            c.setLineWidth(1.3)
+            c.roundRect(x, ry, w, rh, radius=8, stroke=1, fill=1)
+
+            prompt_h = 16.0
+            img_bot = ry + prompt_h + 6.0
+            img_top = ry + rh - 6.0
+            img_h = max(16.0, img_top - img_bot)
+
+            ans_bw = 62.0
+            ans_bh = min(26.0, max(18.0, img_h * 0.42))
+            ans_bx = x + w - ans_bw - 10.0
+            ans_by = img_bot + (img_h - ans_bh) / 2.0
+            draw_answer_box(c, ans_bx, ans_by, ans_bw, ans_bh, accent, "Answer", overlay_answer=item["answer"] if is_answer_overlay else None, font_name=font_name)
+
+            groups_w = max(44.0, (ans_bx - 14.0) - (x + 10.0))
+            half_w = max(18.0, (groups_w - 14.0) / 2.0)
+
+            draw_animal_cluster(c, item["left_src"], x + 10.0, img_bot, half_w, img_h, item["left_n"], jitter_seed=page.layout_id + idx * 2)
+            draw_animal_cluster(c, item["right_src"], x + 10.0 + half_w + 14.0, img_bot, half_w, img_h, item["right_n"], jitter_seed=page.layout_id + idx * 2 + 1)
+
+            ask_max = item.get("ask_max", page.extra.get("ask_max", kind == "pick_max"))
+            c.setFillColor(accent)
+            c.setFont("Helvetica-Bold", 8.5)
+            prompt_txt = (
+                f"{item['idx']}. Write MORE / GREATER ({item['left_n']} or {item['right_n']}):"
+                if ask_max
+                else f"{item['idx']}. Write FEWER / LESS ({item['left_n']} or {item['right_n']}):"
+            )
+            c.drawString(x + 10.0, ry + 5.0, prompt_txt)
+            c.restoreState()
+
+    elif kind in ("add_row", "sub_row", "double_add"):
+        n_items = len(page.items)
+        cols = 2
+        rows = max(1, math.ceil(n_items / cols))
+        gap_x = 12.0
+        gap_y = 7.0
+        cw = (w - gap_x * (cols - 1)) / cols
+        ch = (h - gap_y * (rows - 1)) / rows
+
+        for idx, item in enumerate(page.items):
+            r, col = divmod(idx, cols)
+            cx = x + col * (cw + gap_x)
+            cy = top_y - (r + 1) * ch - r * gap_y
+            op_sym = item.get("op_sym", "-" if kind == "sub_row" else "+")
+            left_n = item.get("left_n", 0)
+            right_n = item.get("right_n", 0)
+            ans_str = str(item.get("answer", ""))
+
+            c.saveState()
+            c.setStrokeColor(accent)
+            c.setFillColor(colors.white if (r + col) % 2 == 0 else tint)
+            c.setLineWidth(1.3)
+            c.roundRect(cx, cy, cw, ch, radius=9, stroke=1, fill=1)
+
+            c.setFillColor(accent)
+            c.setFont("Helvetica-Bold", 11.0)
+            c.drawString(cx + 10, cy + ch - 15, f"{item['idx']}.")
+
+            num_font_sz = 19.0
+            eq_str = f"{left_n} {op_sym} {right_n} ="
+            box_w = 60.0
+            box_h = min(38.0, max(28.0, ch * 0.50))
+
+            eq_w = c.stringWidth(eq_str, font_name, num_font_sz)
+            total_w = eq_w + 10.0 + box_w
+            start_x = cx + max(24.0, (cw - total_w) / 2.0 + 8.0)
+            mid_y = cy + ch / 2.0 - 2.0
+
+            c.setFillColor(colors.HexColor("#0F172A"))
+            c.setFont(font_name, num_font_sz)
+            c.drawString(start_x, mid_y - num_font_sz * 0.34, eq_str)
+
+            bx = start_x + eq_w + 10.0
+            by = mid_y - box_h / 2.0
+            draw_answer_box(c, bx, by, box_w, box_h, accent, "", overlay_answer=ans_str if is_answer_overlay else None, font_size_override=16.5, font_name=font_name)
+            c.restoreState()
+
+    elif kind == "pattern_abc":
+        rows = max(1, len(page.items))
+        gap = 6.5
+        rh = (h - gap * (rows - 1)) / rows
+        for idx, item in enumerate(page.items):
+            ry = top_y - (idx + 1) * rh - idx * gap
+            c.saveState()
+            c.setStrokeColor(accent)
+            c.setFillColor(colors.white if idx % 2 == 0 else tint)
+            c.setLineWidth(1.3)
+            c.roundRect(x, ry, w, rh, radius=9, stroke=1, fill=1)
+
+            choice_panel_w = w * 0.36
+            panel_x = x + w - choice_panel_w - 8
+            c.setStrokeColor(accent)
+            c.setFillColor(tint)
+            c.setLineWidth(1.1)
+            c.roundRect(panel_x, ry + 5, choice_panel_w, rh - 10, radius=6, stroke=1, fill=1)
+            c.setFillColor(accent)
+            c.setFont("Helvetica-Bold", 7.8)
+            c.drawCentredString(panel_x + choice_panel_w / 2.0, ry + rh - 13, "Circle the next picture:")
+
+            seq = item["seq"]
+            seq_w = max(24.0, (panel_x - 14) - (x + 8))
+            slot_w = max(14.0, (seq_w - 6 * (len(seq) - 1)) / len(seq))
+            for s_idx, src in enumerate(seq):
+                sx = x + 8 + s_idx * (slot_w + 6)
+                draw_animal_image(c, src, sx, ry + 7, slot_w, max(18.0, rh - 14), max_dim=min(slot_w, rh - 14, 58.0))
+
+            choices = item["choices"]
+            labels = ["A", "B", "C"]
+            correct_idx = item.get("correct_idx", 0)
+            ch_w = max(14.0, (choice_panel_w - 22) / 3.0)
+            ch_h = max(20.0, rh - 24)
+            for c_idx, c_src in enumerate(choices):
+                cx = panel_x + 5 + c_idx * (ch_w + 6)
+                cy = ry + 7
+                is_right = is_answer_overlay and (c_idx == correct_idx)
+                c.setStrokeColor(colors.HexColor("#DC2626") if is_right else accent)
+                c.setFillColor(colors.HexColor("#FEF2F2") if is_right else colors.white)
+                c.setLineWidth(2.2 if is_right else 1.1)
+                c.roundRect(cx, cy, ch_w, ch_h, radius=5, stroke=1, fill=1)
+                c.setFillColor(colors.HexColor("#DC2626") if is_right else accent)
+                c.setFont(font_name, 8.0)
+                c.drawString(cx + 3, cy + ch_h - 10, labels[c_idx])
+                draw_animal_image(c, c_src, cx + 3, cy + 3, max(10.0, ch_w - 6), max(12.0, ch_h - 13), max_dim=min(ch_w - 6, ch_h - 13, 46.0))
+            c.restoreState()
+
+    else:
+        n_items = len(page.items)
+        cols = 2
+        rows = max(1, math.ceil(n_items / cols))
+        gap_x = 12.0
+        gap_y = 6.5
+        cw = (w - gap_x * (cols - 1)) / cols
+        ch = (h - gap_y * (rows - 1)) / rows
+
+        for idx, item in enumerate(page.items):
+            r, col = divmod(idx, cols)
+            cx = x + col * (cw + gap_x)
+            cy = top_y - (r + 1) * ch - r * gap_y
+            tokens = item.get("tokens", [("txt", _sanitize_text(item.get("expr", ""))), ("box", "ans")])
+            ans_str = _sanitize_text(str(item.get("answer", "")))
+
+            c.saveState()
+            c.setStrokeColor(accent)
+            c.setFillColor(colors.white if (r + col) % 2 == 0 else tint)
+            c.setLineWidth(1.3)
+            c.roundRect(cx, cy, cw, ch, radius=9, stroke=1, fill=1)
+
+            c.setFillColor(accent)
+            c.setFont("Helvetica-Bold", 11.0)
+            c.drawString(cx + 9, cy + ch - 14, f"{item['idx']}.")
+
+            txt_font_sz = 17.5
+            box_w = 50.0
+            box_h = min(36.0, max(26.0, ch * 0.52))
+
+            avail_start = cx + 24.0
+            avail_end = cx + cw - 10.0
+            avail_w = max(50.0, avail_end - avail_start)
+
+            total_tok_w = sum(
+                (c.stringWidth(_sanitize_text(t_val), font_name, txt_font_sz) + 7.0)
+                if t_type == "txt"
+                else (box_w + 7.0)
+                for t_type, t_val in tokens
+            )
+            if total_tok_w > avail_w:
+                txt_font_sz = 14.5
+                box_w = 44.0
+                total_tok_w = sum(
+                    (c.stringWidth(_sanitize_text(t_val), font_name, txt_font_sz) + 5.0)
+                    if t_type == "txt"
+                    else (box_w + 5.0)
+                    for t_type, t_val in tokens
+                )
+
+            cur_x = avail_start + max(0.0, (avail_w - total_tok_w) / 2.0)
+            mid_y = cy + ch / 2.0 - 2.0
+
+            for t_type, t_val in tokens:
+                if t_type == "txt":
+                    clean_t = _sanitize_text(t_val)
+                    c.setFillColor(colors.HexColor("#0F172A"))
+                    c.setFont(font_name, txt_font_sz)
+                    c.drawString(cur_x, mid_y - txt_font_sz * 0.34, clean_t)
+                    cur_x += c.stringWidth(clean_t, font_name, txt_font_sz) + 6.0
+                else:
+                    by = mid_y - box_h / 2.0
+                    draw_answer_box(c, cur_x, by, box_w, box_h, accent, "", overlay_answer=ans_str if is_answer_overlay else None, font_size_override=15.5, font_name=font_name)
+                    cur_x += box_w + 6.0
+
+            c.restoreState()
+
+
+def render_pdf_from_pages(
+    pages: list[PageData],
+    cfg: WorksheetConfig,
+    custom_font_path: Path | str | None = None,
+    page_subset: list[int] | None = None,
+    include_answer_key: bool = False,
+) -> bytes:
+    font_name = register_display_font(
+        font_choice=cfg.font_choice,
+        custom_font_path=custom_font_path,
+    )
+    page_w, page_h = letter
     buf = io.BytesIO()
-    c = rl_canvas.Canvas(buf, pagesize=letter)
-    w, h = letter
-    subset_set = set(page_subset) if page_subset else None
+    c = canvas.Canvas(buf, pagesize=letter)
+    c.setTitle(f"Math Worksheets - {cfg.grade_level}")
 
-    target_pages = [p for p in pages if (subset_set is None or getattr(p, "page_num", 0) in subset_set)]
-    for p in target_pages:
-        c.setFont("Helvetica-Bold", 15)
-        c.drawString(48, h - 54, f"Page {getattr(p, 'page_num', 1)}: {getattr(p, 'title', 'Worksheet')}")
-        c.setFont("Helvetica", 11)
-        c.drawString(48, h - 74, str(getattr(p, "instruction", "")))
-        y = h - 108
-        for idx, it in enumerate(getattr(p, "items", []), start=1):
-            eq = f"{it.get('left_n', '')} {it.get('op_sym', '+')} {it.get('right_n', '')} ="
-            c.setFont("Helvetica-Bold", 12)
-            c.drawString(56, y, f"{idx}.  {eq}  [   ]")
-            y -= 34
-            if y < 70:
-                break
+    allowed = set(page_subset) if page_subset else None
+    total_count = len(pages)
+    selected_pages = [p for p in pages if allowed is None or p.page_num in allowed]
+
+    for p in selected_pages:
+        mx, b_top, cw, bh = draw_page_chrome(c, font_name, page_w, page_h, p, total_count, cfg, is_answer_overlay=False)
+        render_page_items(c, mx, b_top, cw, bh, p, is_answer_overlay=False, font_name=font_name)
         c.showPage()
 
-    if include_answer_key and not subset_set:
-        for p in target_pages:
-            c.setFont("Helvetica-Bold", 15)
-            c.drawString(48, h - 54, f"[ANSWER KEY] Page {getattr(p, 'page_num', 1)}: {getattr(p, 'title', 'Worksheet')}")
-            y = h - 96
-            for idx, it in enumerate(getattr(p, "items", []), start=1):
-                eq = f"{it.get('left_n', '')} {it.get('op_sym', '+')} {it.get('right_n', '')} ="
-                c.setFont("Helvetica-Bold", 12)
-                c.drawString(56, y, f"{idx}.  {eq}  {it.get('answer', '')}")
-                y -= 32
-                if y < 70:
-                    break
+    if include_answer_key and allowed is None:
+        for p in selected_pages:
+            mx, b_top, cw, bh = draw_page_chrome(c, font_name, page_w, page_h, p, total_count, cfg, is_answer_overlay=True)
+            render_page_items(c, mx, b_top, cw, bh, p, is_answer_overlay=True, font_name=font_name)
             c.showPage()
 
     c.save()
     return buf.getvalue()
-
-
-def _fallback_rebind(page, categories_map, selected_categories, seed_salt=2026):
-    rng = random.Random(int(seed_salt))
-    pool = []
-    cats = selected_categories or list(categories_map.keys())
-    for c in cats:
-        for p in categories_map.get(c, []):
-            pool.append((c, str(p)))
-    if not pool:
-        for c, plist in categories_map.items():
-            for p in plist:
-                pool.append((c, str(p)))
-    if pool:
-        page.badge_src = rng.choice(pool)
-        for it in getattr(page, "items", []):
-            if isinstance(it, dict):
-                it["src"] = rng.choice(pool)
-                if "left_src" in it:
-                    it["left_src"] = rng.choice(pool)
-                if "right_src" in it:
-                    it["right_src"] = rng.choice(pool)
-    return page
-
-
-def _fallback_patch(pages, p_target, i_target, act_choice, txt_in, n1_in, n2_in, cfg, categories_map):
-    if not pages:
-        return pages, "ไม่มีหน้าให้แก้ไข"
-    p_idx = max(0, min(len(pages) - 1, int(p_target) - 1))
-    pg = pages[p_idx]
-    if "หัวข้อ" in act_choice:
-        pg.title = txt_in.strip() or pg.title
-    elif "คำสั่ง" in act_choice:
-        pg.instruction = txt_in.strip() or pg.instruction
-    elif "ตัวเลข" in act_choice and getattr(pg, "items", None):
-        i_idx = max(0, min(len(pg.items) - 1, int(i_target) - 1))
-        it = pg.items[i_idx]
-        if pg.format_kind == "sub_row":
-            hi, lo = max(int(n1_in), int(n2_in) + 1), int(n2_in)
-            it["left_n"], it["right_n"], it["answer"] = hi, lo, str(hi - lo)
-        else:
-            a, b = int(n1_in), int(n2_in)
-            it["left_n"], it["right_n"], it["answer"] = a, b, str(a + b)
-    return pages, "อัปเดตเรียบร้อยแล้ว"
-
-
-def _fallback_listing_kit(cfg, pages):
-    g_tag = GRADE_LEVELS.get(cfg.grade_level, {}).get("grade_tag", cfg.grade_level)
-    custom_t = str(getattr(cfg, "custom_topic", "") or "").strip()
-    topic_part = f" - {custom_t}" if getattr(cfg, "topic_choice", "") == "CUSTOM_TOPIC" and custom_t else ""
-    return {
-        "title": f"{g_tag} US {cfg.subject}{topic_part} Worksheets ({len(pages)} Pages)",
-        "tags": "math worksheets, kindergarten math, common core math, printable math, tpt math",
-        "description": f"No-prep {g_tag} US {cfg.subject}{topic_part} practice packet with {len(pages)} worksheet pages.",
-    }
-
-
-def _fallback_zip(full_pdf, preview_pdf, cover_png, preview_pngs, listing_dict, seed_val):
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr(f"worksheets_seed_{seed_val}.pdf", full_pdf or b"")
-        zf.writestr("tpt_preview_4_pages.pdf", preview_pdf or b"")
-        zf.writestr("cover_1x1_square.png", cover_png or b"")
-        zf.writestr("tpt_listing.json", json.dumps(listing_dict, ensure_ascii=False, indent=2))
-    return buf.getvalue()
-
-
-get_topics_for_grade = _wg("get_topics_for_grade", _fallback_get_topics_for_grade)
-discover_available_fonts = _wg("discover_available_fonts", _fallback_discover_fonts)
-scan_categorized_images = _wg("scan_categorized_images", _fallback_scan_images)
-rebind_page_to_categories = _wg("rebind_page_to_categories", _fallback_rebind)
-_wg_apply_real_patch = _wg("apply_real_patch_to_pages", _fallback_patch)
-build_tpt_listing_kit = _wg("build_tpt_listing_kit", _fallback_listing_kit)
-build_zip_bundle = _wg("build_zip_bundle", _fallback_zip)
-_wg_generate_packet_data = _wg("generate_packet_data")
-_wg_render_pdf_from_pages = _wg("render_pdf_from_pages")
-select_4_preview_pages = _wg("select_4_preview_pages", lambda pages: [1, 2, 3, 4][: len(pages)])
-
-
-def apply_real_patch_to_pages(pages, p_target, i_target, act_choice, txt_in, n1_in, n2_in, cfg, categories_map):
-    if callable(_wg_apply_real_patch):
-        try:
-            return _wg_apply_real_patch(
-                pages, p_target, i_target, act_choice, txt_in, n1_in, n2_in, cfg, categories_map
-            )
-        except TypeError:
-            try:
-                return _wg_apply_real_patch(pages, p_target, i_target, act_choice, txt_in, n1_in, n2_in)
-            except Exception:
-                pass
-        except Exception:
-            pass
-    return _fallback_patch(pages, p_target, i_target, act_choice, txt_in, n1_in, n2_in, cfg, categories_map)
-
-
-def _randomize_images_across_pages(pages_list, categories_map, selected_categories, seed_salt: int):
-    rng = random.Random(int(seed_salt))
-    pool = []
-    cats = selected_categories or list(categories_map.keys())
-    for c in cats:
-        for p in categories_map.get(c, []):
-            pool.append((p.stem, str(p)))
-    if not pool:
-        for c, plist in categories_map.items():
-            for p in plist:
-                pool.append((p.stem, str(p)))
-    if not pool:
-        return pages_list
-
-    for p in pages_list:
-        rng.shuffle(pool)
-        try:
-            p.badge_src = pool[0]
-        except Exception:
-            pass
-        for idx_i, it in enumerate(getattr(p, "items", [])):
-            if not isinstance(it, dict):
-                continue
-            s1 = pool[idx_i % len(pool)]
-            s2 = pool[(idx_i + 1) % len(pool)]
-            s3 = pool[(idx_i + 2) % len(pool)]
-            if "src" in it:
-                it["src"] = s1
-            if "left_src" in it:
-                it["left_src"] = s1
-            if "right_src" in it:
-                it["right_src"] = s1 if getattr(p, "format_kind", "") == "sub_row" else s2
-            if getattr(p, "format_kind", "") == "pattern_abc":
-                ptype = idx_i % 3
-                if ptype == 0:
-                    seq, correct = [s1, s2, s1, s2], s1
-                elif ptype == 1:
-                    seq, correct = [s1, s1, s2, s1], s1
-                else:
-                    seq, correct = [s1, s2, s2, s1], s2
-                choices = [s1, s2, s3]
-                rng.shuffle(choices)
-                c_idx = choices.index(correct)
-                it["seq"] = seq
-                it["choices"] = choices
-                it["correct_idx"] = c_idx
-                it["answer"] = f"{['A', 'B', 'C'][c_idx]} ({str(correct[0])[:8]})"
-    return pages_list
-
-
-def generate_packet_data(cfg, categories_map):
-    salt = int(getattr(cfg, "seed", _generate_fresh_seed()))
-    v_off = int(getattr(cfg, "variant_offset", 0) or 0)
-    res = None
-    if callable(_wg_generate_packet_data):
-        try:
-            sig_params = inspect.signature(_wg_generate_packet_data).parameters
-            if "variant_offset" in sig_params:
-                res = _wg_generate_packet_data(cfg, categories_map, variant_offset=v_off)
-            else:
-                res = _wg_generate_packet_data(cfg, categories_map)
-        except Exception:
-            res = None
-    if not res:
-        res = _fallback_generate_packet_data(cfg, categories_map)
-    return _randomize_images_across_pages(res, categories_map, getattr(cfg, "selected_categories", []), salt + v_off * 101)
-
-
-def render_pdf_from_pages(pages, cfg, custom_font_path=None, page_subset=None, include_answer_key=True):
-    if callable(_wg_render_pdf_from_pages):
-        try:
-            pdf_b = _wg_render_pdf_from_pages(
-                pages,
-                cfg,
-                custom_font_path=custom_font_path,
-                page_subset=page_subset,
-                include_answer_key=include_answer_key,
-            )
-            if pdf_b:
-                return pdf_b
-        except Exception:
-            pass
-    return _fallback_render_pdf(
-        pages,
-        cfg,
-        custom_font_path=custom_font_path,
-        page_subset=page_subset,
-        include_answer_key=include_answer_key,
-    )
-
-
-UPLOAD_TEMP_DIR = Path(tempfile.gettempdir()) / "happy_paws_uploads"
-UPLOAD_TEMP_DIR.mkdir(parents=True, exist_ok=True)
-
-PERSISTENT_CAT_ROOT = Path(tempfile.gettempdir()) / "happy_paws_persistent_categories"
-PERSISTENT_CAT_ROOT.mkdir(parents=True, exist_ok=True)
-PERSISTENT_CAT_META_FILE = PERSISTENT_CAT_ROOT / "categories_meta.json"
-
-PERSISTENT_LOGO_DIR = Path(tempfile.gettempdir()) / "happy_paws_persistent_logo"
-PERSISTENT_LOGO_DIR.mkdir(parents=True, exist_ok=True)
-PERSISTENT_LOGO_FILE = PERSISTENT_LOGO_DIR / "active_logo.png"
-
-FONT_CACHE_DIR = Path(tempfile.gettempdir()) / "happy_paws_tpt_fonts"
-FONT_CACHE_DIR.mkdir(parents=True, exist_ok=True)
-
-PERSIST_STATE_FILE = Path(tempfile.gettempdir()) / "happy_paws_persisted_session.json"
-
-DEFAULT_LOGO_CANDIDATES = [
-    Path("31154102_2.jpg"),
-    Path("31154102.jpg"),
-    Path("assets/31154102_2.jpg"),
-    Path("assets/31154102.jpg"),
-    Path("assets/happy_paws_logo.png"),
-    Path("assets/logo.png"),
-    Path("logo.png"),
-]
-
-TPT_15_FONTS: list[tuple[str, str]] = [
-    ("✨ Fredoka (TpT Cute Rounded)", "Fredoka:wght@700"),
-    ("✨ Baloo 2 (TpT Playful Kids)", "Baloo+2:wght@700"),
-    ("✨ Nunito (TpT Friendly Clean)", "Nunito:wght@800"),
-    ("✨ Quicksand (TpT Soft Modern)", "Quicksand:wght@700"),
-    ("✨ Patrick Hand (TpT Handwriting)", "Patrick+Hand"),
-    ("✨ Comfortaa (TpT Bubble Round)", "Comfortaa:wght@700"),
-    ("✨ Indie Flower (TpT Sketchy Fun)", "Indie+Flower"),
-    ("✨ Caveat (TpT Marker Note)", "Caveat:wght@700"),
-    ("✨ Chewy (TpT Bold Cartoon)", "Chewy"),
-    ("✨ Gloria Hallelujah (TpT Classroom)", "Gloria+Hallelujah"),
-    ("✨ Bubblegum Sans (TpT Comic Fun)", "Bubblegum+Sans"),
-    ("✨ Shadows Into Light (TpT Neat Print)", "Shadows+Into+Light"),
-    ("✨ Luckiest Guy (TpT Bold Display)", "Luckiest+Guy"),
-    ("✨ Comic Neue (TpT Friendly Bold)", "Comic+Neue:wght@700"),
-    ("✨ Sour Gummy (TpT Sweet Primary)", "Sour+Gummy:wght@700"),
-]
-
-
-def _load_persisted_state() -> dict:
-    try:
-        if PERSIST_STATE_FILE.exists():
-            data = json.loads(PERSIST_STATE_FILE.read_text(encoding="utf-8"))
-            if isinstance(data, dict):
-                return data
-    except Exception:
-        pass
-    return {}
-
-
-def _save_persisted_state(updates: dict):
-    try:
-        cur = _load_persisted_state()
-        cur.update(updates)
-        PERSIST_STATE_FILE.write_text(json.dumps(cur, ensure_ascii=False, indent=2), encoding="utf-8")
-    except Exception:
-        pass
-
-
-def _save_persistent_logo_bytes(raw_bytes: bytes) -> bool:
-    try:
-        with Image.open(io.BytesIO(raw_bytes)) as im:
-            im.verify()
-        PERSISTENT_LOGO_DIR.mkdir(parents=True, exist_ok=True)
-        PERSISTENT_LOGO_FILE.write_bytes(bytes(raw_bytes))
-        _save_persisted_state({
-            "logo_removed": False,
-            "logo_b64": base64.b64encode(bytes(raw_bytes)).decode("ascii"),
-        })
-        return True
-    except Exception:
-        return False
-
-
-def _clear_persistent_logo():
-    try:
-        if PERSISTENT_LOGO_FILE.exists():
-            PERSISTENT_LOGO_FILE.unlink()
-    except Exception:
-        pass
-    _save_persisted_state({
-        "logo_removed": True,
-        "logo_b64": "",
-    })
-
-
-def _load_persistent_logo_bytes() -> bytes | None:
-    persisted = _load_persisted_state()
-    if persisted.get("logo_removed") is True:
-        return None
-
-    try:
-        if PERSISTENT_LOGO_FILE.exists() and PERSISTENT_LOGO_FILE.stat().st_size > 100:
-            return PERSISTENT_LOGO_FILE.read_bytes()
-    except Exception:
-        pass
-
-    b64_str = str(persisted.get("logo_b64") or "").strip()
-    if b64_str:
-        try:
-            decoded = base64.b64decode(b64_str.encode("ascii"))
-            if len(decoded) > 100:
-                PERSISTENT_LOGO_DIR.mkdir(parents=True, exist_ok=True)
-                PERSISTENT_LOGO_FILE.write_bytes(decoded)
-                return decoded
-        except Exception:
-            pass
-
-    for cand in DEFAULT_LOGO_CANDIDATES:
-        try:
-            if cand.exists() and cand.is_file():
-                data = cand.read_bytes()
-                if len(data) > 100:
-                    _save_persistent_logo_bytes(data)
-                    return data
-        except Exception:
-            continue
-
-    return None
-
-
-def _load_persistent_categories_meta() -> dict[str, str]:
-    out: dict[str, str] = {}
-    try:
-        if PERSISTENT_CAT_META_FILE.exists():
-            raw = json.loads(PERSISTENT_CAT_META_FILE.read_text(encoding="utf-8"))
-            if isinstance(raw, dict):
-                for cname, dpath in raw.items():
-                    dp = Path(str(dpath))
-                    dp.mkdir(parents=True, exist_ok=True)
-                    out[str(cname)] = str(dp)
-    except Exception:
-        pass
-    for sub in sorted(PERSISTENT_CAT_ROOT.iterdir()) if PERSISTENT_CAT_ROOT.exists() else []:
-        if sub.is_dir() and sub.name.startswith("cat_"):
-            cname = sub.name[4:].replace("_", " ").strip() or sub.name
-            if cname not in out:
-                out[cname] = str(sub)
-    return out
-
-
-def _save_persistent_categories_meta(cat_map: dict[str, str]):
-    try:
-        PERSISTENT_CAT_ROOT.mkdir(parents=True, exist_ok=True)
-        PERSISTENT_CAT_META_FILE.write_text(json.dumps(cat_map, ensure_ascii=False, indent=2), encoding="utf-8")
-    except Exception:
-        pass
-
-
-def _create_persistent_category(cat_name: str) -> tuple[bool, str]:
-    clean_name = re.sub(r"\s+", " ", (cat_name or "").strip())
-    if not clean_name:
-        return False, "กรุณาพิมพ์ชื่อหมวดหมู่ก่อนกดเพิ่ม"
-    meta = _load_persistent_categories_meta()
-    if clean_name in meta:
-        return True, f"มีหมวดหมู่ '{clean_name}' อยู่แล้ว เลือกอัปโหลดรูปได้เลย"
-    slug = re.sub(r"[^A-Za-z0-9_-]+", "_", clean_name).strip("_") or "custom"
-    folder = PERSISTENT_CAT_ROOT / f"cat_{slug}"
-    folder.mkdir(parents=True, exist_ok=True)
-    meta[clean_name] = str(folder)
-    _save_persistent_categories_meta(meta)
-    return True, f"เพิ่มหมวดหมู่ '{clean_name}' และบันทึกถาวรเรียบร้อยแล้ว"
-
-
-def _save_files_to_persistent_category(uploaded_files, cat_name: str) -> int:
-    if not uploaded_files or not cat_name:
-        return 0
-    meta = _load_persistent_categories_meta()
-    if cat_name not in meta:
-        _create_persistent_category(cat_name)
-        meta = _load_persistent_categories_meta()
-    target_dir = Path(meta[cat_name])
-    target_dir.mkdir(parents=True, exist_ok=True)
-    saved_n = 0
-    for uf in uploaded_files:
-        safe_name = re.sub(r"[^A-Za-z0-9._-]", "_", uf.name)
-        dest = target_dir / safe_name
-        dest.write_bytes(uf.getvalue())
-        saved_n += 1
-    return saved_n
-
-
-def _load_bold_font(font_path: Path | None, size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
-    candidates = []
-    if font_path and Path(font_path).exists():
-        candidates.append(str(font_path))
-    for sys_p in [
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
-        "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
-        "C:/Windows/Fonts/arialbd.ttf",
-    ]:
-        if Path(sys_p).exists():
-            candidates.append(sys_p)
-
-    for fp in candidates:
-        try:
-            return ImageFont.truetype(fp, size=max(16, int(size)))
-        except Exception:
-            continue
-    return ImageFont.load_default()
 
 
 def _draw_outlined_text(
@@ -715,1926 +2939,289 @@ def _draw_outlined_text(
     xy: tuple[int, int],
     text: str,
     font,
-    fill=(255, 255, 255),
-    stroke_fill=(24, 48, 92),
-    stroke_width: int = 5,
+    fill: tuple[int, int, int],
+    outline: tuple[int, int, int] = (255, 255, 255),
+    width: int = 4,
 ):
     x, y = xy
-    if stroke_width > 0:
-        for dx in range(-stroke_width, stroke_width + 1):
-            for dy in range(-stroke_width, stroke_width + 1):
-                if dx == 0 and dy == 0:
-                    continue
-                if dx * dx + dy * dy <= stroke_width * stroke_width + 1:
-                    draw.text((x + dx, y + dy), text, font=font, fill=stroke_fill)
+    step = 2 if width >= 6 else 1
+    for dx in range(-width, width + 1, step):
+        for dy in range(-width, width + 1, step):
+            if dx != 0 or dy != 0:
+                draw.text((x + dx, y + dy), text, font=font, fill=outline)
     draw.text((x, y), text, font=font, fill=fill)
 
 
-def _paste_circular_logo(
-    canvas: Image.Image,
-    logo_bytes: bytes | None,
-    cx: int,
-    cy: int,
-    diameter: int = 98,
-    border_rgb: tuple[int, int, int] = (20, 46, 96),
-) -> bool:
-    if not isinstance(logo_bytes, (bytes, bytearray)) or len(logo_bytes) <= 100:
-        return False
-    try:
-        with Image.open(io.BytesIO(bytes(logo_bytes))) as im:
-            rgba = im.convert("RGBA")
-        iw, ih = rgba.size
-        side = min(iw, ih)
-        left = (iw - side) // 2
-        top = (ih - side) // 2
-        sq = rgba.crop((left, top, left + side, top + side)).resize(
-            (diameter, diameter), Image.Resampling.LANCZOS
-        )
-
-        mask = Image.new("L", (diameter, diameter), 0)
-        mdraw = ImageDraw.Draw(mask)
-        mdraw.ellipse([0, 0, diameter - 1, diameter - 1], fill=255)
-
-        badge_bg = Image.new("RGBA", (diameter, diameter), (255, 255, 255, 255))
-        badge_bg.paste(sq, (0, 0), sq)
-        badge_bg.putalpha(mask)
-
-        x0 = cx - diameter // 2
-        y0 = cy - diameter // 2
-
-        shadow_layer = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
-        sdraw = ImageDraw.Draw(shadow_layer)
-        sdraw.ellipse([x0 - 4, y0 + 2, x0 + diameter + 4, y0 + diameter + 8], fill=(15, 23, 42, 55))
-        sdraw.ellipse(
-            [x0 - 5, y0 - 5, x0 + diameter + 5, y0 + diameter + 5],
-            fill=(255, 255, 255, 255),
-            outline=(*border_rgb, 255),
-            width=5,
-        )
-        canvas.alpha_composite(shadow_layer)
-        canvas.alpha_composite(badge_bg, (x0, y0))
-        return True
-    except Exception:
-        return False
+def _draw_starburst_polygon(draw: ImageDraw.ImageDraw, cx: int, cy: int, outer_r: int, inner_r: int, points: int, fill, outline, width: int = 5):
+    pts: list[tuple[int, int]] = []
+    for k in range(points * 2):
+        ang = math.radians(k * (180.0 / points) - 90.0)
+        rad = outer_r if k % 2 == 0 else inner_r
+        pts.append((int(cx + math.cos(ang) * rad), int(cy + math.sin(ang) * rad)))
+    draw.polygon(pts, fill=fill, outline=outline)
+    if width > 0:
+        draw.line(pts + [pts[0]], fill=outline, width=width)
 
 
-def _render_bold_tpt_cover_png(
-    cover_plan: CoverDesignPlan,
-    preview_pngs: list[tuple[int, bytes]],
-    font_path: Path | None = None,
-    total_pages_count: int = 25,
-    headline_scale: float = 1.15,
-    subheadline_scale: float = 1.1,
+def _collect_real_worksheet_images(pages: list[PageData], categories_map: dict[str, list[Path]], cfg: WorksheetConfig) -> list[Path]:
+    found: list[Path] = []
+    seen: set[Path] = set()
+
+    def push_src(src_obj):
+        if isinstance(src_obj, (list, tuple)) and len(src_obj) >= 2 and src_obj[1]:
+            p = Path(str(src_obj[1]))
+            if p.exists() and p.is_file():
+                rp = p.resolve()
+                if rp not in seen:
+                    seen.add(rp)
+                    found.append(p)
+
+    for p in pages:
+        push_src(p.badge_src)
+        for it in getattr(p, "items", []):
+            if not isinstance(it, dict):
+                continue
+            push_src(it.get("src"))
+            push_src(it.get("left_src"))
+            push_src(it.get("right_src"))
+            for s in it.get("seq", []) or []:
+                push_src(s)
+            for ch in it.get("choices", []) or []:
+                push_src(ch)
+
+    for pool_p in get_pool_for_categories(categories_map, cfg.selected_categories):
+        if len(found) >= 12:
+            break
+        rp = pool_p.resolve()
+        if rp not in seen:
+            seen.add(rp)
+            found.append(pool_p)
+
+    return found
+
+
+def _draw_detective_mascot(draw: ImageDraw.ImageDraw, cx: int, cy: int, scale_px: int = 230):
+    r = int(scale_px * 0.42)
+    fur = (232, 166, 92)
+    fur_dark = (182, 114, 52)
+    coat = (156, 86, 42)
+    cream = (255, 248, 235)
+    ink = (30, 35, 42)
+    lens_col = (186, 235, 255)
+
+    draw.rounded_rectangle([cx - int(r * 0.72), cy + int(r * 0.45), cx + int(r * 0.72), cy + int(r * 1.65)], radius=24, fill=coat, outline=ink, width=4)
+    draw.polygon([(cx - 18, cy + int(r * 0.45)), (cx + 18, cy + int(r * 0.45)), (cx, cy + int(r * 1.15))], fill=cream, outline=ink)
+
+    draw.ellipse([cx - int(r * 1.15), cy - int(r * 0.35), cx - int(r * 0.55), cy + int(r * 0.55)], fill=fur_dark, outline=ink, width=4)
+    draw.ellipse([cx + int(r * 0.55), cy - int(r * 0.35), cx + int(r * 1.15), cy + int(r * 0.55)], fill=fur_dark, outline=ink, width=4)
+
+    draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=fur, outline=ink, width=4)
+    draw.ellipse([cx - int(r * 0.42), cy - int(r * 0.1), cx + int(r * 0.42), cy + int(r * 0.65)], fill=cream, outline=ink, width=3)
+
+    draw.ellipse([cx - int(r * 0.45), cy - int(r * 0.35), cx - int(r * 0.15), cy - int(r * 0.05)], fill=ink)
+    draw.ellipse([cx + int(r * 0.15), cy - int(r * 0.35), cx + int(r * 0.45), cy - int(r * 0.05)], fill=ink)
+    draw.ellipse([cx - 10, cy + 4, cx + 10, cy + 20], fill=ink)
+
+    draw.pieslice([cx - int(r * 0.95), cy - int(r * 1.45), cx + int(r * 0.95), cy - int(r * 0.35)], start=180, end=360, fill=coat, outline=ink, width=4)
+    draw.ellipse([cx - int(r * 1.12), cy - int(r * 0.98), cx + int(r * 1.12), cy - int(r * 0.72)], fill=coat, outline=ink, width=3)
+
+    mx, my, mr = cx - int(r * 0.85), cy + int(r * 0.85), int(r * 0.45)
+    draw.line([(mx + int(mr * 0.7), my + int(mr * 0.7)), (mx + int(mr * 1.55), my + int(mr * 1.55))], fill=ink, width=9)
+    draw.ellipse([mx - mr, my - mr, mx + mr, my + mr], fill=lens_col, outline=ink, width=5)
+
+
+def _make_vertical_gradient_fast(size_px: int, top_rgb: tuple[int, int, int], bot_rgb: tuple[int, int, int]) -> Image.Image:
+    steps = min(size_px, 128)
+    strip = Image.new("RGB", (1, steps))
+    px = strip.load()
+    for y in range(steps):
+        t = y / max(1, steps - 1)
+        px[0, y] = tuple(max(0, min(255, int(top_rgb[i] * (1.0 - t) + bot_rgb[i] * t))) for i in range(3))
+    return strip.resize((size_px, size_px), Image.Resampling.BILINEAR)
+
+
+def render_square_cover_png(
+    cfg: WorksheetConfig,
+    pages: list[PageData],
+    worksheet_png_pages: list[bytes],
+    categories_map: dict[str, list[Path]],
     size_px: int = 1200,
-    logo_bytes: bytes | None = None,
+    cover_plan=None,
 ) -> bytes:
-    w = h = int(size_px)
-    canvas = Image.new("RGBA", (w, h), (222, 245, 255, 255))
-    draw = ImageDraw.Draw(canvas)
+    eff_offset = int(getattr(cfg, "variant_offset", 0) or 0)
+    bg_top = getattr(cover_plan, "bg_top_rgb", None) or (228, 247, 255)
+    bg_bot = getattr(cover_plan, "bg_bot_rgb", None) or (208, 239, 255)
+    fc = getattr(cfg, "font_choice", "Auto (Default)") or "Auto (Default)"
 
-    top_c = getattr(cover_plan, "bg_top_rgb", None) or (214, 243, 255)
-    bot_c = getattr(cover_plan, "bg_bot_rgb", None) or (255, 246, 224)
-    acc_c = getattr(cover_plan, "accent_rgb", None) or (20, 110, 150)
+    cover = _make_vertical_gradient_fast(size_px, bg_top, bg_bot)
+    draw = ImageDraw.Draw(cover)
 
-    for y in range(h):
-        t = y / max(1, h - 1)
-        r = int(top_c[0] * (1 - t) + bot_c[0] * t)
-        g = int(top_c[1] * (1 - t) + bot_c[1] * t)
-        b = int(top_c[2] * (1 - t) + bot_c[2] * t)
-        draw.line([(0, y), (w, y)], fill=(r, g, b, 255))
+    dot_col = (180, 224, 246)
+    for dx, dy, dr in [(95, 310, 8), (1105, 290, 9), (1125, 650, 7), (75, 760, 8), (620, 1130, 7)]:
+        draw.ellipse([dx - dr, dy - dr, dx + dr, dy + dr], fill=dot_col)
 
-    pad = 32
-    draw.rounded_rectangle(
-        [pad, pad, w - pad, h - pad],
-        radius=46,
-        fill=(255, 255, 255, 228),
-        outline=(*acc_c, 255),
-        width=10,
-    )
-
-    h1_size = int(84 * headline_scale)
-    h2_size = int(38 * subheadline_scale)
-    font_h1 = _load_bold_font(font_path, h1_size)
-    font_h2 = _load_bold_font(font_path, h2_size)
-    font_noprep = _load_bold_font(font_path, 38)
-    font_pages = _load_bold_font(font_path, 42)
-    font_brand = _load_bold_font(font_path, 44)
-
-    headline_txt = str(getattr(cover_plan, "headline", "KINDERGARTEN MATH") or "KINDERGARTEN MATH").upper()
-    sub_txt = str(getattr(cover_plan, "subheadline", "US Curriculum • Medium") or "US Curriculum • Medium")
-    noprep_txt = str(getattr(cover_plan, "badge_text", "NO PREP PRINTABLE") or "NO PREP PRINTABLE").upper()
-    pages_txt = f"{int(total_pages_count)} PAGES"
-    brand_txt = "Happy Paws Learning"
-
-    while getattr(font_h1, "size", h1_size) > 46:
-        bbox = draw.textbbox((0, 0), headline_txt, font=font_h1)
-        if (bbox[2] - bbox[0]) <= (w - 150):
-            break
-        font_h1 = _load_bold_font(font_path, int(getattr(font_h1, "size", h1_size) * 0.9))
-
-    h1_x, h1_y = 70, 50
-    _draw_outlined_text(
-        draw,
-        (h1_x, h1_y),
-        headline_txt,
-        font=font_h1,
-        fill=(255, 214, 46, 255),
-        stroke_fill=(20, 46, 96, 255),
-        stroke_width=7,
-    )
-    h1_box = draw.textbbox((h1_x, h1_y), headline_txt, font=font_h1)
-
-    h2_x = 74
-    h2_y = int(h1_box[3]) + 16
-    _draw_outlined_text(
-        draw,
-        (h2_x, h2_y),
-        sub_txt,
-        font=font_h2,
-        fill=(255, 255, 255, 255),
-        stroke_fill=(30, 68, 122, 255),
-        stroke_width=5,
-    )
-    h2_box = draw.textbbox((h2_x, h2_y), sub_txt, font=font_h2)
-
-    bar_y0 = max(225, int(h2_box[3]) + 16)
-    bar_y1 = bar_y0 + 70
-    draw.rounded_rectangle(
-        [70, bar_y0, 742, bar_y1],
-        radius=18,
-        fill=(255, 86, 86, 255),
-        outline=(255, 255, 255, 255),
-        width=5,
-    )
-    nb = draw.textbbox((0, 0), noprep_txt, font=font_noprep)
-    draw.text(
-        (70 + (742 - 70 - (nb[2] - nb[0])) // 2, bar_y0 + (bar_y1 - bar_y0 - (nb[3] - nb[1])) // 2 - 3),
-        noprep_txt,
-        font=font_noprep,
-        fill=(255, 255, 255, 255),
-    )
-
-    draw.rounded_rectangle(
-        [764, bar_y0, w - 70, bar_y1],
-        radius=18,
-        fill=(22, 163, 74, 255),
-        outline=(255, 255, 255, 255),
-        width=5,
-    )
-    pb = draw.textbbox((0, 0), pages_txt, font=font_pages)
-    draw.text(
-        (764 + ((w - 70) - 764 - (pb[2] - pb[0])) // 2, bar_y0 + (bar_y1 - bar_y0 - (pb[3] - pb[1])) // 2 - 4),
-        pages_txt,
-        font=font_pages,
-        fill=(255, 255, 255, 255),
-    )
-
-    footer_x0 = 185
-    footer_x1 = w - 185
-    footer_y0 = 1024
-    footer_y1 = 1144
-    footer_w = footer_x1 - footer_x0
-    footer_h = footer_y1 - footer_y0
-
-    draw.rounded_rectangle(
-        [footer_x0, footer_y0, footer_x1, footer_y1],
-        radius=26,
-        fill=(255, 252, 240, 248),
-        outline=(20, 46, 96, 255),
-        width=5,
-    )
-
-    logo_diam = 88
-    gap_between = 20
-    has_raw_logo = isinstance(logo_bytes, (bytes, bytearray)) and len(logo_bytes) > 100
-
-    max_text_w = (footer_w - 60 - (logo_diam + gap_between)) if has_raw_logo else (footer_w - 60)
-    while getattr(font_brand, "size", 44) > 26:
-        bb = draw.textbbox((0, 0), brand_txt, font=font_brand)
-        if (bb[2] - bb[0]) <= max_text_w:
-            break
-        font_brand = _load_bold_font(font_path, int(getattr(font_brand, "size", 44) * 0.92))
-
-    bb = draw.textbbox((0, 0), brand_txt, font=font_brand)
-    brand_w = bb[2] - bb[0]
-    brand_h = bb[3] - bb[1]
-
-    if has_raw_logo:
-        group_w = brand_w + gap_between + logo_diam
-        group_start_x = footer_x0 + (footer_w - group_w) // 2
-        brand_x = group_start_x
-        brand_y = footer_y0 + (footer_h - brand_h) // 2 - 3
-        _draw_outlined_text(
-            draw,
-            (brand_x, brand_y),
-            brand_txt,
-            font=font_brand,
-            fill=(20, 46, 96, 255),
-            stroke_fill=(255, 255, 255, 255),
-            stroke_width=4,
-        )
-        logo_cx = group_start_x + brand_w + gap_between + (logo_diam // 2)
-        logo_cy = footer_y0 + footer_h // 2
-        _paste_circular_logo(canvas, logo_bytes, cx=logo_cx, cy=logo_cy, diameter=logo_diam)
+    grade_short = GRADE_LEVELS.get(cfg.grade_level, {}).get("grade_tag", cfg.grade_level)
+    raw_head = _sanitize_text(getattr(cover_plan, "headline", "") or f"{grade_short.upper()} MATH").strip().upper()
+    parts = [p.strip() for p in raw_head.split() if p.strip()]
+    if len(parts) >= 3:
+        top_left_txt = " ".join(parts[:-1])
+        top_right_txt = parts[-1]
+    elif len(parts) == 2:
+        top_left_txt, top_right_txt = parts[0], parts[1]
     else:
-        brand_x = footer_x0 + (footer_w - brand_w) // 2
-        brand_y = footer_y0 + (footer_h - brand_h) // 2 - 3
-        _draw_outlined_text(
-            draw,
-            (brand_x, brand_y),
-            brand_txt,
-            font=font_brand,
-            fill=(20, 46, 96, 255),
-            stroke_fill=(255, 255, 255, 255),
-            stroke_width=4,
-        )
+        top_left_txt, top_right_txt = raw_head, "PACK"
 
-    letter_ratio = 8.5 / 11.0
-    back_h = max(560, min(610, (footer_y0 - 22) - (bar_y1 + 40)))
-    back_w = int(back_h * letter_ratio)
-    back_y0 = bar_y1 + 36
-    back_y1 = back_y0 + back_h
+    font_big_title = _fit_font_to_width(top_left_txt, max_width=680, start_size=118, bold=True, font_choice=fc)
+    font_right_title = _fit_font_to_width(top_right_txt, max_width=430, start_size=118, bold=True, font_choice=fc)
+    draw.text((47, 30), top_left_txt, font=font_big_title, fill=(20, 83, 45))
+    draw.text((740, 40), top_right_txt, font=font_right_title, fill=(20, 83, 45))
+    _draw_outlined_text(draw, (42, 24), top_left_txt, font_big_title, (22, 163, 74), (255, 255, 255), width=6)
+    _draw_outlined_text(draw, (735, 34), top_right_txt, font_right_title, (22, 163, 74), (255, 255, 255), width=6)
 
-    back_slots = [
-        (74, back_y0, 74 + back_w, back_y1, "PAGE 1", 5),
-        (w - 74 - back_w, back_y0, w - 74, back_y1, "PAGE 2", 5),
+    _draw_starburst_polygon(draw, cx=1050, cy=215, outer_r=118, inner_r=86, points=14, fill=(138, 226, 232), outline=(45, 130, 148), width=4)
+    badge_txt = _sanitize_text(getattr(cover_plan, "badge_text", "") or "NO PREP").strip()
+    b_words = badge_txt.split()
+    f_badge_1 = _fit_font_to_width(b_words[0] if b_words else "NO", max_width=135, start_size=40, bold=True, font_choice=fc)
+    f_badge_2 = _fit_font_to_width(" ".join(b_words[1:]) if len(b_words) > 1 else "PREP", max_width=135, start_size=40, bold=True, font_choice=fc)
+    w1 = f_badge_1.getbbox(b_words[0] if b_words else "NO")[2]
+    w2 = f_badge_2.getbbox(" ".join(b_words[1:]) if len(b_words) > 1 else "PREP")[2]
+    draw.text((1050 - w1 // 2, 174), b_words[0] if b_words else "NO", fill=(22, 78, 99), font=f_badge_1)
+    draw.text((1050 - w2 // 2, 214), " ".join(b_words[1:]) if len(b_words) > 1 else "PREP", fill=(22, 78, 99), font=f_badge_2)
+
+    ws_only_count = len(pages)
+    avail_ws_pngs = worksheet_png_pages[:ws_only_count] if ws_only_count > 0 else worksheet_png_pages
+    n_avail = len(avail_ws_pngs)
+    card_specs = [
+        (0, -10.0, 225, 430, (370, 470)),
+        (1, 8.0, 565, 420, (370, 470)),
+        (2, -6.0, 210, 815, (350, 445)),
+        (3, 5.0, 560, 775, (370, 470)),
     ]
-
-    for idx, (x0, y0, x1, y1, fallback_lbl, bw) in enumerate(back_slots):
-        draw.rounded_rectangle(
-            [x0 - 5, y0 + 5, x1 + 5, y1 + 5],
-            radius=18,
-            fill=(15, 23, 42, 45),
-        )
-        draw.rounded_rectangle(
-            [x0, y0, x1, y1],
-            radius=16,
-            fill=(255, 255, 255, 255),
-            outline=(51, 85, 135, 255),
-            width=bw,
-        )
-        placed = False
-        if idx < len(preview_pngs):
+    for slot_i, (base_i, angle_deg, px_c, py_c, (max_w, max_h)) in enumerate(card_specs):
+        if n_avail > 0:
+            p_idx = (base_i + eff_offset + slot_i) % n_avail
             try:
-                p_im = Image.open(io.BytesIO(preview_pngs[idx][1])).convert("RGBA")
-                target_box = p_im.resize((x1 - x0 - 12, y1 - y0 - 12), Image.Resampling.LANCZOS)
-                canvas.alpha_composite(target_box, (x0 + 6, y0 + 6))
-                placed = True
+                pg_img = Image.open(io.BytesIO(avail_ws_pngs[p_idx])).convert("RGBA")
+                pg_img.thumbnail((max_w, max_h), Image.Resampling.BILINEAR)
+                framed = Image.new("RGBA", (pg_img.width + 14, pg_img.height + 14), (255, 255, 255, 255))
+                f_draw = ImageDraw.Draw(framed)
+                f_draw.rectangle([0, 0, framed.width - 1, framed.height - 1], outline=(55, 65, 81), width=3)
+                framed.paste(pg_img, (7, 7), pg_img)
+                rot = framed.rotate(angle_deg, expand=True, resample=Image.Resampling.BILINEAR)
+                cover.paste(rot, (int(px_c - rot.width // 2), int(py_c - rot.height // 2)), rot)
             except Exception:
-                placed = False
+                pass
 
-        if not placed:
-            f_s = _load_bold_font(font_path, 34)
-            sb = draw.textbbox((0, 0), fallback_lbl, font=f_s)
-            draw.text(
-                (x0 + ((x1 - x0) - (sb[2] - sb[0])) // 2, y0 + ((y1 - y0) - (sb[3] - sb[1])) // 2),
-                fallback_lbl,
-                font=f_s,
-                fill=(51, 85, 135, 255),
-            )
+    _draw_starburst_polygon(draw, cx=845, cy=935, outer_r=112, inner_r=82, points=14, fill=(134, 239, 172), outline=(22, 163, 74), width=4)
+    pg_num_str = str(len(pages))
+    f_pg_big = _fit_font_to_width(pg_num_str, max_width=130, start_size=52, bold=True, font_choice=fc)
+    f_pg_sub = _load_pil_font(20, bold=True, font_choice=fc)
+    wn = f_pg_big.getbbox(pg_num_str)[2]
+    draw.text((845 - wn // 2, 886), pg_num_str, fill=(21, 128, 61), font=f_pg_big)
+    draw.text((845 - 50, 938), "PRINTABLE", fill=(21, 128, 61), font=f_pg_sub)
+    draw.text((845 - 28, 958), "PAGES", fill=(21, 128, 61), font=f_pg_sub)
 
-    hero_h = back_h + 24
-    hero_w = int(hero_h * letter_ratio)
-    hero_x0 = (w - hero_w) // 2
-    hero_x1 = hero_x0 + hero_w
-    hero_y0 = back_y0 - 22
-    hero_y1 = hero_y0 + hero_h
+    _draw_detective_mascot(draw, cx=1055, cy=945, scale_px=235)
 
-    draw.rounded_rectangle(
-        [hero_x0 - 8, hero_y0 + 10, hero_x1 + 8, hero_y1 + 12],
-        radius=22,
-        fill=(15, 23, 42, 85),
-    )
-    draw.rounded_rectangle(
-        [hero_x0 - 6, hero_y0 - 6, hero_x1 + 6, hero_y1 + 6],
-        radius=20,
-        fill=(255, 214, 46, 255),
-        outline=(20, 46, 96, 255),
-        width=7,
-    )
+    brand_box = [42, 1085, 825, 1168]
+    draw.rounded_rectangle(brand_box, radius=24, fill=(254, 249, 195), outline=(202, 138, 4), width=5)
+    f_brand = _fit_font_to_width("Happy paws learning", max_width=730, start_size=70, bold=True, font_choice=fc)
+    draw.text((72, 1098), "Happy paws learning", font=f_brand, fill=(20, 83, 45))
+    _draw_outlined_text(draw, (68, 1094), "Happy paws learning", f_brand, (22, 163, 74), (255, 255, 255), width=4)
 
-    hero_placed = False
-    if len(preview_pngs) >= 3:
-        try:
-            h_im = Image.open(io.BytesIO(preview_pngs[2][1])).convert("RGBA")
-            h_box = h_im.resize((hero_w - 14, hero_h - 14), Image.Resampling.LANCZOS)
-            canvas.alpha_composite(h_box, (hero_x0 + 7, hero_y0 + 7))
-            hero_placed = True
-        except Exception:
-            hero_placed = False
+    mini_tag = [845, 1106, 1162, 1158]
+    draw.rounded_rectangle(mini_tag, radius=14, fill=(254, 240, 138), outline=(180, 83, 9), width=3)
+    f_mini = _load_pil_font(18, bold=True, font_choice=fc)
+    draw.text((860, 1121), "HAPPY PAWS LEARNING", fill=(120, 53, 15), font=f_mini)
 
-    if not hero_placed:
-        f_h = _load_bold_font(font_path, 42)
-        hb = draw.textbbox((0, 0), "PAGE 3", font=f_h)
-        draw.text(
-            (hero_x0 + (hero_w - (hb[2] - hb[0])) // 2, hero_y0 + (hero_h - (hb[3] - hb[1])) // 2),
-            "PAGE 3",
-            font=f_h,
-            fill=(20, 46, 96, 255),
-        )
-
+    _ = _collect_real_worksheet_images(pages, categories_map, cfg)
     out_buf = io.BytesIO()
-    canvas.convert("RGB").save(out_buf, format="PNG")
+    cover.save(out_buf, format="PNG", compress_level=3)
     return out_buf.getvalue()
 
 
-def _generate_real_ai_cover_image(
-    cfg,
-    cover_plan: CoverDesignPlan,
-    api_key: str,
-    model_name: str,
-    custom_prompt: str = "",
-    mascot_img_bytes: bytes | None = None,
-    font_path: Path | None = None,
-    logo_bytes: bytes | None = None,
-) -> tuple[bytes | None, str]:
-    local_plan = copy.deepcopy(cover_plan)
-    if custom_prompt and custom_prompt.strip():
-        local_plan.subheadline = custom_prompt.strip()[:48]
-    local_plan.source = "Gemini Free Mode (3-Sheet + Happy Paws Learning)"
-
-    preview_list: list[tuple[int, bytes]] = []
-    cur_art = st.session_state.get("std_artifacts")
-    if isinstance(cur_art, dict) and cur_art.get("preview_pngs"):
-        preview_list = list(cur_art["preview_pngs"])[:3]
-
-    pages_now = st.session_state.get("std_pages_data") or []
-    pages_cnt = len(pages_now) if pages_now else int(getattr(cfg, "total_pages", 25))
-    effective_logo = logo_bytes if logo_bytes is not None else mascot_img_bytes
-
-    rendered_png = _render_bold_tpt_cover_png(
-        cover_plan=local_plan,
-        preview_pngs=preview_list,
-        font_path=font_path,
-        total_pages_count=pages_cnt,
-        headline_scale=float(st.session_state.get("cover_headline_scale", 1.15)),
-        subheadline_scale=float(st.session_state.get("cover_subheadline_scale", 1.1)),
-        size_px=1200,
-        logo_bytes=effective_logo,
-    )
-    return rendered_png, f"สร้างภาพปก 1:1 สำเร็จ (Happy Paws Learning + โลโก้มุมล่างขวา • {pages_cnt} PAGES)"
-
-
-def _ensure_valid_image_bytes(
-    raw_bytes,
-    fallback_title: str = "KINDERGARTEN MATH",
-    fallback_sub: str = "US Curriculum • Medium",
-    font_path: Path | None = None,
-    logo_bytes: bytes | None = None,
-) -> bytes:
-    if isinstance(raw_bytes, (bytes, bytearray)) and len(raw_bytes) > 100:
-        try:
-            with Image.open(io.BytesIO(raw_bytes)) as im:
-                im.verify()
-            return bytes(raw_bytes)
-        except Exception:
-            pass
-    return _render_bold_tpt_cover_png(
-        CoverDesignPlan(headline=fallback_title, subheadline=fallback_sub),
-        preview_pngs=[],
-        font_path=font_path,
-        logo_bytes=logo_bytes,
-    )
-
-
-def _download_tpt_font_ttf(label: str, css_family: str) -> Path | None:
-    try:
-        safe_stem = re.sub(r"[^A-Za-z0-9_-]+", "_", label).strip("_") or "tpt_font"
-        dest = FONT_CACHE_DIR / f"{safe_stem}.ttf"
-        if dest.exists() and dest.stat().st_size > 8000:
-            return dest
-
-        css_url = f"https://fonts.googleapis.com/css2?family={css_family}&display=swap"
-        req = urllib.request.Request(
-            css_url,
-            headers={
-                "User-Agent": "Mozilla/5.0 (Windows NT 6.1; WOW64; rv:40.0) Gecko/20100101 Firefox/40.0"
-            },
-        )
-        with urllib.request.urlopen(req, timeout=8) as resp:
-            css_text = resp.read().decode("utf-8", errors="ignore")
-
-        ttf_url = None
-        for line in css_text.splitlines():
-            if "src:" in line and "https://fonts.gstatic.com/" in line:
-                start = line.find("https://fonts.gstatic.com/")
-                end = line.find(")", start)
-                if start != -1 and end != -1:
-                    cand = line[start:end].strip("'\"")
-                    if cand:
-                        ttf_url = cand
-                        break
-
-        if not ttf_url:
-            return None
-
-        f_req = urllib.request.Request(ttf_url, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(f_req, timeout=10) as f_resp:
-            content = f_resp.read()
-        if len(content) > 8000:
-            dest.write_bytes(content)
-            return dest
-    except Exception:
-        return None
-    return None
-
-
-@st.cache_data(show_spinner=False)
-def _prepare_tpt_15_fonts_cached() -> dict[str, str]:
-    ready: dict[str, str] = {}
-    local_fonts = discover_available_fonts()
-    local_norm = {
-        re.sub(r"[^a-z0-9]+", "", k.lower()): v
-        for k, v in local_fonts.items()
-    }
-    for label, css_fam in TPT_15_FONTS:
-        fam_key = re.sub(r"[^a-z0-9]+", "", css_fam.split(":")[0].lower())
-        matched = None
-        for nk, npath in local_norm.items():
-            if fam_key and fam_key in nk and Path(npath).exists():
-                matched = npath
+def select_4_preview_pages(pages: list[PageData]) -> list[int]:
+    if len(pages) <= 4:
+        return [p.page_num for p in pages]
+    picked: list[int] = []
+    seen_topics: set[str] = set()
+    for p in pages:
+        if p.topic not in seen_topics:
+            seen_topics.add(p.topic)
+            picked.append(p.page_num)
+        if len(picked) == 4:
+            break
+    if len(picked) < 4:
+        step = max(1, len(pages) // 4)
+        for num in range(1, len(pages) + 1, step):
+            if num not in picked:
+                picked.append(num)
+            if len(picked) == 4:
                 break
-        if matched:
-            ready[label] = matched
-            continue
-        dl = _download_tpt_font_ttf(label, css_fam)
-        if dl and dl.exists():
-            ready[label] = str(dl)
-    return ready
+    return sorted(picked[:4])
 
 
-def _resolve_font_override(
-    font_choice: str,
-    custom_font_path: Path | None,
-    tpt_ready_map: dict[str, str],
-) -> Path | None:
-    if custom_font_path and Path(custom_font_path).exists():
-        return Path(custom_font_path)
-    if font_choice in tpt_ready_map and Path(tpt_ready_map[font_choice]).exists():
-        return Path(tpt_ready_map[font_choice])
-    for lbl, css_fam in TPT_15_FONTS:
-        if lbl == font_choice:
-            dl = _download_tpt_font_ttf(lbl, css_fam)
-            if dl and dl.exists():
-                return dl
-    return None
-
-
-def _save_uploaded_files(uploaded_files, subdir: str) -> list[Path]:
-    saved: list[Path] = []
-    if not uploaded_files:
-        return saved
-    target_dir = UPLOAD_TEMP_DIR / subdir
-    target_dir.mkdir(parents=True, exist_ok=True)
-    for uf in uploaded_files:
-        safe_name = re.sub(r"[^A-Za-z0-9._-]", "_", uf.name)
-        dest = target_dir / safe_name
-        dest.write_bytes(uf.getvalue())
-        saved.append(dest)
-    return saved
-
-
-def _render_pdf_to_png_bytes_list(
-    pdf_bytes: bytes,
-    zoom: float = 1.2,
-    page_indices: list[int] | None = None,
-) -> list[tuple[int, bytes]]:
-    if not fitz or not pdf_bytes:
-        return []
-    try:
-        doc = fitz.open(stream=pdf_bytes, filetype="pdf")
-    except Exception:
-        return []
-    out: list[tuple[int, bytes]] = []
-    mat = fitz.Matrix(zoom, zoom)
-    total = len(doc)
-    indices = page_indices if page_indices is not None else list(range(total))
-    for idx in indices:
-        if 0 <= idx < total:
-            pix = doc[idx].get_pixmap(matrix=mat, alpha=False)
-            out.append((idx + 1, _ensure_valid_image_bytes(pix.tobytes("png"), fallback_title=f"Page {idx + 1}")))
-    doc.close()
-    return out
-
-
-def _get_secret(key: str, default: str = "") -> str:
-    try:
-        if key in st.secrets:
-            return str(st.secrets[key])
-    except Exception:
-        pass
-    return os.environ.get(key, default)
-
-
-def _build_safe_config(**kwargs):
-    try:
-        valid_keys = set(inspect.signature(WorksheetConfig).parameters.keys())
-        filtered = {k: v for k, v in kwargs.items() if k in valid_keys}
-        cfg_obj = WorksheetConfig(**filtered)
-    except Exception:
-        cfg_obj = _FallbackConfig()
-    for k, v in kwargs.items():
-        try:
-            setattr(cfg_obj, k, v)
-        except Exception:
-            pass
-    return cfg_obj
-
-
-def _item_sig(page_kind: str, item: dict) -> str:
-    if "count" in item and page_kind in ("count_box", "match_num", "prek_spot_count", "g1_tenframe_count"):
-        return f"{page_kind}:cnt={item.get('count')}:src={item.get('src', ('', ''))[0]}"
-    if "left_n" in item and "right_n" in item:
-        return f"{page_kind}:{item.get('op_sym', item.get('kind', ''))}:{item.get('left_n')}:{item.get('right_n')}"
-    if "tokens" in item and isinstance(item["tokens"], list):
-        tok_str = " ".join(str(v) for _, v in item["tokens"] if str(v).strip())
-        return f"{page_kind}:tok={tok_str}:ans={item.get('answer', '')}"
-    if "seq" in item and isinstance(item["seq"], list):
-        seq_str = ",".join((s[0] if isinstance(s, (list, tuple)) else str(s)) for s in item["seq"])
-        return f"{page_kind}:seq={seq_str}:ans={item.get('answer', '')}"
-    compact = {
-        k: (str(v)[:60] if not isinstance(v, (dict, list)) else str(v)[:100])
-        for k, v in sorted(item.items())
-        if k != "idx"
-    }
-    return f"{page_kind}:raw={json.dumps(compact, ensure_ascii=False, sort_keys=True)}"
-
-
-def _mutate_item_non_duplicate(
-    page,
-    item: dict,
-    cfg,
-    rng: random.Random,
-    forbidden_in_page: set[str],
-    forbidden_global: set[str],
-    attempt_salt: int = 1,
-) -> tuple[dict, bool]:
+def build_tpt_listing_kit(cfg: WorksheetConfig, pages: list[PageData]) -> dict[str, str]:
     grade_tag = GRADE_LEVELS.get(cfg.grade_level, GRADE_LEVELS["Kindergarten (Ages 5-6)"])["grade_tag"]
-    max_num = 5 if grade_tag == "Pre-K" else (10 if grade_tag == "Kindergarten" else 25)
-    kind = str(getattr(page, "format_kind", "add_row"))
-    best_cand = copy.deepcopy(item)
-
-    for allow_global_dup in (False, True):
-        for _ in range(220):
-            cand = copy.deepcopy(item)
-            if "count" in cand and kind in ("count_box", "match_num", "prek_spot_count", "g1_tenframe_count"):
-                new_cnt = rng.randint(1, max_num)
-                cand["count"] = new_cnt
-                cand["answer"] = str(new_cnt)
-            elif "left_n" in cand and "right_n" in cand:
-                op = str(cand.get("op_sym", "+"))
-                if op == "-":
-                    hi = rng.randint(3, max(5, max_num))
-                    lo = rng.randint(1, max(1, hi - 1))
-                    cand["left_n"] = hi
-                    cand["right_n"] = lo
-                    cand["answer"] = str(hi - lo)
-                elif op == "+":
-                    a = rng.randint(1, max(1, max_num - 1))
-                    b = rng.randint(1, max(1, max_num - a))
-                    cand["left_n"] = a
-                    cand["right_n"] = b
-                    cand["answer"] = str(a + b)
-                else:
-                    a = rng.randint(1, max_num)
-                    b = rng.randint(1, max_num)
-                    cand["left_n"] = a
-                    cand["right_n"] = b
-                    if kind == "compare_sym":
-                        cand["answer"] = ">" if a > b else ("<" if a < b else "=")
-                    elif kind in ("pick_max", "prek_more_less"):
-                        ask_max = cand.get("ask_max", kind == "pick_max")
-                        cand["answer"] = str(max(a, b) if ask_max else min(a, b))
-                    elif kind == "pick_min":
-                        cand["answer"] = str(min(a, b))
-            elif "tokens" in cand and isinstance(cand["tokens"], list):
-                toks = list(cand["tokens"])
-                if len(toks) == 2 and toks[0][0] == "txt" and toks[1][0] == "box":
-                    m_op = re.match(r"^\s*(\d+)\s*([+-])\s*(\d+)\s*=\s*$", str(toks[0][1]))
-                    m_after = re.match(r"^\s*(\d+)\s*,\s*$", str(toks[0][1]))
-                    m_eo = re.match(r"^\s*(\d+)\s*->\s*$", str(toks[0][1]))
-                    if m_op:
-                        op_ch = m_op.group(2)
-                        if op_ch == "+":
-                            a = rng.randint(1, max(1, max_num - 1))
-                            b = rng.randint(1, max(1, max_num - a))
-                            toks[0] = ("txt", f"{a} + {b} =")
-                            cand["answer"] = str(a + b)
-                        else:
-                            hi = rng.randint(3, max(5, max_num))
-                            lo = rng.randint(1, max(1, hi - 1))
-                            toks[0] = ("txt", f"{hi} - {lo} =")
-                            cand["answer"] = str(hi - lo)
-                    elif m_after:
-                        n_after = rng.randint(1, max(2, max_num - 1))
-                        toks[0] = ("txt", f"{n_after},")
-                        cand["answer"] = str(n_after + 1)
-                    elif m_eo:
-                        n_eo = rng.randint(1, max_num)
-                        toks[0] = ("txt", f"{n_eo} ->")
-                        cand["answer"] = "EVEN" if n_eo % 2 == 0 else "ODD"
-                    else:
-                        v1 = rng.randint(1, max(4, max_num))
-                        toks[0] = ("txt", f"{v1} =")
-                        cand["answer"] = str(v1)
-                elif len(toks) == 2 and toks[0][0] == "box" and toks[1][0] == "txt":
-                    m_bef = re.match(r"^\s*,\s*(\d+)\s*$", str(toks[1][1]))
-                    if m_bef:
-                        n_bef = rng.randint(2, max(3, max_num))
-                        toks[1] = ("txt", f", {n_bef}")
-                        cand["answer"] = str(n_bef - 1)
-                    else:
-                        v2 = rng.randint(2, max(4, max_num))
-                        toks[1] = ("txt", f" = {v2}")
-                        cand["answer"] = str(v2)
-                elif len(toks) == 3 and toks[1][0] == "box":
-                    m_add_p = re.match(r"^\s*(\d+)\s*\+\s*$", str(toks[0][1]))
-                    m_eq_p = re.match(r"^\s*=\s*(\d+)\s*$", str(toks[2][1]))
-                    m_sub_p = re.match(r"^\s*(\d+)\s*-\s*$", str(toks[0][1]))
-                    if m_add_p and m_eq_p:
-                        pa = rng.randint(1, max(1, max_num - 2))
-                        pb = rng.randint(1, max(1, max_num - pa))
-                        toks[0] = ("txt", f"{pa} +")
-                        toks[2] = ("txt", f"= {pa + pb}")
-                        cand["answer"] = str(pb)
-                    elif m_sub_p and m_eq_p:
-                        hi = rng.randint(3, max(5, max_num))
-                        sub_v = rng.randint(1, max(1, hi - 1))
-                        toks[0] = ("txt", f"{hi} -")
-                        toks[2] = ("txt", f"= {hi - sub_v}")
-                        cand["answer"] = str(sub_v)
-                    else:
-                        pa = rng.randint(1, max(2, max_num))
-                        pb = rng.randint(1, max(2, max_num))
-                        toks[0] = ("txt", f"{pa} +")
-                        toks[2] = ("txt", f"= {pa + pb}")
-                        cand["answer"] = str(pb)
-                cand["tokens"] = toks
-            elif kind in ("pattern_abc", "prek_ab_copy") and "seq" in cand and "choices" in cand:
-                seq = list(cand["seq"])
-                if len(seq) >= 2:
-                    seq.reverse()
-                    cand["seq"] = seq
-                    correct = seq[0]
-                    choices = list(cand["choices"])
-                    if correct not in choices and choices:
-                        choices[0] = correct
-                    rng.shuffle(choices)
-                    c_idx = choices.index(correct)
-                    cand["choices"] = choices
-                    cand["correct_idx"] = c_idx
-                    labels = ["A", "B"] if kind == "prek_ab_copy" else ["A", "B", "C"]
-                    cand["answer"] = f"{labels[c_idx]} ({str(correct[0])[:8]})"
-
-            best_cand = cand
-            sig = _item_sig(kind, cand)
-            g_sig = f"{kind}|{sig}"
-            in_page_dup = sig in forbidden_in_page
-            in_glob_dup = (not allow_global_dup) and (g_sig in forbidden_global)
-            if not in_page_dup and not in_glob_dup:
-                return cand, True
-
-    return best_cand, True
-
-
-def _enforce_strict_dedup(
-    pages: list,
-    cfg,
-    categories_map: dict[str, list[Path]],
-    seed_val: int,
-) -> tuple[list, int]:
-    rng = random.Random(int(seed_val) + 9091)
-    changed_count = 0
-
-    for round_i in range(6):
-        seen_global: set[str] = set()
-        round_changes = 0
-
-        for p in pages:
-            seen_in_page: set[str] = set()
-            for i, it in enumerate(getattr(p, "items", [])):
-                sig = _item_sig(p.format_kind, it)
-                g_sig = f"{p.format_kind}|{sig}"
-                if sig in seen_in_page or g_sig in seen_global:
-                    fixed_it, _ = _mutate_item_non_duplicate(
-                        p,
-                        it,
-                        cfg,
-                        rng,
-                        forbidden_in_page=seen_in_page,
-                        forbidden_global=seen_global,
-                        attempt_salt=round_i + 1,
-                    )
-                    p.items[i] = fixed_it
-                    round_changes += 1
-                    changed_count += 1
-                    sig = _item_sig(p.format_kind, fixed_it)
-                    g_sig = f"{p.format_kind}|{sig}"
-                seen_in_page.add(sig)
-                seen_global.add(g_sig)
-
-            if getattr(p, "format_kind", "") == "match_num" and getattr(p, "items", []):
-                if not isinstance(p.extra, dict):
-                    p.extra = {}
-                p.extra["right_nums"] = [it.get("count", idx + 1) for idx, it in enumerate(p.items)]
-                rng.shuffle(p.extra["right_nums"])
-
-        w_now, c_now = _count_duplicate_issues(pages)
-        if w_now == 0 and c_now == 0:
-            break
-        if round_changes == 0 and round_i >= 2:
-            break
-
-    return pages, changed_count
-
-
-def _count_duplicate_issues(pages: list) -> tuple[int, int]:
-    within_page_dups = 0
-    cross_page_dups = 0
-    seen_all: set[str] = set()
+    topic_names = []
     for p in pages:
-        seen_in_page: set[str] = set()
-        for it in getattr(p, "items", []):
-            sig = _item_sig(p.format_kind, it)
-            if sig in seen_in_page:
-                within_page_dups += 1
-            else:
-                seen_in_page.add(sig)
+        clean_t = _sanitize_text(p.title).split(" — ")[0].split(" (Page")[0].split(" (")[0]
+        if clean_t not in topic_names:
+            topic_names.append(clean_t)
+    topics_bullet = "\n".join(f"• {t}" for t in topic_names[:15])
+    if len(topic_names) > 15:
+        topics_bullet += f"\n• ...and {len(topic_names) - 15} more math activities"
 
-            g_sig = f"{p.format_kind}|{sig}"
-            if g_sig in seen_all:
-                cross_page_dups += 1
-            else:
-                seen_all.add(g_sig)
-    return within_page_dups, cross_page_dups
+    title = (
+        f"{grade_tag} Math No Prep Printable Worksheets | {len(pages)} Pages {cfg.difficulty} "
+        f"(Answer Key Included)"
+    )[:100]
 
+    tags = ", ".join([
+        "no prep printable",
+        f"{grade_tag.lower()} math",
+        f"{grade_tag.lower()} worksheets",
+        "printable worksheets",
+        "morning work",
+        "math centers",
+        "homeschool math",
+        "answer key included",
+        "elementary math",
+        cfg.difficulty.lower(),
+    ])
 
-def _audit_packet_full(pages: list) -> dict:
-    seen_all: set[str] = set()
-    total_items = 0
-    unique_items = 0
-    within_page_dups = 0
-    cross_page_dups = 0
-    per_page_rows: list[dict] = []
+    description = f"""Save time with these No Prep Printable {grade_tag} Math Worksheets ({len(pages)} worksheet pages, {cfg.difficulty} level) plus a full Answer Key overlaid directly on matching worksheet pages, formatted on standard 8.5" x 11" pages!
 
-    for p in pages:
-        seen_in_page: set[str] = set()
-        p_items = getattr(p, "items", []) or []
-        p_w_dup = 0
-        p_c_dup = 0
-        for it in p_items:
-            total_items += 1
-            sig = _item_sig(p.format_kind, it)
-            if sig in seen_in_page:
-                within_page_dups += 1
-                p_w_dup += 1
-            else:
-                seen_in_page.add(sig)
+WHAT IS INCLUDED ({len(pages)} WORKSHEET PAGES + ANSWER KEY):
+{topics_bullet}
+• Matching Answer Key pages showing answers right on the worksheet layout
 
-            g_sig = f"{p.format_kind}|{sig}"
-            if g_sig in seen_all:
-                cross_page_dups += 1
-                p_c_dup += 1
-            else:
-                seen_all.add(g_sig)
-                unique_items += 1
+KEY FEATURES:
+• No prep printable — just print and go on 8.5" x 11" US Letter paper
+• Distinct activities and layouts tailored to {grade_tag} learners
+• Selectable frames and fonts with instant preview
+• Ideal for morning work, math centers, small groups, homework, and sub plans"""
 
-        per_page_rows.append({
-            "หน้า": getattr(p, "page_num", 0),
-            "หัวข้อ": getattr(p, "title", ""),
-            "รูปแบบ": getattr(p, "format_kind", ""),
-            "จำนวนข้อ": len(p_items),
-            "ซ้ำในหน้า": p_w_dup,
-            "ซ้ำข้ามหน้า": p_c_dup,
-        })
-
-    return {
-        "total_pages": len(pages),
-        "total_items": total_items,
-        "unique_items": unique_items,
-        "within_page_dups": within_page_dups,
-        "cross_page_dups": cross_page_dups,
-        "total_dups": within_page_dups + cross_page_dups,
-        "per_page": per_page_rows,
-    }
+    return {"title": title, "tags": tags, "description": description}
 
 
-def _build_standard_artifacts(
-    pages_data: list,
-    cfg,
-    effective_font_path: Path | None,
-    include_answer_key: bool,
-    categories_map: dict[str, list[Path]],
-    seed_val: int,
-    cover_plan: CoverDesignPlan,
-    listing_plan: ListingDesignPlan,
-    ai_cover_bytes: bytes | None = None,
-    headline_scale: float = 1.15,
-    subheadline_scale: float = 1.1,
-    logo_bytes: bytes | None = None,
-) -> dict:
-    full_pdf = render_pdf_from_pages(
-        pages_data,
-        cfg,
-        custom_font_path=effective_font_path,
-        include_answer_key=include_answer_key,
-    )
-    ws_only_pdf = render_pdf_from_pages(
-        pages_data,
-        cfg,
-        custom_font_path=effective_font_path,
-        include_answer_key=False,
-    )
-    preview_page_nums = select_4_preview_pages(pages_data)
-    preview_pdf = render_pdf_from_pages(
-        pages_data,
-        cfg,
-        custom_font_path=effective_font_path,
-        page_subset=preview_page_nums,
-        include_answer_key=False,
-    )
-    cover_first_3 = _render_pdf_to_png_bytes_list(ws_only_pdf, zoom=1.2, page_indices=[0, 1, 2])
-    if ai_cover_bytes:
-        cover_png = _ensure_valid_image_bytes(
-            ai_cover_bytes,
-            font_path=effective_font_path,
-            logo_bytes=logo_bytes,
+def build_zip_bundle(
+    full_pdf: bytes,
+    preview_pdf: bytes,
+    cover_png: bytes,
+    preview_pngs: list[tuple[int, bytes]],
+    listing_kit: dict[str, str],
+    seed: int,
+) -> bytes:
+    zbuf = io.BytesIO()
+    with zipfile.ZipFile(zbuf, "w", zipfile.ZIP_DEFLATED, compresslevel=4) as zf:
+        zf.writestr(f"no_prep_printable_math_worksheet_8.5x11_seed_{seed}.pdf", full_pdf)
+        zf.writestr(f"tpt_4_page_preview_seed_{seed}.pdf", preview_pdf)
+        zf.writestr("cover_1x1_square_no_prep_printable.png", cover_png)
+        for p_num, png_b in preview_pngs:
+            zf.writestr(f"tpt_preview_page_{p_num}.png", png_b)
+        zf.writestr(
+            "tpt_listing_details.txt",
+            f"TITLE:\n{listing_kit['title']}\n\nTAGS:\n{listing_kit['tags']}\n\nDESCRIPTION:\n{listing_kit['description']}\n",
         )
-    else:
-        raw_cover = _render_bold_tpt_cover_png(
-            cover_plan=cover_plan,
-            preview_pngs=cover_first_3,
-            font_path=effective_font_path,
-            total_pages_count=len(pages_data),
-            headline_scale=headline_scale,
-            subheadline_scale=subheadline_scale,
-            size_px=1200,
-            logo_bytes=logo_bytes,
-        )
-        cover_png = _ensure_valid_image_bytes(
-            raw_cover,
-            fallback_title=getattr(cover_plan, "headline", "KINDERGARTEN MATH"),
-            fallback_sub=getattr(cover_plan, "subheadline", "US Curriculum • Medium"),
-            font_path=effective_font_path,
-            logo_bytes=logo_bytes,
-        )
-
-    preview_pngs: list[tuple[int, bytes]] = []
-    if fitz and ws_only_pdf:
-        try:
-            doc_full = fitz.open(stream=ws_only_pdf, filetype="pdf")
-            for p_num in preview_page_nums:
-                if 1 <= p_num <= len(doc_full):
-                    pix = doc_full[p_num - 1].get_pixmap(matrix=fitz.Matrix(1.3, 1.3), alpha=False)
-                    preview_pngs.append((p_num, _ensure_valid_image_bytes(pix.tobytes("png"), fallback_title=f"Page {p_num}")))
-            doc_full.close()
-        except Exception:
-            preview_pngs = []
-
-    listing_dict = {
-        "title": getattr(listing_plan, "title", ""),
-        "tags": getattr(listing_plan, "tags", ""),
-        "description": getattr(listing_plan, "description", ""),
-    }
-    zip_bytes = build_zip_bundle(full_pdf, preview_pdf, cover_png, preview_pngs, listing_dict, int(seed_val))
-    return {
-        "full_pdf": full_pdf,
-        "preview_pdf": preview_pdf,
-        "preview_page_nums": preview_page_nums,
-        "cover_png": cover_png,
-        "preview_pngs": preview_pngs,
-        "listing_kit": listing_dict,
-        "zip_bytes": zip_bytes,
-    }
-
-
-persisted_init = _load_persisted_state()
-secret_gemini_key = _get_secret("GEMINI_API_KEY", "").strip()
-saved_gemini_key = str(persisted_init.get("gemini_api_key") or "").strip()
-saved_gemini_model = str(persisted_init.get("gemini_model") or LATEST_GEMINI_MODEL).strip()
-if "2.5" in saved_gemini_model:
-    saved_gemini_model = LATEST_GEMINI_MODEL
-saved_gemini_ok = bool(persisted_init.get("gemini_connected") and (saved_gemini_key or secret_gemini_key))
-
-if "std_seed_val" not in st.session_state:
-    st.session_state["std_seed_val"] = _generate_fresh_seed()
-if "auto_run_counter" not in st.session_state:
-    st.session_state["auto_run_counter"] = 1
-if "topic_variant_offsets" not in st.session_state:
-    st.session_state["topic_variant_offsets"] = {}
-if "active_font_choice" not in st.session_state:
-    saved_font = str(persisted_init.get("active_font_choice") or TPT_15_FONTS[0][0])
-    st.session_state["active_font_choice"] = saved_font
-if "active_frame_choice" not in st.session_state:
-    saved_frame = str(persisted_init.get("active_frame_choice") or list(FRAME_OPTIONS.keys())[0])
-    st.session_state["active_frame_choice"] = saved_frame if saved_frame in FRAME_OPTIONS else list(FRAME_OPTIONS.keys())[0]
-if "gemini_conn_state" not in st.session_state:
-    initial_key = saved_gemini_key or secret_gemini_key
-    st.session_state["gemini_conn_state"] = {
-        "connected": saved_gemini_ok,
-        "api_key": initial_key,
-        "model": saved_gemini_model,
-        "message": (
-            f"เชื่อมต่อ {saved_gemini_model} สำเร็จแล้ว (จำค่าไว้ข้ามเซสชัน)"
-            if saved_gemini_ok
-            else "ยังไม่เชื่อมต่อ Gemini API"
-        ),
-    }
-if "ai_cover_png_bytes" not in st.session_state:
-    st.session_state["ai_cover_png_bytes"] = None
-if "ai_cover_msg" not in st.session_state:
-    st.session_state["ai_cover_msg"] = ""
-if "cover_headline_scale" not in st.session_state:
-    st.session_state["cover_headline_scale"] = 1.15
-if "cover_subheadline_scale" not in st.session_state:
-    st.session_state["cover_subheadline_scale"] = 1.1
-if "dedup_status_msg" not in st.session_state:
-    st.session_state["dedup_status_msg"] = ""
-if "idea_mix_msg" not in st.session_state:
-    st.session_state["idea_mix_msg"] = ""
-if "gemini_pack_msg" not in st.session_state:
-    st.session_state["gemini_pack_msg"] = ""
-if "cat_manage_msg" not in st.session_state:
-    st.session_state["cat_manage_msg"] = ""
-if "logo_manage_msg" not in st.session_state:
-    st.session_state["logo_manage_msg"] = ""
-
-active_logo_bytes = _load_persistent_logo_bytes()
-
-st.markdown("## 🐾 Happy Paws Learning — Worksheet Studio")
-st.caption(
-    '8.5" x 11" US Letter • เปิดหน้าหรือเปลี่ยนเรื่อง/ตั้งค่าเมื่อไร โจทย์และภาพสุ่มเปลี่ยนใหม่เสมอไม่ซ้ำของเก่า • '
-    "หน้าปกแสดงใบงานใหญ่ 3 ภาพเรียงไม่ทับกัน + Happy Paws Learning ซ้ายและโลโก้มุมล่างขวา"
-)
-
-initial_key_input = st.session_state["gemini_conn_state"]["api_key"] or secret_gemini_key
-
-with st.sidebar:
-    st.header("1. เชื่อมต่อ Gemini API (จำถาวรข้ามการเข้าออกเว็บ)")
-    user_gemini_key = st.text_input(
-        "GEMINI_API_KEY",
-        value=initial_key_input,
-        type="password",
-        key="gemini_key_input",
-    )
-    active_gemini_key = (user_gemini_key or secret_gemini_key).strip()
-    conn_state = st.session_state["gemini_conn_state"]
-
-    if active_gemini_key and (not conn_state["connected"] or conn_state["api_key"] != active_gemini_key):
-        ok, mdl, msg = test_and_cache_gemini_connection(active_gemini_key)
-        st.session_state["gemini_conn_state"] = {
-            "connected": ok,
-            "api_key": active_gemini_key,
-            "model": mdl,
-            "message": msg,
-        }
-        conn_state = st.session_state["gemini_conn_state"]
-        if ok:
-            _save_persisted_state({
-                "gemini_api_key": active_gemini_key,
-                "gemini_model": mdl,
-                "gemini_connected": True,
-            })
-
-    c_conn1, c_conn2 = st.columns([2, 1])
-    with c_conn1:
-        if conn_state["connected"]:
-            st.success(f"✅ {conn_state['model']}")
-        else:
-            st.caption(conn_state["message"])
-    with c_conn2:
-        if st.button("รีเช็ก", key="recheck_gemini_btn"):
-            ok, mdl, msg = test_and_cache_gemini_connection(active_gemini_key)
-            st.session_state["gemini_conn_state"] = {
-                "connected": ok,
-                "api_key": active_gemini_key,
-                "model": mdl,
-                "message": msg,
-            }
-            if ok:
-                _save_persisted_state({
-                    "gemini_api_key": active_gemini_key,
-                    "gemini_model": mdl,
-                    "gemini_connected": True,
-                })
-            st.rerun()
-
-    st.divider()
-    st.header("2. เพิ่มหมวดหมู่ก่อน & อัปโหลดภาพ (บันทึกถาวร)")
-
-    persisted_cats_meta = _load_persistent_categories_meta()
-    new_cat_name = st.text_input(
-        "พิมพ์ชื่อหมวดหมู่ใหม่ก่อน",
-        value="",
-        placeholder="เช่น Animals, Fruits, Dinosaurs",
-        key="new_cat_name_input",
-    )
-    if st.button("➕ เพิ่มหมวดหมู่และบันทึกถาวร", key="add_cat_btn", use_container_width=True):
-        ok_cat, msg_cat = _create_persistent_category(new_cat_name)
-        st.session_state["cat_manage_msg"] = msg_cat
-        if ok_cat and new_cat_name.strip():
-            st.session_state["selected_upload_cat"] = new_cat_name.strip()
-        st.rerun()
-
-    if st.session_state["cat_manage_msg"]:
-        st.caption(st.session_state["cat_manage_msg"])
-
-    cat_names_list = list(persisted_cats_meta.keys())
-    if not cat_names_list:
-        _create_persistent_category("General Uploaded")
-        persisted_cats_meta = _load_persistent_categories_meta()
-        cat_names_list = list(persisted_cats_meta.keys())
-
-    if st.session_state.get("selected_upload_cat") not in cat_names_list:
-        st.session_state["selected_upload_cat"] = cat_names_list[0]
-
-    target_upload_cat = st.selectbox(
-        "เลือกหมวดหมู่ที่ต้องการอัปโหลดรูปเข้า",
-        cat_names_list,
-        key="selected_upload_cat",
-    )
-
-    uploaded_imgs = st.file_uploader(
-        f"อัปโหลดรูปภาพลงหมวด '{target_upload_cat}' (บันทึกถาวร)",
-        type=["png", "jpg", "jpeg", "webp"],
-        accept_multiple_files=True,
-        key=f"uploader_for_{target_upload_cat}",
-    )
-    if uploaded_imgs:
-        saved_cnt = _save_files_to_persistent_category(uploaded_imgs, target_upload_cat)
-        if saved_cnt > 0:
-            st.session_state["cat_manage_msg"] = f"บันทึกรูปภาพ {saved_cnt} ไฟล์ลงหมวด '{target_upload_cat}' แบบถาวรแล้ว"
-            st.session_state["std_seed_val"] = _generate_fresh_seed()
-            st.session_state["auto_run_counter"] += 1
-            st.session_state.pop("std_art_cache_key", None)
-            st.rerun()
-
-    uploaded_fonts = st.file_uploader(
-        "อัปโหลดฟอนต์เพิ่มเติม (.ttf)",
-        type=["ttf"],
-        accept_multiple_files=True,
-    )
-
-    saved_user_fonts = _save_uploaded_files(uploaded_fonts, "custom_fonts")
-    custom_font_path: Path | None = saved_user_fonts[0] if saved_user_fonts else None
-
-    extra_cat_dirs: dict[str, Path] = {cname: Path(dpath) for cname, dpath in persisted_cats_meta.items()}
-    categories_map = scan_categorized_images(extra_category_dirs=extra_cat_dirs or None)
-    all_cats = list(categories_map.keys())
-    selected_categories = st.multiselect(
-        "หมวดรูปภาพโจทย์ (ปล่อยว่าง = ใช้ทุกหมวด)",
-        all_cats,
-        default=all_cats,
-    )
-
-    st.divider()
-    st.header("3. ตั้งค่าชุดใบงาน (US Curriculum) & กรอบ")
-    grade_level = st.selectbox("ระดับชั้น (US Grade Level)", list(GRADE_LEVELS.keys()), index=1)
-    subject = st.selectbox("วิชา (Subject)", ["Math"], index=0)
-    grade_topic_map = get_topics_for_grade(grade_level)
-
-    topic_mode_ui = st.radio(
-        "โหมดเลือกหัวข้อ",
-        [
-            "ใช้ทุกหัวข้อในระดับชั้น (All 30)",
-            "เลือกผสมหลายหัวข้อ (Mix Topics)",
-            "เลือกหัวข้อเดียว (Single Topic)",
-            "✏️ พิมพ์หัวข้อเอง (Custom Topic)",
-        ],
-        index=0,
-    )
-    custom_topic_text = st.text_input(
-        "พิมพ์หัวข้อที่ต้องการ (เมื่อเลือก Custom Topic)",
-        value="",
-        placeholder="เช่น Missing Numbers 1-20, Subtraction Within 10, Skip Counting by 5s",
-        key="custom_topic_input_box",
-    )
-
-    all_t_keys = list(grade_topic_map.keys())
-    if topic_mode_ui == "✏️ พิมพ์หัวข้อเอง (Custom Topic)" and custom_topic_text.strip():
-        topic_choice = "CUSTOM_TOPIC"
-        selected_topics = ["CUSTOM_TOPIC"]
-    elif topic_mode_ui == "เลือกหัวข้อเดียว (Single Topic)":
-        topic_choice = "SINGLE_TOPIC"
-        single_t = st.selectbox("เลือกหัวข้อ", all_t_keys, format_func=lambda k: grade_topic_map[k][0])
-        selected_topics = [single_t]
-    elif topic_mode_ui == "เลือกผสมหลายหัวข้อ (Mix Topics)":
-        topic_choice = "MIX_TOPICS"
-        selected_topics = st.multiselect(
-            "เลือกหัวข้อที่ต้องการผสม",
-            all_t_keys,
-            default=all_t_keys[:6],
-            format_func=lambda k: grade_topic_map[k][0],
-        )
-        if not selected_topics:
-            selected_topics = all_t_keys
-    else:
-        topic_choice = "ALL_IN_GRADE"
-        selected_topics = all_t_keys
-
-    if "frame_dropdown_main" not in st.session_state:
-        st.session_state["frame_dropdown_main"] = st.session_state["active_frame_choice"]
-
-    frame_style = st.selectbox(
-        "สไตล์กรอบ (Frame Style — แสดงผลทันที)",
-        list(FRAME_OPTIONS.keys()),
-        key="frame_dropdown_main",
-    )
-    if frame_style != st.session_state["active_frame_choice"]:
-        st.session_state["active_frame_choice"] = frame_style
-        _save_persisted_state({"active_frame_choice": frame_style})
-        st.session_state.pop("std_art_cache_key", None)
-
-    difficulty = st.selectbox("ระดับความยาก (Difficulty)", list(DIFFICULTY_PROFILES.keys()), index=1)
-    total_pages = st.slider("จำนวนหน้าใบงาน (สูงสุด 100 หน้า)", min_value=1, max_value=100, value=25)
-
-    selection_signature = (
-        grade_level,
-        difficulty,
-        topic_choice,
-        custom_topic_text.strip(),
-        tuple(selected_topics),
-        tuple(selected_categories),
-        int(total_pages),
-    )
-    if st.session_state.get("last_selection_signature") != selection_signature:
-        st.session_state["last_selection_signature"] = selection_signature
-        st.session_state["std_seed_val"] = _generate_fresh_seed()
-        st.session_state["auto_run_counter"] += 1
-        st.session_state["idea_mix_msg"] = ""
-
-    active_cycle_key = _topic_cycle_key(grade_level, topic_choice, custom_topic_text, selected_topics)
-    active_variant_offset = _get_variant_offset(active_cycle_key)
-    seed = int(st.session_state["std_seed_val"])
-    st.caption(
-        f"🎲 รหัสชุดโจทย์ปัจจุบัน: `{seed}` • รอบรูปแบบเรื่องนี้: `#{active_variant_offset + 1}` "
-        "(เปลี่ยนใหม่ทุกครั้งที่เปิดหน้าหรือเลือกเรื่อง/ตั้งค่าใหม่)"
-    )
-
-    topic_order_mode = st.selectbox("การเรียงลำดับหน้า", ["Varied Every Page", "Grouped by Topic"], index=0)
-    include_answer_key = st.checkbox("รวมหน้าเฉลย (Answer Key Overlay)", value=True)
-
-
-tpt_15_map = _prepare_tpt_15_fonts_cached()
-other_fonts_map = discover_available_fonts(extra_font_path=custom_font_path)
-combined_font_names: list[str] = []
-for lbl, _ in TPT_15_FONTS:
-    if lbl not in combined_font_names:
-        combined_font_names.append(lbl)
-for k in other_fonts_map.keys():
-    if k not in combined_font_names:
-        combined_font_names.append(k)
-if "Auto (Default)" not in combined_font_names:
-    combined_font_names.append("Auto (Default)")
-
-current_font_choice = st.session_state["active_font_choice"]
-if current_font_choice not in combined_font_names:
-    current_font_choice = combined_font_names[0]
-    st.session_state["active_font_choice"] = current_font_choice
-
-effective_font_path = _resolve_font_override(current_font_choice, custom_font_path, tpt_15_map)
-
-cfg = _build_safe_config(
-    grade_level=grade_level,
-    subject=subject,
-    topic_choice=topic_choice,
-    custom_topic=custom_topic_text.strip(),
-    difficulty=difficulty,
-    selected_topics=selected_topics,
-    selected_categories=selected_categories,
-    total_pages=total_pages,
-    seed=int(seed),
-    variant_offset=int(active_variant_offset),
-    topic_order_mode=topic_order_mode,
-    include_answer_key=include_answer_key,
-    frame_style=frame_style,
-    font_choice=current_font_choice,
-)
-
-cfg_key = (
-    cfg.grade_level,
-    cfg.difficulty,
-    cfg.topic_choice,
-    cfg.custom_topic,
-    tuple(cfg.selected_topics),
-    tuple(cfg.selected_categories),
-    cfg.total_pages,
-    cfg.seed,
-    int(getattr(cfg, "variant_offset", 0) or 0),
-    cfg.topic_order_mode,
-    st.session_state["auto_run_counter"],
-)
-
-if "std_pages_data" not in st.session_state or st.session_state.get("std_last_cfg_key") != cfg_key:
-    fresh_pages = generate_packet_data(cfg, categories_map)
-    fresh_pages, _ = _enforce_strict_dedup(fresh_pages, cfg, categories_map, seed_val=int(seed))
-    st.session_state["std_pages_data"] = fresh_pages
-    st.session_state["std_last_cfg_key"] = cfg_key
-    st.session_state["dedup_status_msg"] = ""
-    st.session_state.pop("std_art_cache_key", None)
-
-pages_data = st.session_state["std_pages_data"]
-
-grade_short = GRADE_LEVELS.get(cfg.grade_level, {}).get("grade_tag", cfg.grade_level)
-fallback_listing_raw = build_tpt_listing_kit(cfg, pages_data)
-
-if "cover_plan" not in st.session_state or st.session_state.get("cover_plan_grade") != grade_short:
-    st.session_state["cover_plan"] = CoverDesignPlan(
-        headline=f"{grade_short.upper()} MATH",
-        subheadline=f"US Curriculum • {cfg.difficulty}",
-        badge_text="NO PREP PRINTABLE",
-        story_caption=f"NO PREP PRINTABLE • {len(pages_data)} PAGES",
-        source="Standard Local Design",
-    )
-    st.session_state["cover_plan_grade"] = grade_short
-
-if "listing_plan" not in st.session_state or st.session_state.get("listing_plan_key") != (grade_short, cfg.difficulty, len(pages_data)):
-    st.session_state["listing_plan"] = ListingDesignPlan(
-        title=fallback_listing_raw["title"],
-        tags=fallback_listing_raw["tags"],
-        description=fallback_listing_raw["description"],
-        source="Standard Local Design",
-    )
-    st.session_state["listing_plan_key"] = (grade_short, cfg.difficulty, len(pages_data))
-
-cover_plan: CoverDesignPlan = st.session_state["cover_plan"]
-listing_plan: ListingDesignPlan = st.session_state["listing_plan"]
-
-
-def _force_mutate_duplicates_and_refresh(current_pages: list) -> tuple[list, int, str]:
-    pgs = copy.deepcopy(current_pages)
-    rng = random.SystemRandom()
-    changed = 0
-
-    for round_i in range(8):
-        seen_global: set[str] = set()
-        round_changes = 0
-        for p in pgs:
-            seen_in_page: set[str] = set()
-            for idx, it in enumerate(getattr(p, "items", [])):
-                sig = _item_sig(p.format_kind, it)
-                g_sig = f"{p.format_kind}|{sig}"
-                if sig in seen_in_page or g_sig in seen_global:
-                    mutated, _ = _mutate_item_non_duplicate(
-                        p,
-                        it,
-                        cfg,
-                        rng,
-                        forbidden_in_page=seen_in_page,
-                        forbidden_global=seen_global,
-                        attempt_salt=round_i * 100 + idx + 1,
-                    )
-                    p.items[idx] = mutated
-                    round_changes += 1
-                    changed += 1
-                    sig = _item_sig(p.format_kind, mutated)
-                    g_sig = f"{p.format_kind}|{sig}"
-                seen_in_page.add(sig)
-                seen_global.add(g_sig)
-
-            if getattr(p, "format_kind", "") == "match_num" and getattr(p, "items", []):
-                if not isinstance(p.extra, dict):
-                    p.extra = {}
-                p.extra["right_nums"] = [it.get("count", k + 1) for k, it in enumerate(p.items)]
-                rng.shuffle(p.extra["right_nums"])
-
-        w_chk, c_chk = _count_duplicate_issues(pgs)
-        if w_chk == 0 and c_chk == 0:
-            break
-        if round_changes == 0 and round_i >= 2:
-            break
-
-    pgs = _randomize_images_across_pages(pgs, categories_map, selected_categories, rng.randint(1, 9999999))
-    w_after, c_after = _count_duplicate_issues(pgs)
-    msg = f"แก้ไขโจทย์ซ้ำและสุ่มภาพ/ตัวเลขใหม่แล้ว ({changed} ข้อ) — ซ้ำในหน้าเดียวกัน: {w_after} จุด, ซ้ำข้ามหน้า: {c_after} จุด"
-    return pgs, changed, msg
-
-
-def _run_one_click_dedup():
-    new_pgs, _, msg = _force_mutate_duplicates_and_refresh(st.session_state["std_pages_data"])
-    st.session_state["std_pages_data"] = new_pgs
-    st.session_state.pop("std_art_cache_key", None)
-    st.session_state["dedup_status_msg"] = msg
-
-
-col_a1, col_a2, col_a3, col_a4 = st.columns([1.05, 1.15, 1.05, 1.95])
-with col_a1:
-    if st.button("🎲 สร้างชุดโจทย์ใหม่ทั้งหมด", use_container_width=True):
-        next_seed = _generate_fresh_seed()
-        next_offset = _advance_variant_offset(active_cycle_key, step=1)
-        st.session_state["std_seed_val"] = next_seed
-        st.session_state["auto_run_counter"] += 1
-        cfg.seed = next_seed
-        cfg.variant_offset = next_offset
-        new_cfg_key = (
-            cfg.grade_level,
-            cfg.difficulty,
-            cfg.topic_choice,
-            cfg.custom_topic,
-            tuple(cfg.selected_topics),
-            tuple(cfg.selected_categories),
-            cfg.total_pages,
-            cfg.seed,
-            next_offset,
-            cfg.topic_order_mode,
-            st.session_state["auto_run_counter"],
-        )
-        fresh = generate_packet_data(cfg, categories_map)
-        fresh, _ = _enforce_strict_dedup(fresh, cfg, categories_map, seed_val=next_seed + next_offset * 17)
-        st.session_state["std_pages_data"] = fresh
-        st.session_state["std_last_cfg_key"] = new_cfg_key
-        st.session_state["dedup_status_msg"] = ""
-        st.session_state["idea_mix_msg"] = ""
-        st.session_state.pop("std_art_cache_key", None)
-        st.rerun()
-
-with col_a2:
-    if st.button("✨ Idea Mix / Surprise Mode", type="primary", use_container_width=True):
-        sys_rng = random.SystemRandom()
-        grade_keys_now = list(get_topics_for_grade(cfg.grade_level).keys())
-        mix_count = sys_rng.randint(min(2, len(grade_keys_now)), len(grade_keys_now))
-        mixed_topics = sys_rng.sample(grade_keys_now, mix_count)
-        sys_rng.shuffle(mixed_topics)
-        next_seed = _generate_fresh_seed()
-        mix_cycle_key = _topic_cycle_key(cfg.grade_level, "MIX_TOPICS", cfg.custom_topic, mixed_topics)
-        next_offset = _advance_variant_offset(mix_cycle_key, step=1)
-
-        st.session_state["std_seed_val"] = next_seed
-        st.session_state["auto_run_counter"] += 1
-        cfg.seed = next_seed
-        cfg.variant_offset = next_offset
-        cfg.topic_choice = "MIX_TOPICS"
-        cfg.selected_topics = mixed_topics
-        cfg.topic_order_mode = "Varied Every Page"
-
-        mix_cfg_key = (
-            cfg.grade_level,
-            cfg.difficulty,
-            cfg.topic_choice,
-            cfg.custom_topic,
-            tuple(cfg.selected_topics),
-            tuple(cfg.selected_categories),
-            cfg.total_pages,
-            cfg.seed,
-            next_offset,
-            cfg.topic_order_mode,
-            st.session_state["auto_run_counter"],
-        )
-        fresh_mix = generate_packet_data(cfg, categories_map)
-        fresh_mix, _ = _enforce_strict_dedup(fresh_mix, cfg, categories_map, seed_val=next_seed + next_offset * 17)
-        st.session_state["std_pages_data"] = fresh_mix
-        st.session_state["std_last_cfg_key"] = mix_cfg_key
-        st.session_state["dedup_status_msg"] = ""
-        st.session_state["idea_mix_msg"] = (
-            f"โหมด Idea Mix / Surprise Mode: สุ่มผสม {len(mixed_topics)} รูปแบบโจทย์ในระดับ {grade_short} "
-            f"(รอบที่ #{next_offset + 1} • Seed {next_seed}) เรียบร้อยแล้ว"
-        )
-        st.session_state.pop("std_art_cache_key", None)
-        st.rerun()
-
-with col_a3:
-    if st.button("🖼️ เปลี่ยนภาพโจทย์ทั้งชุด", use_container_width=True):
-        st.session_state["std_pages_data"] = [
-            rebind_page_to_categories(p, categories_map, selected_categories, seed_salt=random.SystemRandom().randint(10, 9999999))
-            for p in pages_data
-        ]
-        st.session_state.pop("std_art_cache_key", None)
-        st.rerun()
-
-with col_a4:
-    with st.expander("✏️ แก้ไขหน้าใบงาน / กรอบ / โจทย์ แบบเรียลไทม์ & ให้ Gemini คิดโจทย์อิสระ"):
-        p_target = st.number_input("เลือกหน้าใบงาน", min_value=1, max_value=max(1, len(pages_data)), value=1, key="rt_page_num")
-        current_pg = pages_data[int(p_target) - 1] if pages_data else None
-        st.caption(
-            f"หน้า {int(p_target)} ปัจจุบัน: **{getattr(current_pg, 'title', '-')}** | "
-            f"กรอบ: `{cfg.frame_style}` | ฟอนต์: `{cfg.font_choice}`"
-        )
-
-        st.markdown("**ให้ Gemini คิดชื่อเรื่องและชุดโจทย์บวก-ลบตามแนว US Math อย่างอิสระ**")
-        ai_math_prompt = st.text_input(
-            "บอกแนวโจทย์หรือธีมที่อยากให้ Gemini คิด (เว้นว่างได้)",
-            value="",
-            key="ai_free_math_prompt",
-        )
-        if st.button("✨ ให้ Gemini คิดหัวข้อและโจทย์หน้านี้ใหม่", key="ai_free_math_btn"):
-            conn_now = st.session_state.get("gemini_conn_state", {})
-            ai_pack = generate_creative_math_pack_with_gemini(
-                grade_level=cfg.grade_level,
-                difficulty=cfg.difficulty,
-                api_key=conn_now.get("api_key") or active_gemini_key,
-                model_name=conn_now.get("model") or LATEST_GEMINI_MODEL,
-                theme_prompt=ai_math_prompt,
-                num_problems=10,
-            )
-            if ai_pack and current_pg:
-                updated_list = copy.deepcopy(pages_data)
-                target_p = updated_list[int(p_target) - 1]
-                target_p.format_kind = "add_row"
-                target_p.title = ai_pack["title"]
-                target_p.instruction = ai_pack["instruction"]
-                pool_fn = _wg("get_pool_for_categories")
-                pick_fn = _wg("pick_unique_sources")
-                if callable(pool_fn) and callable(pick_fn):
-                    pool_now = pool_fn(categories_map, cfg.selected_categories)
-                    srcs_now = pick_fn(len(ai_pack["problems"]), random.SystemRandom(), pool_now)
-                else:
-                    srcs_now = [("cat", None)] * len(ai_pack["problems"])
-                new_items = []
-                for idx_p, pr in enumerate(ai_pack["problems"], start=1):
-                    new_items.append({
-                        "idx": idx_p,
-                        "src": srcs_now[idx_p - 1],
-                        "op_sym": pr["op"],
-                        "left_n": pr["a"],
-                        "right_n": pr["b"],
-                        "answer": pr["answer"],
-                    })
-                target_p.items = new_items
-                st.session_state["std_pages_data"] = updated_list
-                st.session_state.pop("std_art_cache_key", None)
-                st.session_state["gemini_pack_msg"] = f"Gemini คิดหัวข้อ '{ai_pack['title']}' และโจทย์ {len(new_items)} ข้อให้หน้า {int(p_target)} แล้ว"
-                st.rerun()
-            else:
-                st.warning("ยังไม่ได้เชื่อมต่อ Gemini API หรือโมเดลไม่ส่ง JSON กลับมา กรุณาตรวจสอบ GEMINI_API_KEY ในแถบด้านซ้าย")
-
-        st.divider()
-        i_target = st.number_input("ข้อที่", min_value=1, max_value=20, value=1, key="rt_item_num")
-        act_choice = st.selectbox(
-            "เลือกรายการที่ต้องการแก้",
-            [
-                "เปลี่ยนหัวข้อหน้านี้ (Title)",
-                "เปลี่ยนคำสั่งหน้านี้ (Instruction)",
-                "แก้ตัวเลขข้อนี้ (Update Numbers)",
-                "สุ่มรูปภาพข้อนี้ใหม่ (Change Picture)",
-                "สุ่มหน้านี้ใหม่ทั้งหมด (Regenerate Page)",
-            ],
-            key="rt_action",
-        )
-        default_txt = (
-            getattr(current_pg, "title", "")
-            if "หัวข้อ" in act_choice
-            else getattr(current_pg, "instruction", "")
-        )
-        txt_in = st.text_input("ข้อความหัวข้อหรือคำสั่งใหม่", value=default_txt, key="rt_txt")
-        n1_in = st.number_input("ตัวเลข A / จำนวน", min_value=1, max_value=30, value=5, key="rt_n1")
-        n2_in = st.number_input("ตัวเลข B / ตัวลบ", min_value=1, max_value=30, value=2, key="rt_n2")
-        if st.button("ใช้การแก้ไขทันที", key="rt_apply_btn"):
-            patched, msg = apply_real_patch_to_pages(
-                pages_data,
-                int(p_target),
-                int(i_target),
-                act_choice,
-                txt_in,
-                int(n1_in),
-                int(n2_in),
-                cfg,
-                categories_map,
-            )
-            st.session_state["std_pages_data"] = patched
-            st.session_state.pop("std_art_cache_key", None)
-            st.success(msg)
-            st.rerun()
-
-
-if st.session_state["idea_mix_msg"]:
-    st.info(f"✨ {st.session_state['idea_mix_msg']}")
-
-if st.session_state["gemini_pack_msg"]:
-    st.success(f"🤖 {st.session_state['gemini_pack_msg']}")
-
-if st.session_state["dedup_status_msg"]:
-    st.success(f"✨ {st.session_state['dedup_status_msg']}")
-
-if st.session_state["ai_cover_msg"]:
-    st.info(f"🎨 {st.session_state['ai_cover_msg']}")
-
-audit_summary = _audit_packet_full(pages_data)
-within_dups = audit_summary["within_page_dups"]
-cross_dups = audit_summary["cross_page_dups"]
-qa_report = verify_worksheet_packet(pages_data)
-
-m_col1, m_col2, m_col3, m_col4 = st.columns(4)
-m_col1.metric("📄 จำนวนหน้าใบงาน", f"{audit_summary['total_pages']} หน้า")
-m_col2.metric("📝 โจทย์ทั้งหมดในชุด", f"{audit_summary['total_items']} ข้อ")
-m_col3.metric("✅ โจทย์ไม่ซ้ำกัน", f"{audit_summary['unique_items']} ข้อ")
-m_col4.metric("🛡️ โจทย์ซ้ำทั้งชุด", f"{audit_summary['total_dups']} ข้อ")
-
-q_col1, q_col2 = st.columns([3.0, 1.4])
-with q_col1:
-    if qa_report.passed and within_dups == 0 and cross_dups == 0:
-        st.success(
-            f"✅ **Duplicate Audit ผ่าน 100%:** ชุดนี้มีทั้งหมด **{audit_summary['total_items']} ข้อ** "
-            f"({audit_summary['total_pages']} หน้า) และ **ซ้ำ 0 ข้อ** ทั้งในหน้าเดียวกันและข้ามหน้า พร้อมดาวน์โหลดไปลงขาย"
-        )
-    else:
-        st.info(
-            f"🔍 **Duplicate Audit:** {audit_summary['total_pages']} หน้า ({audit_summary['total_items']} ข้อ) "
-            f"— ซ้ำในหน้าเดียวกัน {within_dups} จุด / ซ้ำข้ามหน้า {cross_dups} จุด"
-        )
-with q_col2:
-    if st.button(
-        "⚡ คลิกเดียวแก้โจทย์ซ้ำให้เปลี่ยนจริง",
-        type="primary",
-        use_container_width=True,
-        key="banner_dedup_btn",
-    ):
-        _run_one_click_dedup()
-        st.rerun()
-
-with st.expander("📊 ดูรายละเอียด Duplicate Audit รายหน้า"):
-    st.dataframe(audit_summary["per_page"], use_container_width=True, hide_index=True)
-
-
-art_cache_key = (
-    cfg_key,
-    cfg.frame_style,
-    cfg.font_choice,
-    str(effective_font_path),
-    cfg.include_answer_key,
-    len(pages_data),
-    tuple((p.title, p.instruction, p.layout_id, p.accent_hex, len(p.items)) for p in pages_data),
-    getattr(cover_plan, "headline", ""),
-    getattr(cover_plan, "subheadline", ""),
-    getattr(cover_plan, "badge_text", ""),
-    getattr(cover_plan, "story_caption", ""),
-    getattr(cover_plan, "bg_top_rgb", None),
-    getattr(cover_plan, "bg_bot_rgb", None),
-    getattr(cover_plan, "accent_rgb", None),
-    float(st.session_state["cover_headline_scale"]),
-    float(st.session_state["cover_subheadline_scale"]),
-    bool(st.session_state.get("ai_cover_png_bytes")),
-    len(st.session_state.get("ai_cover_png_bytes") or b""),
-    len(active_logo_bytes or b""),
-    getattr(listing_plan, "title", ""),
-    getattr(listing_plan, "tags", ""),
-    getattr(listing_plan, "description", ""),
-)
-
-if st.session_state.get("std_art_cache_key") != art_cache_key:
-    st.session_state["std_artifacts"] = _build_standard_artifacts(
-        pages_data=pages_data,
-        cfg=cfg,
-        effective_font_path=effective_font_path,
-        include_answer_key=include_answer_key,
-        categories_map=categories_map,
-        seed_val=int(seed),
-        cover_plan=cover_plan,
-        listing_plan=listing_plan,
-        ai_cover_bytes=st.session_state.get("ai_cover_png_bytes"),
-        headline_scale=float(st.session_state["cover_headline_scale"]),
-        subheadline_scale=float(st.session_state["cover_subheadline_scale"]),
-        logo_bytes=active_logo_bytes,
-    )
-    st.session_state["std_art_cache_key"] = art_cache_key
-
-art = st.session_state["std_artifacts"]
-full_pdf = art["full_pdf"]
-preview_pdf = art["preview_pdf"]
-cover_png = _ensure_valid_image_bytes(
-    art.get("cover_png"),
-    fallback_title=getattr(cover_plan, "headline", "KINDERGARTEN MATH"),
-    fallback_sub=getattr(cover_plan, "subheadline", "US Curriculum • Medium"),
-    font_path=effective_font_path,
-    logo_bytes=active_logo_bytes,
-)
-preview_pngs = art["preview_pngs"]
-listing_kit = art["listing_kit"]
-zip_bytes = art["zip_bytes"]
-
-st.subheader(f"📥 ดาวน์โหลดไฟล์ทั้งหมด ({len(pages_data)} หน้าใบงาน)")
-d1, d2, d3, d4 = st.columns(4)
-with d1:
-    st.download_button(
-        "📄 ดาวน์โหลด PDF ทั้งชุด",
-        data=full_pdf,
-        file_name=f"math_worksheet_seed_{seed}.pdf",
-        mime="application/pdf",
-        use_container_width=True,
-    )
-with d2:
-    st.download_button(
-        "👀 พรีวิว TpT 4 หน้า (PDF)",
-        data=preview_pdf,
-        file_name=f"tpt_4_page_preview_seed_{seed}.pdf",
-        mime="application/pdf",
-        use_container_width=True,
-    )
-with d3:
-    st.download_button(
-        "🖼️ ดาวน์โหลดปก 1:1 (PNG)",
-        data=cover_png,
-        file_name="cover_1x1_square.png",
-        mime="image/png",
-        use_container_width=True,
-    )
-with d4:
-    st.download_button(
-        "📦 ดาวน์โหลด ZIP แพ็กเกจ TpT",
-        data=zip_bytes,
-        file_name=f"happy_paws_bundle_seed_{seed}.zip",
-        mime="application/zip",
-        use_container_width=True,
-    )
-
-section_labels = [
-    "🎨 หน้าสร้างหน้าปก 1:1 & AI",
-    "⚡ พรีวิว 1 ใบ (ฟอนต์/ภาพ/กรอบเร็ว)",
-    "📄 พรีวิวทุกหน้า & เฉลย",
-    "🛍️ ชื่อเรื่อง & รายละเอียดมาตรฐาน TpT",
-]
-if "current_section" not in st.session_state:
-    st.session_state["current_section"] = section_labels[0]
-
-selected_section = st.radio(
-    "เลือกส่วนทำงาน",
-    section_labels,
-    index=section_labels.index(st.session_state["current_section"]),
-    horizontal=True,
-    label_visibility="collapsed",
-)
-if selected_section != st.session_state["current_section"]:
-    st.session_state["current_section"] = selected_section
-
-if selected_section == section_labels[0]:
-    st.session_state["current_section"] = section_labels[0]
-    c_left, c_right = st.columns([1.05, 1.35])
-
-    with c_left:
-        st.markdown("### หน้าปก 1:1 สไตล์ TpT (1200x1200 px)")
-        st.image(cover_png, use_container_width=True)
-        st.caption(f"แหล่งปก: {getattr(cover_plan, 'source', 'Standard Local Design')} | จำนวนหน้า: {len(pages_data)} PAGES")
-
-        st.markdown("#### โลโก้ร้านมุมล่างขวา (บันทึกถาวรจนกว่าจะกดลบ)")
-        logo_upload = st.file_uploader(
-            "อัปโหลดโลโก้ร้าน (PNG / JPG / WEBP)",
-            type=["png", "jpg", "jpeg", "webp"],
-            accept_multiple_files=False,
-            key="persistent_logo_uploader",
-        )
-        if logo_upload is not None:
-            raw_up_logo = logo_upload.getvalue()
-            if _save_persistent_logo_bytes(raw_up_logo):
-                active_logo_bytes = raw_up_logo
-                st.session_state["ai_cover_png_bytes"] = None
-                st.session_state.pop("std_art_cache_key", None)
-                st.session_state["logo_manage_msg"] = "บันทึกโลโก้ถาวรแล้ว (จะอยู่ตลอดไปจนกว่าจะกดลบโลโก้)"
-                st.rerun()
-
-        b_lg1, b_lg2 = st.columns([1.3, 1.0])
-        with b_lg1:
-            if active_logo_bytes:
-                st.caption("✅ มีโลโก้ที่บันทึกไว้ใช้งานบนมุมล่างขวาแล้ว")
-            else:
-                st.caption("ℹ️ ยังไม่มีโลโก้ (แสดงชื่อร้าน Happy Paws Learning ฝั่งซ้าย)")
-        with b_lg2:
-            if active_logo_bytes and st.button("🗑️ ลบโลโก้ออก", key="remove_logo_btn", use_container_width=True):
-                _clear_persistent_logo()
-                active_logo_bytes = None
-                st.session_state["ai_cover_png_bytes"] = None
-                st.session_state.pop("std_art_cache_key", None)
-                st.session_state["logo_manage_msg"] = "ลบโลโก้ออกจากระบบแล้ว"
-                st.rerun()
-
-        if st.session_state["logo_manage_msg"]:
-            st.caption(st.session_state["logo_manage_msg"])
-
-        st.markdown("#### 4. สร้างภาพหน้าปกโหมดฟรี (Free Tier)")
-        ai_cov_prompt = st.text_input(
-            "คำสั่งเพิ่มเติมสำหรับหน้าปก",
-            value="",
-            key="ai_cover_custom_prompt",
-        )
-        b_ai1, b_ai2 = st.columns(2)
-        with b_ai1:
-            if st.button("🤖 สร้างภาพหน้าปก (โหมดฟรี)", type="primary", use_container_width=True, key="gen_ai_cover_btn"):
-                conn_now = st.session_state["gemini_conn_state"]
-                with st.spinner("กำลังสร้างภาพหน้าปก 1:1 โหมดฟรี..."):
-                    gen_b, gen_msg = _generate_real_ai_cover_image(
-                        cfg=cfg,
-                        cover_plan=cover_plan,
-                        api_key=conn_now.get("api_key") or active_gemini_key,
-                        model_name=conn_now.get("model") or LATEST_GEMINI_MODEL,
-                        custom_prompt=ai_cov_prompt,
-                        font_path=effective_font_path,
-                        logo_bytes=active_logo_bytes,
-                    )
-                if gen_b:
-                    st.session_state["ai_cover_png_bytes"] = gen_b
-                st.session_state["ai_cover_msg"] = gen_msg
-                st.session_state.pop("std_art_cache_key", None)
-                st.rerun()
-        with b_ai2:
-            if st.button("↩️ ใช้ปกจัดวางในเครื่อง", use_container_width=True, key="reset_local_cover_btn"):
-                st.session_state["ai_cover_png_bytes"] = None
-                st.session_state["ai_cover_msg"] = "กลับไปใช้ปก 1:1 ที่เรนเดอร์ในเครื่อง (อยู่หน้าเดิมแล้ว)"
-                st.session_state.pop("std_art_cache_key", None)
-                st.rerun()
-
-    with c_right:
-        st.markdown("### แก้ไขข้อความ และขนาดฟอนต์บนปก (อยู่หน้าเดิมทันที)")
-
-        s_col1, s_col2 = st.columns(2)
-        with s_col1:
-            h1_scale_val = st.slider(
-                "ขนาดฟอนต์หัวข้อใหญ่",
-                min_value=0.8,
-                max_value=1.6,
-                value=float(st.session_state["cover_headline_scale"]),
-                step=0.05,
-                key="cov_h1_scale_slider",
-            )
-            if h1_scale_val != st.session_state["cover_headline_scale"]:
-                st.session_state["cover_headline_scale"] = h1_scale_val
-                st.session_state["ai_cover_png_bytes"] = None
-                st.session_state.pop("std_art_cache_key", None)
-                st.rerun()
-        with s_col2:
-            h2_scale_val = st.slider(
-                "ขนาดฟอนต์หัวข้อรอง",
-                min_value=0.8,
-                max_value=1.5,
-                value=float(st.session_state["cover_subheadline_scale"]),
-                step=0.05,
-                key="cov_h2_scale_slider",
-            )
-            if h2_scale_val != st.session_state["cover_subheadline_scale"]:
-                st.session_state["cover_subheadline_scale"] = h2_scale_val
-                st.session_state["ai_cover_png_bytes"] = None
-                st.session_state.pop("std_art_cache_key", None)
-                st.rerun()
-
-        st.divider()
-        st.markdown("#### ปรับข้อความบนปกโดยตรง (อัปเดตแล้วอยู่หน้าเดิม)")
-        h1_edit = st.text_input("หัวข้อใหญ่บนปก", value=cover_plan.headline, key="cov_h1")
-        h2_edit = st.text_input("หัวข้อรองบนปก", value=cover_plan.subheadline, key="cov_h2")
-        b_edit = st.text_input("ข้อความป้ายเด่นบนปก", value=cover_plan.badge_text, key="cov_badge")
-        if st.button("อัปเดตข้อความบนปก", key="cov_save_btn", use_container_width=True):
-            cover_plan.headline = h1_edit.strip() or cover_plan.headline
-            cover_plan.subheadline = h2_edit.strip() or cover_plan.subheadline
-            cover_plan.badge_text = b_edit.strip() or cover_plan.badge_text
-            cover_plan.source = "Custom Edited"
-            st.session_state["cover_plan"] = cover_plan
-            st.session_state["ai_cover_png_bytes"] = None
-            st.session_state.pop("std_art_cache_key", None)
-            st.rerun()
-
-        theme_note = st.text_input(
-            "พล็อตหรือธีมให้ Gemini ช่วยคิดข้อความปก + รายละเอียด TpT",
-            value="",
-            key="gemini_cover_note",
-        )
-        if st.button("✨ ให้ Gemini คิดข้อความปก + ชื่อเรื่อง + รายละเอียดมาตรฐาน", use_container_width=True):
-            conn_now = st.session_state["gemini_conn_state"]
-            if not conn_now["connected"] and active_gemini_key:
-                ok, mdl, msg = test_and_cache_gemini_connection(active_gemini_key)
-                st.session_state["gemini_conn_state"] = {
-                    "connected": ok,
-                    "api_key": active_gemini_key,
-                    "model": mdl,
-                    "message": msg,
-                }
-                conn_now = st.session_state["gemini_conn_state"]
-            with st.spinner("กำลังให้ Gemini ออกแบบข้อความบนปกและรายละเอียดมาตรฐาน..."):
-                new_cov, new_lst = generate_gemini_cover_and_listing(
-                    cfg=cfg,
-                    pages=pages_data,
-                    api_key=conn_now["api_key"] or active_gemini_key,
-                    model_name=conn_now["model"],
-                    custom_theme_note=theme_note,
-                )
-                st.session_state["cover_plan"] = new_cov
-                st.session_state["listing_plan"] = new_lst
-                st.session_state["ai_cover_png_bytes"] = None
-                st.session_state.pop("std_art_cache_key", None)
-                st.rerun()
-
-elif selected_section == section_labels[1]:
-    st.session_state["current_section"] = section_labels[1]
-    st.markdown("### หน้าพรีวิวใบงาน 1 ใบ (เรนเดอร์เร็วทันใจเวลาเปลี่ยนฟอนต์ เปลี่ยนภาพ เปลี่ยนกรอบ)")
-    p1_c1, p1_c2, p1_c3, p1_c4 = st.columns([1.3, 1.2, 0.9, 1.0])
-
-    with p1_c1:
-        quick_font = st.selectbox(
-            "🔤 ฟอนต์ (15 แบบ TpT)",
-            combined_font_names,
-            index=combined_font_names.index(current_font_choice),
-            key="quick_1p_font",
-        )
-        if quick_font != st.session_state["active_font_choice"]:
-            st.session_state["active_font_choice"] = quick_font
-            _save_persisted_state({"active_font_choice": quick_font})
-            st.session_state.pop("std_art_cache_key", None)
-            st.rerun()
-
-    with p1_c2:
-        quick_frame = st.selectbox(
-            "🖼️ กรอบใบงาน",
-            list(FRAME_OPTIONS.keys()),
-            index=list(FRAME_OPTIONS.keys()).index(st.session_state["active_frame_choice"]),
-            key="quick_1p_frame",
-        )
-        if quick_frame != st.session_state["active_frame_choice"]:
-            st.session_state["active_frame_choice"] = quick_frame
-            st.session_state["frame_dropdown_main"] = quick_frame
-            _save_persisted_state({"active_frame_choice": quick_frame})
-            st.session_state.pop("std_art_cache_key", None)
-            st.rerun()
-
-    max_pg_len = max(1, len(pages_data))
-    default_pg_val = min(max_pg_len, max(1, int(st.session_state.get("quick_1p_num", 1))))
-    with p1_c3:
-        quick_pg_num = st.number_input(
-            "เลือกหน้า",
-            min_value=1,
-            max_value=max_pg_len,
-            value=default_pg_val,
-            key="quick_1p_num",
-        )
-    safe_pg_num = min(max_pg_len, max(1, int(quick_pg_num)))
-
-    with p1_c4:
-        st.write("")
-        if st.button("🖼️ สุ่มเปลี่ยนภาพหน้านี้", key="quick_1p_reimg_btn", use_container_width=True):
-            upd_pgs = copy.deepcopy(pages_data)
-            upd_pgs[safe_pg_num - 1] = rebind_page_to_categories(
-                upd_pgs[safe_pg_num - 1],
-                categories_map,
-                selected_categories,
-                seed_salt=random.SystemRandom().randint(10, 9999999),
-            )
-            st.session_state["std_pages_data"] = upd_pgs
-            st.session_state.pop("std_art_cache_key", None)
-            st.rerun()
-
-    single_cfg = _build_safe_config(
-        grade_level=cfg.grade_level,
-        subject=cfg.subject,
-        topic_choice=cfg.topic_choice,
-        custom_topic=cfg.custom_topic,
-        difficulty=cfg.difficulty,
-        selected_topics=cfg.selected_topics,
-        selected_categories=cfg.selected_categories,
-        total_pages=len(pages_data),
-        seed=cfg.seed,
-        variant_offset=int(getattr(cfg, "variant_offset", 0) or 0),
-        topic_order_mode=cfg.topic_order_mode,
-        include_answer_key=False,
-        frame_style=st.session_state["active_frame_choice"],
-        font_choice=st.session_state["active_font_choice"],
-    )
-    single_font_path = _resolve_font_override(st.session_state["active_font_choice"], custom_font_path, tpt_15_map)
-    one_pdf = render_pdf_from_pages(
-        pages_data,
-        single_cfg,
-        custom_font_path=single_font_path,
-        page_subset=[safe_pg_num],
-        include_answer_key=False,
-    )
-    one_png_list = _render_pdf_to_png_bytes_list(one_pdf, zoom=1.45, page_indices=[0])
-    if one_png_list:
-        st.image(
-            one_png_list[0][1],
-            caption=f"หน้า {safe_pg_num} • กรอบ: {st.session_state['active_frame_choice']} • ฟอนต์: {st.session_state['active_font_choice']}",
-            use_container_width=True,
-        )
-
-elif selected_section == section_labels[2]:
-    st.session_state["current_section"] = section_labels[2]
-    total_pdf_pages = len(pages_data) * (2 if include_answer_key else 1)
-    per_batch = 12
-    num_batches = max(1, math.ceil(total_pdf_pages / per_batch))
-    batch_idx = st.selectbox(
-        f"เลือกช่วงหน้าพรีวิว (ทั้งหมด {total_pdf_pages} หน้า)",
-        list(range(num_batches)),
-        format_func=lambda b: f"หน้า {b * per_batch + 1} – {min((b + 1) * per_batch, total_pdf_pages)}",
-    )
-
-    rendered_batch = _render_pdf_to_png_bytes_list(
-        full_pdf,
-        zoom=1.15,
-        page_indices=list(range(batch_idx * per_batch, min(total_pdf_pages, (batch_idx + 1) * per_batch))),
-    )
-    if rendered_batch:
-        view_cols = st.columns(3)
-        for col_i, (pdf_pg_num, png_b) in enumerate(rendered_batch):
-            lbl = f"ใบงาน หน้า {pdf_pg_num}" if pdf_pg_num <= len(pages_data) else f"เฉลย หน้า {pdf_pg_num - len(pages_data)}"
-            with view_cols[col_i % 3]:
-                st.image(_ensure_valid_image_bytes(png_b, fallback_title=lbl), caption=lbl, use_container_width=True)
-    else:
-        st.info("ดาวน์โหลดไฟล์ PDF เพื่อเปิดดูครบทุกหน้าครับ")
-
-else:
-    st.session_state["current_section"] = section_labels[3]
-    st.caption(f"แหล่งข้อมูลปัจจุบัน: {getattr(listing_plan, 'source', 'Standard Local Design')}")
-    edited_title = st.text_input("TpT Title (มาตรฐานสูงสุด 100 ตัวอักษร)", value=listing_plan.title, key="lst_title_in")
-    edited_tags = st.text_area("TpT Tags", value=listing_plan.tags, height=80, key="lst_tags_in")
-    edited_desc = st.text_area("TpT Description", value=listing_plan.description, height=280, key="lst_desc_in")
-    if st.button("บันทึกชื่อเรื่อง & รายละเอียดนี้ลงไฟล์ ZIP", key="lst_save_btn"):
-        listing_plan.title = edited_title.strip()[:100] or listing_plan.title
-        listing_plan.tags = edited_tags.strip() or listing_plan.tags
-        listing_plan.description = edited_desc.strip() or listing_plan.description
-        listing_plan.source = "Custom Edited"
-        st.session_state["listing_plan"] = listing_plan
-        st.session_state.pop("std_art_cache_key", None)
-        st.success("อัปเดตชื่อเรื่องและรายละเอียดลงแพ็กเกจ ZIP เรียบร้อยแล้ว")
-        st.rerun()
+    return zbuf.getvalue()
