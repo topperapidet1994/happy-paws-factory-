@@ -297,6 +297,10 @@ def _fallback_rebind(page, categories_map, selected_categories, seed_salt=2026):
         for it in getattr(page, "items", []):
             if isinstance(it, dict):
                 it["src"] = rng.choice(pool)
+                if "left_src" in it:
+                    it["left_src"] = rng.choice(pool)
+                if "right_src" in it:
+                    it["right_src"] = rng.choice(pool)
     return page
 
 
@@ -360,11 +364,11 @@ def _randomize_images_across_pages(pages_list, categories_map, selected_categori
     cats = selected_categories or list(categories_map.keys())
     for c in cats:
         for p in categories_map.get(c, []):
-            pool.append((c, str(p)))
+            pool.append((p.stem, str(p)))
     if not pool:
         for c, plist in categories_map.items():
             for p in plist:
-                pool.append((c, str(p)))
+                pool.append((p.stem, str(p)))
     if not pool:
         return pages_list
 
@@ -375,8 +379,32 @@ def _randomize_images_across_pages(pages_list, categories_map, selected_categori
         except Exception:
             pass
         for idx_i, it in enumerate(getattr(p, "items", [])):
-            if isinstance(it, dict):
-                it["src"] = pool[idx_i % len(pool)]
+            if not isinstance(it, dict):
+                continue
+            s1 = pool[idx_i % len(pool)]
+            s2 = pool[(idx_i + 1) % len(pool)]
+            s3 = pool[(idx_i + 2) % len(pool)]
+            if "src" in it:
+                it["src"] = s1
+            if "left_src" in it:
+                it["left_src"] = s1
+            if "right_src" in it:
+                it["right_src"] = s1 if getattr(p, "format_kind", "") == "sub_row" else s2
+            if getattr(p, "format_kind", "") == "pattern_abc":
+                ptype = idx_i % 3
+                if ptype == 0:
+                    seq, correct = [s1, s2, s1, s2], s1
+                elif ptype == 1:
+                    seq, correct = [s1, s1, s2, s1], s1
+                else:
+                    seq, correct = [s1, s2, s2, s1], s2
+                choices = [s1, s2, s3]
+                rng.shuffle(choices)
+                c_idx = choices.index(correct)
+                it["seq"] = seq
+                it["choices"] = choices
+                it["correct_idx"] = c_idx
+                it["answer"] = f"{['A', 'B', 'C'][c_idx]} ({str(correct[0])[:8]})"
     return pages_list
 
 
@@ -714,9 +742,9 @@ def _render_bold_tpt_cover_png(
     canvas = Image.new("RGBA", (w, h), (222, 245, 255, 255))
     draw = ImageDraw.Draw(canvas)
 
-    top_c = getattr(cover_plan, "bg_top_rgb", (214, 243, 255))
-    bot_c = getattr(cover_plan, "bg_bot_rgb", (255, 246, 224))
-    acc_c = getattr(cover_plan, "accent_rgb", (20, 110, 150))
+    top_c = getattr(cover_plan, "bg_top_rgb", None) or (214, 243, 255)
+    bot_c = getattr(cover_plan, "bg_bot_rgb", None) or (255, 246, 224)
+    acc_c = getattr(cover_plan, "accent_rgb", None) or (20, 110, 150)
 
     for y in range(h):
         t = y / max(1, h - 1)
@@ -1362,6 +1390,8 @@ def _enforce_strict_dedup(
                 seen_global.add(g_sig)
 
             if getattr(p, "format_kind", "") == "match_num" and getattr(p, "items", []):
+                if not isinstance(p.extra, dict):
+                    p.extra = {}
                 p.extra["right_nums"] = [it.get("count", idx + 1) for idx, it in enumerate(p.items)]
                 rng.shuffle(p.extra["right_nums"])
 
@@ -1468,9 +1498,9 @@ def _build_standard_artifacts(
             preview_pngs = []
 
     listing_dict = {
-        "title": listing_plan.title,
-        "tags": listing_plan.tags,
-        "description": listing_plan.description,
+        "title": getattr(listing_plan, "title", ""),
+        "tags": getattr(listing_plan, "tags", ""),
+        "description": getattr(listing_plan, "description", ""),
     }
     zip_bytes = build_zip_bundle(full_pdf, preview_pdf, cover_png, preview_pngs, listing_dict, int(seed_val))
     return {
@@ -1856,6 +1886,8 @@ def _force_mutate_duplicates_and_refresh(current_pages: list) -> tuple[list, int
                 seen_global.add(g_sig)
 
             if getattr(p, "format_kind", "") == "match_num" and getattr(p, "items", []):
+                if not isinstance(p.extra, dict):
+                    p.extra = {}
                 p.extra["right_nums"] = [it.get("count", k + 1) for k, it in enumerate(p.items)]
                 rng.shuffle(p.extra["right_nums"])
 
@@ -2047,21 +2079,21 @@ art_cache_key = (
     cfg.include_answer_key,
     len(pages_data),
     tuple((p.title, p.instruction, p.layout_id, p.accent_hex, len(p.items)) for p in pages_data),
-    cover_plan.headline,
-    cover_plan.subheadline,
-    cover_plan.badge_text,
-    cover_plan.story_caption,
-    cover_plan.bg_top_rgb,
-    cover_plan.bg_bot_rgb,
-    cover_plan.accent_rgb,
+    getattr(cover_plan, "headline", ""),
+    getattr(cover_plan, "subheadline", ""),
+    getattr(cover_plan, "badge_text", ""),
+    getattr(cover_plan, "story_caption", ""),
+    getattr(cover_plan, "bg_top_rgb", None),
+    getattr(cover_plan, "bg_bot_rgb", None),
+    getattr(cover_plan, "accent_rgb", None),
     float(st.session_state["cover_headline_scale"]),
     float(st.session_state["cover_subheadline_scale"]),
     bool(st.session_state.get("ai_cover_png_bytes")),
     len(st.session_state.get("ai_cover_png_bytes") or b""),
     len(active_logo_bytes or b""),
-    listing_plan.title,
-    listing_plan.tags,
-    listing_plan.description,
+    getattr(listing_plan, "title", ""),
+    getattr(listing_plan, "tags", ""),
+    getattr(listing_plan, "description", ""),
 )
 
 if st.session_state.get("std_art_cache_key") != art_cache_key:
@@ -2156,7 +2188,7 @@ if selected_section == section_labels[0]:
     with c_left:
         st.markdown("### หน้าปก 1:1 สไตล์ TpT (1200x1200 px)")
         st.image(cover_png, use_container_width=True)
-        st.caption(f"แหล่งปก: {cover_plan.source} | จำนวนหน้า: {len(pages_data)} PAGES")
+        st.caption(f"แหล่งปก: {getattr(cover_plan, 'source', 'Standard Local Design')} | จำนวนหน้า: {len(pages_data)} PAGES")
 
         st.markdown("#### โลโก้ร้านมุมล่างขวา (บันทึกถาวรจนกว่าจะกดลบ)")
         logo_upload = st.file_uploader(
@@ -2418,7 +2450,7 @@ elif selected_section == section_labels[2]:
 
 else:
     st.session_state["current_section"] = section_labels[3]
-    st.caption(f"แหล่งข้อมูลปัจจุบัน: {listing_plan.source}")
+    st.caption(f"แหล่งข้อมูลปัจจุบัน: {getattr(listing_plan, 'source', 'Standard Local Design')}")
     edited_title = st.text_input("TpT Title (มาตรฐานสูงสุด 100 ตัวอักษร)", value=listing_plan.title, key="lst_title_in")
     edited_tags = st.text_area("TpT Tags", value=listing_plan.tags, height=80, key="lst_tags_in")
     edited_desc = st.text_area("TpT Description", value=listing_plan.description, height=280, key="lst_desc_in")
