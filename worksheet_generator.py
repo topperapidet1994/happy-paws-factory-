@@ -561,19 +561,19 @@ def _build_seq5_item(
     ]
 
     candidate: dict = {}
-    for _ in range(60):
+    for _ in range(80):
         direction, step = rng.choice(modes)
         if difficulty == "Easy":
             step = 1 if step > 2 else step
             direction = "inc"
 
         span = 4 * step
-        max_start = max(low + span + 2, high)
+        max_start = max(low + span + 4, high)
         if direction == "inc":
             start_v = rng.randint(low, max_start)
             seq_vals = [start_v + i * step for i in range(5)]
         else:
-            start_v = rng.randint(low + span, max(low + span + 4, high))
+            start_v = rng.randint(low + span, max(low + span + 6, high))
             seq_vals = [start_v - i * step for i in range(5)]
 
         b_idx_1, b_idx_2 = rng.choice(blank_patterns)
@@ -616,7 +616,7 @@ def _build_expr_item(
     used_set = used_sigs if used_sigs is not None else set()
 
     candidate: dict = {}
-    for _ in range(60):
+    for _ in range(80):
         n1 = rng.randint(low, max(low + 3, cap_hi))
         n2 = rng.randint(1, max(3, min(20, max(4, cap_hi // 2 + 1))))
         n3 = rng.randint(1, max(3, min(12, diff_bonus + 4)))
@@ -739,8 +739,8 @@ def generate_single_page_data(
         used_counts: set[int] = set()
         for i in range(n):
             cnt = rng.randint(low, high)
-            for _ in range(45):
-                cand_cnt = rng.randint(low, max(high, low + n + 2))
+            for _ in range(60):
+                cand_cnt = rng.randint(low, max(high, low + n + 3))
                 if cand_cnt not in used_counts:
                     cand_item = {"idx": i + 1, "src": srcs[i], "count": cand_cnt, "answer": str(cand_cnt)}
                     if _item_signature(cand_item) not in local_seen:
@@ -756,7 +756,7 @@ def generate_single_page_data(
         srcs = pick_unique_sources(rows * 2, rng, pool)
         for i in range(rows):
             ln, rn = rng.randint(low, high), rng.randint(low, high)
-            for _ in range(45):
+            for _ in range(60):
                 a_t = rng.randint(low, high)
                 b_t = a_t if (i % 3 == 0) else rng.randint(low, high)
                 sym_t = ">" if a_t > b_t else ("<" if a_t < b_t else "=")
@@ -813,7 +813,7 @@ def generate_single_page_data(
         srcs = pick_unique_sources(rows * 2, rng, pool)
         for i in range(rows):
             a, b = 1, 2
-            for _ in range(45):
+            for _ in range(60):
                 t_pair = rng.sample(range(low, max(high, low + 6) + 1), 2)
                 ans_t = str(max(t_pair[0], t_pair[1]) if kind == "pick_max" else min(t_pair[0], t_pair[1]))
                 cand = {
@@ -850,7 +850,7 @@ def generate_single_page_data(
 
         for i in range(num_q):
             item: dict = {}
-            for _ in range(60):
+            for _ in range(80):
                 if kind == "sub_row":
                     total = rng.randint(max(3, low + 1), max(5, max_sum))
                     take = rng.randint(1, max(1, total - 1))
@@ -955,9 +955,9 @@ def _regenerate_single_item_distinct(
 
     if kind in ("add_row", "sub_row", "double_add"):
         op_s = new_item.get("op_sym", "-" if kind == "sub_row" else "+")
-        for _ in range(80):
-            a_new = rng.randint(low, max(low + 5, high + 5))
-            b_new = rng.randint(1, max(4, high // 2 + 4))
+        for _ in range(100):
+            a_new = rng.randint(low, max(low + 6, high + 6))
+            b_new = rng.randint(1, max(5, high // 2 + 5))
             if op_s == "-":
                 hi_n = max(a_new + 1, b_new + 1)
                 lo_n = min(a_new, b_new)
@@ -979,9 +979,9 @@ def _regenerate_single_item_distinct(
         return new_item
 
     if kind in ("compare_sym", "pick_max", "pick_min"):
-        for _ in range(80):
-            a_new = rng.randint(low, max(low + 6, high + 5))
-            b_new = rng.randint(low, max(low + 6, high + 5))
+        for _ in range(100):
+            a_new = rng.randint(low, max(low + 6, high + 6))
+            b_new = rng.randint(low, max(low + 6, high + 6))
             if kind != "compare_sym" and a_new == b_new:
                 b_new = a_new + 1
             new_item["left_n"] = a_new
@@ -997,8 +997,8 @@ def _regenerate_single_item_distinct(
         return new_item
 
     if kind in ("count_box", "match_num"):
-        for _ in range(80):
-            c_new = rng.randint(low, max(low + 8, high + 6))
+        for _ in range(100):
+            c_new = rng.randint(low, max(low + 8, high + 8))
             new_item["count"] = c_new
             new_item["answer"] = str(c_new)
             if _item_signature(new_item) not in forbidden_sigs:
@@ -1198,21 +1198,43 @@ def apply_real_patch_to_pages(
     kind = item.get("kind", target_page.format_kind)
 
     if "แก้โจทย์ซ้ำ" in action_type or "Duplicate" in action_type:
-        page_other_sigs: set[str] = set()
+        seen_now: set[str] = set()
+        replaced_count = 0
         for i_idx, it_obj in enumerate(target_page.items):
-            if i_idx != (item_num - 1):
-                page_other_sigs.add(_item_signature(it_obj))
+            sig_now = _item_signature(it_obj)
+            if sig_now in seen_now:
+                other_sigs = {
+                    _item_signature(o_it)
+                    for j_idx, o_it in enumerate(target_page.items)
+                    if j_idx != i_idx
+                }
+                k_now = it_obj.get("kind", target_page.format_kind)
+                fresh_dup = _regenerate_single_item_distinct(
+                    it_obj, k_now, i_idx + 1, cfg, pool, rng, forbidden_sigs=other_sigs
+                )
+                target_page.items[i_idx] = fresh_dup
+                seen_now.add(_item_signature(fresh_dup))
+                replaced_count += 1
+            else:
+                seen_now.add(sig_now)
 
-        fresh_item = _regenerate_single_item_distinct(
-            item,
-            kind,
-            item_num,
-            cfg,
-            pool,
-            rng,
-            forbidden_sigs=page_other_sigs,
-        )
-        target_page.items[item_num - 1] = fresh_item
+        if replaced_count == 0:
+            page_other_sigs: set[str] = {
+                _item_signature(o_it)
+                for j_idx, o_it in enumerate(target_page.items)
+                if j_idx != (item_num - 1)
+            }
+            fresh_item = _regenerate_single_item_distinct(
+                item,
+                kind,
+                item_num,
+                cfg,
+                pool,
+                rng,
+                forbidden_sigs=page_other_sigs,
+            )
+            target_page.items[item_num - 1] = fresh_item
+            replaced_count = 1
 
         if kind == "match_num":
             r_nums = [it.get("count", 1) for it in target_page.items]
@@ -1221,7 +1243,7 @@ def apply_real_patch_to_pages(
                 rng.shuffle(r_nums)
             target_page.extra["right_nums"] = r_nums
 
-        return updated, f"แก้สำเร็จแล้ว — เปลี่ยนโจทย์ใหม่หน้า {page_num} ข้อ {item_num} ไม่ให้ซ้ำในหน้าเดียวกันเรียบร้อยแล้ว"
+        return updated, f"แก้สำเร็จแล้ว — ตรวจสอบและอัปเดตโจทย์หน้า {page_num} ({replaced_count} ข้อ) ไม่ให้ซ้ำในหน้าเดียวกันเรียบร้อยแล้ว"
 
     if action_type == "สุ่มรูปภาพข้อนี้ใหม่ (Change Picture)":
         new_srcs = pick_unique_sources(3, rng, pool)
@@ -1666,11 +1688,13 @@ def render_page_items(
 
             seq_vals = item.get("seq_vals", [1, 2, 3, 4, 5])
             blanks = set(item.get("blank_indices", [1, 3]))
-            box_w = 54.0
+            track_left = x + 26.0 + icon_sz + 12.0
+            track_w = max(140.0, (x + w - 12.0) - track_left)
+            slot_gap = min(12.0, max(6.0, track_w * 0.02))
+            box_w = min(56.0, max(34.0, (track_w - 4.0 * slot_gap) / 5.0))
             box_h = min(36.0, max(26.0, rh * 0.52))
-            slot_gap = 12.0
-            total_slots_w = 5 * box_w + 4 * slot_gap
-            start_x = x + 26.0 + icon_sz + 14.0 + max(0.0, ((w - 36.0 - icon_sz - 14.0) - total_slots_w) / 2.0)
+            total_slots_w = 5.0 * box_w + 4.0 * slot_gap
+            start_x = track_left + max(0.0, (track_w - total_slots_w) / 2.0)
             mid_y = ry + rh / 2.0
 
             for pos in range(5):
@@ -1686,7 +1710,7 @@ def render_page_items(
                         accent,
                         "",
                         overlay_answer=val_str if is_answer_overlay else None,
-                        font_size_override=15.0,
+                        font_size_override=15.0 if box_w >= 46.0 else 12.5,
                     )
                 else:
                     c.setFillColor(colors.HexColor("#0F172A"))
@@ -1696,7 +1720,7 @@ def render_page_items(
 
                 if pos < 4:
                     c.setFillColor(colors.HexColor("#64748B"))
-                    c.setFont("Helvetica-Bold", 13.0)
+                    c.setFont("Helvetica-Bold", 12.0)
                     c.drawCentredString(sx + box_w + slot_gap / 2.0, mid_y - 4.0, ",")
 
             c.restoreState()
