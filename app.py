@@ -1,11 +1,14 @@
+import copy
 import inspect
 import io
 import json
 import math
 import os
+import random
 import re
 import tempfile
 import urllib.request
+import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -26,9 +29,28 @@ try:
 except Exception:
     fitz = None
 
+try:
+    from reportlab.lib.pagesizes import letter
+    from reportlab.pdfgen import canvas as rl_canvas
+except Exception:
+    letter = None
+    rl_canvas = None
+
 
 def _wg(name: str, fallback=None):
     return getattr(wg, name, fallback)
+
+
+@dataclass
+class _FallbackPage:
+    page_num: int = 1
+    title: str = "Math Worksheet"
+    instruction: str = "Solve each problem carefully."
+    format_kind: str = "add_row"
+    layout_id: int = 0
+    accent_hex: str = "#1E3A8A"
+    items: list[dict] = field(default_factory=list)
+    extra: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -82,15 +104,19 @@ WorksheetConfig = _wg("WorksheetConfig", _FallbackConfig)
 
 def _fallback_get_topics_for_grade(grade_level: str) -> dict[str, tuple[str, str, str]]:
     grade_topics = _wg("GRADE_TOPICS", {})
-    if grade_level in grade_topics:
+    if isinstance(grade_topics, dict) and grade_level in grade_topics:
         return dict(grade_topics[grade_level])
     topics_all = _wg("TOPICS", {})
-    if topics_all:
+    if isinstance(topics_all, dict) and topics_all:
         return dict(topics_all)
     return {
-        "k_t01": ("1. Counting & Cardinality (1–10)", "Count the pictures and write the number.", "count_box"),
-        "k_t06": ("6. Addition to 10", "Solve each addition problem.", "add_row"),
-        "k_t07": ("7. Subtraction from 10", "Solve each subtraction problem.", "sub_row"),
+        "t_add": ("Addition Practice", "Add the numbers and write the answer.", "add_row"),
+        "t_sub": ("Subtraction Practice", "Subtract and write the answer.", "sub_row"),
+        "t_after": ("Number After Check", "Write the number that comes right after.", "num_after"),
+        "t_before": ("Number Before Check", "Write the number that comes right before.", "num_before"),
+        "t_compare": ("Comparing Numbers (>, <, =)", "Compare both sides and write >, <, or =.", "compare_sym"),
+        "t_greater": ("Greater Number Box", "Write the greater number.", "pick_max"),
+        "t_less": ("Less Number Box", "Write the smaller number.", "pick_min"),
     }
 
 
@@ -104,6 +130,11 @@ def _fallback_discover_fonts(extra_font_path=None) -> dict[str, str]:
 
 def _fallback_scan_images(extra_category_dirs=None) -> dict[str, list[Path]]:
     cats: dict[str, list[Path]] = {}
+    for base_d in [Path("assets"), Path("images")]:
+        if base_d.exists() and base_d.is_dir():
+            imgs = [p for p in sorted(base_d.rglob("*")) if p.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}]
+            if imgs:
+                cats[base_d.name.title()] = imgs
     if extra_category_dirs:
         for cat_name, folder in extra_category_dirs.items():
             fp = Path(folder)
@@ -112,6 +143,125 @@ def _fallback_scan_images(extra_category_dirs=None) -> dict[str, list[Path]]:
                 if imgs:
                     cats[cat_name] = imgs
     return cats
+
+
+def _fallback_generate_packet_data(cfg, categories_map):
+    g_info = GRADE_LEVELS.get(cfg.grade_level, GRADE_LEVELS["Kindergarten (Ages 5-6)"])
+    max_n = int(g_info.get("max_add", g_info.get("max_n", 10)))
+    topic_map = _fallback_get_topics_for_grade(cfg.grade_level)
+    t_keys = list(cfg.selected_topics) if getattr(cfg, "selected_topics", None) else list(topic_map.keys())
+    if not t_keys:
+        t_keys = list(topic_map.keys())
+
+    rng = random.Random(int(getattr(cfg, "seed", 2026)))
+    accents = ["#1E3A8A", "#0F766E", "#B45309", "#7E22CE", "#BE123C"]
+    pages_out = []
+    n_pages = max(1, int(getattr(cfg, "total_pages", 25)))
+
+    for p_idx in range(n_pages):
+        tk = t_keys[p_idx % len(t_keys)]
+        t_title, t_inst, f_kind = topic_map.get(tk, ("Math Practice", "Solve each problem.", "add_row"))
+        items = []
+        used_sigs = set()
+        for q_i in range(1, 13):
+            for _ in range(50):
+                if f_kind == "sub_row":
+                    hi = rng.randint(2, max(3, max_n))
+                    lo = rng.randint(1, max(1, hi - 1))
+                    ans = str(hi - lo)
+                    it = {"idx": q_i, "tokens": [("txt", f"{hi} - {lo} ="), ("box", "")], "answer": ans}
+                elif f_kind == "num_after":
+                    base_n = rng.randint(1, max(2, max_n - 1))
+                    it = {"idx": q_i, "tokens": [("txt", f"{base_n},"), ("box", "")], "answer": str(base_n + 1)}
+                elif f_kind == "num_before":
+                    nxt_n = rng.randint(2, max(3, max_n))
+                    it = {"idx": q_i, "tokens": [("box", ""), ("txt", f", {nxt_n}")], "answer": str(nxt_n - 1)}
+                elif f_kind == "compare_sym":
+                    a = rng.randint(1, max(2, max_n))
+                    b = rng.randint(1, max(2, max_n))
+                    ans = ">" if a > b else ("<" if a < b else "=")
+                    it = {"idx": q_i, "left_n": a, "right_n": b, "op_sym": "cmp", "tokens": [("txt", f"{a}   [   ]   {b}")], "answer": ans}
+                elif f_kind == "pick_max":
+                    a = rng.randint(1, max(2, max_n))
+                    b = rng.randint(1, max(2, max_n))
+                    while b == a and max_n > 1:
+                        b = rng.randint(1, max_n)
+                    it = {"idx": q_i, "left_n": a, "right_n": b, "op_sym": "max", "tokens": [("txt", f"Greater of {a} or {b}:"), ("box", "")], "answer": str(max(a, b))}
+                elif f_kind == "pick_min":
+                    a = rng.randint(1, max(2, max_n))
+                    b = rng.randint(1, max(2, max_n))
+                    while b == a and max_n > 1:
+                        b = rng.randint(1, max_n)
+                    it = {"idx": q_i, "left_n": a, "right_n": b, "op_sym": "min", "tokens": [("txt", f"Less of {a} or {b}:"), ("box", "")], "answer": str(min(a, b))}
+                else:
+                    a = rng.randint(1, max(1, max_n - 1))
+                    b = rng.randint(1, max(1, max_n - a))
+                    it = {"idx": q_i, "tokens": [("txt", f"{a} + {b} ="), ("box", "")], "answer": str(a + b)}
+
+                sig = f"{f_kind}:{it['answer']}:{' '.join(str(v) for _, v in it.get('tokens', []))}"
+                if sig not in used_sigs:
+                    used_sigs.add(sig)
+                    items.append(it)
+                    break
+            else:
+                items.append(it)
+
+        pages_out.append(
+            _FallbackPage(
+                page_num=p_idx + 1,
+                title=t_title,
+                instruction=t_inst,
+                format_kind=f_kind,
+                layout_id=p_idx % 4,
+                accent_hex=accents[p_idx % len(accents)],
+                items=items,
+                extra={},
+            )
+        )
+    return pages_out
+
+
+def _fallback_render_pdf(pages, cfg, custom_font_path=None, page_subset=None, include_answer_key=True) -> bytes:
+    if not rl_canvas or not letter:
+        return b""
+    buf = io.BytesIO()
+    c = rl_canvas.Canvas(buf, pagesize=letter)
+    w, h = letter
+    subset_set = set(page_subset) if page_subset else None
+
+    target_pages = [p for p in pages if (subset_set is None or getattr(p, "page_num", 0) in subset_set)]
+    for p in target_pages:
+        c.setFont("Helvetica-Bold", 15)
+        c.drawString(48, h - 54, f"Page {getattr(p, 'page_num', 1)}: {getattr(p, 'title', 'Worksheet')}")
+        c.setFont("Helvetica", 11)
+        c.drawString(48, h - 74, str(getattr(p, "instruction", "")))
+        y = h - 108
+        for idx, it in enumerate(getattr(p, "items", []), start=1):
+            tok_txt = " ".join(str(v) for t_type, v in it.get("tokens", []) if t_type == "txt")
+            c.setFont("Helvetica", 12)
+            c.drawString(56, y, f"{idx}.  {tok_txt}  [   ]")
+            y -= 34
+            if y < 70:
+                break
+        c.showPage()
+
+    if include_answer_key and not subset_set:
+        for p in target_pages:
+            c.setFont("Helvetica-Bold", 15)
+            c.drawString(48, h - 54, f"[ANSWER KEY] Page {getattr(p, 'page_num', 1)}: {getattr(p, 'title', 'Worksheet')}")
+            y = h - 96
+            for idx, it in enumerate(getattr(p, "items", []), start=1):
+                tok_txt = " ".join(str(v) for t_type, v in it.get("tokens", []) if t_type == "txt")
+                ans = str(it.get("answer", ""))
+                c.setFont("Helvetica", 12)
+                c.drawString(56, y, f"{idx}.  {tok_txt}  ->  {ans}")
+                y -= 32
+                if y < 70:
+                    break
+            c.showPage()
+
+    c.save()
+    return buf.getvalue()
 
 
 def _fallback_dedup(pages, cfg, categories_map, seed_val=2026):
@@ -123,6 +273,25 @@ def _fallback_rebind(page, categories_map, selected_categories, seed_salt=2026):
 
 
 def _fallback_patch(pages, p_target, i_target, act_choice, txt_in, n1_in, n2_in, cfg, categories_map):
+    if not pages:
+        return pages, "ไม่มีหน้าให้แก้ไข"
+    p_idx = max(0, min(len(pages) - 1, int(p_target) - 1))
+    pg = pages[p_idx]
+    if "หัวข้อ" in act_choice:
+        pg.title = txt_in.strip() or pg.title
+    elif "คำสั่ง" in act_choice:
+        pg.instruction = txt_in.strip() or pg.instruction
+    elif "ตัวเลข" in act_choice and getattr(pg, "items", None):
+        i_idx = max(0, min(len(pg.items) - 1, int(i_target) - 1))
+        it = pg.items[i_idx]
+        if pg.format_kind == "sub_row":
+            hi, lo = max(int(n1_in), int(n2_in) + 1), int(n2_in)
+            it["tokens"] = [("txt", f"{hi} - {lo} ="), ("box", "")]
+            it["answer"] = str(hi - lo)
+        else:
+            a, b = int(n1_in), int(n2_in)
+            it["tokens"] = [("txt", f"{a} + {b} ="), ("box", "")]
+            it["answer"] = str(a + b)
     return pages, "อัปเดตเรียบร้อยแล้ว"
 
 
@@ -136,8 +305,6 @@ def _fallback_listing_kit(cfg, pages):
 
 
 def _fallback_zip(full_pdf, preview_pdf, cover_png, preview_pngs, listing_dict, seed_val):
-    import zipfile
-
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
         zf.writestr(f"worksheets_seed_{seed_val}.pdf", full_pdf or b"")
@@ -155,10 +322,45 @@ rebind_page_to_categories = _wg("rebind_page_to_categories", _fallback_rebind)
 apply_real_patch_to_pages = _wg("apply_real_patch_to_pages", _fallback_patch)
 build_tpt_listing_kit = _wg("build_tpt_listing_kit", _fallback_listing_kit)
 build_zip_bundle = _wg("build_zip_bundle", _fallback_zip)
-generate_packet_data = _wg("generate_packet_data")
-render_pdf_from_pages = _wg("render_pdf_from_pages")
-render_square_cover_png = _wg("render_square_cover_png")
+_wg_generate_packet_data = _wg("generate_packet_data")
+_wg_render_pdf_from_pages = _wg("render_pdf_from_pages")
+_wg_render_square_cover_png = _wg("render_square_cover_png")
 select_4_preview_pages = _wg("select_4_preview_pages", lambda pages: [1, 2, 3, 4][: len(pages)])
+
+
+def generate_packet_data(cfg, categories_map):
+    if callable(_wg_generate_packet_data):
+        try:
+            res = _wg_generate_packet_data(cfg, categories_map)
+            if res:
+                return res
+        except Exception:
+            pass
+    return _fallback_generate_packet_data(cfg, categories_map)
+
+
+def render_pdf_from_pages(pages, cfg, custom_font_path=None, page_subset=None, include_answer_key=True):
+    if callable(_wg_render_pdf_from_pages):
+        try:
+            pdf_b = _wg_render_pdf_from_pages(
+                pages,
+                cfg,
+                custom_font_path=custom_font_path,
+                page_subset=page_subset,
+                include_answer_key=include_answer_key,
+            )
+            if pdf_b:
+                return pdf_b
+        except Exception:
+            pass
+    return _fallback_render_pdf(
+        pages,
+        cfg,
+        custom_font_path=custom_font_path,
+        page_subset=page_subset,
+        include_answer_key=include_answer_key,
+    )
+
 
 st.set_page_config(
     page_title="Happy Paws Learning — Worksheet Factory",
@@ -187,7 +389,44 @@ TPT_10_FONTS: list[tuple[str, str]] = [
 ]
 
 
-def _safe_png_bytes(raw_bytes, title: str = "Happy Paws Learning", size_px: int = 1200) -> bytes:
+def _fallback_cover_png(
+    title: str = "Math Worksheets",
+    subtitle: str = "Printable Activity Pack",
+    size_px: int = 1200,
+) -> bytes:
+    img = Image.new("RGB", (size_px, size_px), color=(239, 246, 255))
+    draw = ImageDraw.Draw(img)
+    margin = int(size_px * 0.06)
+    draw.rounded_rectangle(
+        [margin, margin, size_px - margin, size_px - margin],
+        radius=48,
+        fill=(255, 255, 255),
+        outline=(30, 58, 138),
+        width=10,
+    )
+    banner_h = int(size_px * 0.22)
+    draw.rounded_rectangle(
+        [margin + 24, margin + 24, size_px - margin - 24, margin + 24 + banner_h],
+        radius=36,
+        fill=(30, 58, 138),
+    )
+    try:
+        font_lg = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", size=72)
+        font_md = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", size=42)
+    except Exception:
+        font_lg = ImageFont.load_default()
+        font_md = ImageFont.load_default()
+
+    draw.text((margin + 64, margin + 72), "HAPPY PAWS LEARNING", fill=(255, 255, 255), font=font_md)
+    draw.text((margin + 64, margin + 135), (title or "Math Worksheets")[:40], fill=(254, 240, 138), font=font_lg)
+    draw.text((margin + 64, size_px // 2 - 30), (subtitle or "Printable Activity Pack")[:60], fill=(15, 23, 42), font=font_md)
+
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def _ensure_valid_image_bytes(raw_bytes, fallback_title: str = "Math Worksheets", fallback_sub: str = "Printable Activity Pack") -> bytes:
     if isinstance(raw_bytes, (bytes, bytearray)) and len(raw_bytes) > 100:
         try:
             with Image.open(io.BytesIO(raw_bytes)) as im:
@@ -195,27 +434,7 @@ def _safe_png_bytes(raw_bytes, title: str = "Happy Paws Learning", size_px: int 
             return bytes(raw_bytes)
         except Exception:
             pass
-    img = Image.new("RGB", (size_px, size_px), color=(239, 246, 255))
-    draw = ImageDraw.Draw(img)
-    m = int(size_px * 0.06)
-    draw.rounded_rectangle(
-        [m, m, size_px - m, size_px - m],
-        radius=48,
-        fill=(255, 255, 255),
-        outline=(30, 58, 138),
-        width=10,
-    )
-    try:
-        f_lg = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", size=68)
-        f_md = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", size=40)
-    except Exception:
-        f_lg = ImageFont.load_default()
-        f_md = ImageFont.load_default()
-    draw.text((m + 56, m + 70), "HAPPY PAWS LEARNING", fill=(30, 58, 138), font=f_md)
-    draw.text((m + 56, m + 135), (title or "Math Worksheets")[:42], fill=(15, 23, 42), font=f_lg)
-    buf = io.BytesIO()
-    img.save(buf, format="PNG")
-    return buf.getvalue()
+    return _fallback_cover_png(title=fallback_title, subtitle=fallback_sub)
 
 
 def _download_tpt_font_ttf(label: str, css_family: str) -> Path | None:
@@ -373,7 +592,7 @@ def _render_pdf_to_png_bytes_list(
     for idx in indices:
         if 0 <= idx < total:
             pix = doc[idx].get_pixmap(matrix=mat, alpha=False)
-            out.append((idx + 1, _safe_png_bytes(pix.tobytes("png"), title=f"Page {idx + 1}")))
+            out.append((idx + 1, _ensure_valid_image_bytes(pix.tobytes("png"), fallback_title=f"Page {idx + 1}")))
     doc.close()
     return out
 
@@ -402,6 +621,182 @@ def _build_safe_config(**kwargs):
     return cfg_obj
 
 
+def _item_sig(page_kind: str, item: dict) -> str:
+    if "count" in item and page_kind in ("count_box", "match_num"):
+        return f"{page_kind}:cnt={item.get('count')}:src={item.get('src', ('', ''))[0]}"
+    if "left_n" in item and "right_n" in item:
+        return f"{page_kind}:{item.get('op_sym', item.get('kind', ''))}:{item.get('left_n')}:{item.get('right_n')}"
+    if "tokens" in item and isinstance(item["tokens"], list):
+        tok_str = " ".join(str(v) for _, v in item["tokens"] if str(v).strip())
+        return f"{page_kind}:tok={tok_str}"
+    if "seq" in item and isinstance(item["seq"], list):
+        seq_str = ",".join((s[0] if isinstance(s, (list, tuple)) else str(s)) for s in item["seq"])
+        return f"{page_kind}:seq={seq_str}"
+    return f"{page_kind}:idx={item.get('idx')}:ans={item.get('answer')}"
+
+
+def _mutate_item_non_duplicate(
+    page,
+    item: dict,
+    cfg,
+    rng: random.Random,
+    forbidden_in_page: set[str],
+    forbidden_global: set[str],
+) -> tuple[dict, bool]:
+    grade_tag = GRADE_LEVELS.get(cfg.grade_level, GRADE_LEVELS["Kindergarten (Ages 5-6)"])["grade_tag"]
+    max_num = 5 if grade_tag == "Pre-K" else (10 if grade_tag == "Kindergarten" else 20)
+    kind = page.format_kind
+    new_item = copy.deepcopy(item)
+
+    for allow_global_dup in (False, True):
+        for _ in range(80):
+            cand = copy.deepcopy(item)
+            if "count" in cand and kind in ("count_box", "match_num"):
+                cand["count"] = rng.randint(1, max_num)
+                cand["answer"] = str(cand["count"])
+            elif "left_n" in cand and "right_n" in cand:
+                op = str(cand.get("op_sym", "+"))
+                if op == "-":
+                    hi = rng.randint(3, max_num)
+                    lo = rng.randint(1, max(1, hi - 1))
+                    cand["left_n"] = hi
+                    cand["right_n"] = lo
+                    cand["answer"] = str(hi - lo)
+                elif op == "+":
+                    a = rng.randint(1, max(1, max_num - 1))
+                    b = rng.randint(1, max(1, max_num - a))
+                    cand["left_n"] = a
+                    cand["right_n"] = b
+                    cand["answer"] = str(a + b)
+                else:
+                    a = rng.randint(1, max_num)
+                    b = rng.randint(1, max_num)
+                    cand["left_n"] = a
+                    cand["right_n"] = b
+                    if kind == "compare_sym":
+                        cand["answer"] = ">" if a > b else ("<" if a < b else "=")
+                    elif kind == "pick_max":
+                        cand["answer"] = str(max(a, b))
+                    elif kind == "pick_min":
+                        cand["answer"] = str(min(a, b))
+            elif "tokens" in cand and isinstance(cand["tokens"], list):
+                toks = list(cand["tokens"])
+                if len(toks) == 2 and toks[0][0] == "txt" and toks[1][0] == "box":
+                    m_op = re.match(r"^\s*(\d+)\s*([+-])\s*(\d+)\s*=\s*$", str(toks[0][1]))
+                    m_after = re.match(r"^\s*(\d+)\s*,\s*$", str(toks[0][1]))
+                    m_eo = re.match(r"^\s*(\d+)\s*->\s*$", str(toks[0][1]))
+                    if m_op:
+                        op_ch = m_op.group(2)
+                        if op_ch == "+":
+                            a = rng.randint(1, max(1, max_num - 1))
+                            b = rng.randint(1, max(1, max_num - a))
+                            toks[0] = ("txt", f"{a} + {b} =")
+                            cand["answer"] = str(a + b)
+                        else:
+                            hi = rng.randint(3, max_num)
+                            lo = rng.randint(1, max(1, hi - 1))
+                            toks[0] = ("txt", f"{hi} - {lo} =")
+                            cand["answer"] = str(hi - lo)
+                    elif m_after:
+                        n_after = rng.randint(1, max(2, max_num - 1))
+                        toks[0] = ("txt", f"{n_after},")
+                        cand["answer"] = str(n_after + 1)
+                    elif m_eo:
+                        n_eo = rng.randint(1, max_num)
+                        toks[0] = ("txt", f"{n_eo} ->")
+                        cand["answer"] = "EVEN" if n_eo % 2 == 0 else "ODD"
+                elif len(toks) == 2 and toks[0][0] == "box" and toks[1][0] == "txt":
+                    m_bef = re.match(r"^\s*,\s*(\d+)\s*$", str(toks[1][1]))
+                    if m_bef:
+                        n_bef = rng.randint(2, max(3, max_num))
+                        toks[1] = ("txt", f", {n_bef}")
+                        cand["answer"] = str(n_bef - 1)
+                elif len(toks) == 3 and toks[1][0] == "box":
+                    m_add_p = re.match(r"^\s*(\d+)\s*\+\s*$", str(toks[0][1]))
+                    m_eq_p = re.match(r"^\s*=\s*(\d+)\s*$", str(toks[2][1]))
+                    m_sub_p = re.match(r"^\s*(\d+)\s*-\s*$", str(toks[0][1]))
+                    if m_add_p and m_eq_p:
+                        pa = rng.randint(1, max(1, max_num - 2))
+                        pb = rng.randint(1, max(1, max_num - pa))
+                        toks[0] = ("txt", f"{pa} +")
+                        toks[2] = ("txt", f"= {pa + pb}")
+                        cand["answer"] = str(pb)
+                    elif m_sub_p and m_eq_p:
+                        hi = rng.randint(3, max_num)
+                        sub_v = rng.randint(1, max(1, hi - 1))
+                        toks[0] = ("txt", f"{hi} -")
+                        toks[2] = ("txt", f"= {hi - sub_v}")
+                        cand["answer"] = str(sub_v)
+                cand["tokens"] = toks
+
+            sig = _item_sig(kind, cand)
+            in_page_dup = sig in forbidden_in_page
+            in_glob_dup = (not allow_global_dup) and (sig in forbidden_global)
+            if not in_page_dup and not in_glob_dup:
+                return cand, True
+
+    return new_item, False
+
+
+def _enforce_strict_dedup(
+    pages: list,
+    cfg,
+    categories_map: dict[str, list[Path]],
+    seed_val: int,
+) -> tuple[list, int]:
+    pgs, base_chg = deduplicate_packet_items(pages, cfg, categories_map, seed_val=seed_val)
+    rng = random.Random(int(seed_val) + 9091)
+    extra_chg = 0
+    seen_global: set[str] = set()
+
+    for p in pgs:
+        seen_in_page: set[str] = set()
+        for i, it in enumerate(getattr(p, "items", [])):
+            sig = _item_sig(p.format_kind, it)
+            if sig in seen_in_page or sig in seen_global:
+                fixed_it, ok = _mutate_item_non_duplicate(
+                    p,
+                    it,
+                    cfg,
+                    rng,
+                    forbidden_in_page=seen_in_page,
+                    forbidden_global=seen_global,
+                )
+                if ok:
+                    p.items[i] = fixed_it
+                    extra_chg += 1
+                    sig = _item_sig(p.format_kind, fixed_it)
+            seen_in_page.add(sig)
+            seen_global.add(sig)
+
+        if getattr(p, "format_kind", "") == "match_num" and getattr(p, "items", []):
+            p.extra["right_nums"] = [it["count"] for it in p.items if "count" in it]
+            rng.shuffle(p.extra["right_nums"])
+
+    return pgs, base_chg + extra_chg
+
+
+def _count_duplicate_issues(pages: list) -> tuple[int, int]:
+    within_page_dups = 0
+    cross_page_dups = 0
+    seen_all: set[str] = set()
+    for p in pages:
+        seen_in_page: set[str] = set()
+        for it in getattr(p, "items", []):
+            sig = _item_sig(p.format_kind, it)
+            if sig in seen_in_page:
+                within_page_dups += 1
+            else:
+                seen_in_page.add(sig)
+
+            g_sig = f"{p.format_kind}|{sig}"
+            if g_sig in seen_all:
+                cross_page_dups += 1
+            else:
+                seen_all.add(g_sig)
+    return within_page_dups, cross_page_dups
+
+
 def _build_standard_artifacts(
     pages_data: list,
     cfg,
@@ -412,52 +807,46 @@ def _build_standard_artifacts(
     cover_plan: CoverDesignPlan,
     listing_plan: ListingDesignPlan,
 ) -> dict:
-    full_pdf = (
-        render_pdf_from_pages(
-            pages_data,
-            cfg,
-            custom_font_path=effective_font_path,
-            include_answer_key=include_answer_key,
-        )
-        if callable(render_pdf_from_pages)
-        else b""
+    full_pdf = render_pdf_from_pages(
+        pages_data,
+        cfg,
+        custom_font_path=effective_font_path,
+        include_answer_key=include_answer_key,
     )
-    ws_only_pdf = (
-        render_pdf_from_pages(
-            pages_data,
-            cfg,
-            custom_font_path=effective_font_path,
-            include_answer_key=False,
-        )
-        if callable(render_pdf_from_pages)
-        else b""
+    ws_only_pdf = render_pdf_from_pages(
+        pages_data,
+        cfg,
+        custom_font_path=effective_font_path,
+        include_answer_key=False,
     )
     preview_page_nums = select_4_preview_pages(pages_data)
-    preview_pdf = (
-        render_pdf_from_pages(
-            pages_data,
-            cfg,
-            custom_font_path=effective_font_path,
-            page_subset=preview_page_nums,
-            include_answer_key=False,
-        )
-        if callable(render_pdf_from_pages)
-        else b""
+    preview_pdf = render_pdf_from_pages(
+        pages_data,
+        cfg,
+        custom_font_path=effective_font_path,
+        page_subset=preview_page_nums,
+        include_answer_key=False,
     )
     cover_first_3 = _render_pdf_to_png_bytes_list(ws_only_pdf, zoom=1.0, page_indices=[0, 1, 2])
-    raw_cover = (
-        render_square_cover_png(
-            cfg,
-            pages_data,
-            [b for _, b in cover_first_3],
-            categories_map,
-            size_px=1200,
-            cover_plan=cover_plan,
-        )
-        if callable(render_square_cover_png)
-        else b""
+    raw_cover = None
+    if callable(_wg_render_square_cover_png):
+        try:
+            raw_cover = _wg_render_square_cover_png(
+                cfg,
+                pages_data,
+                [b for _, b in cover_first_3],
+                categories_map,
+                size_px=1200,
+                cover_plan=cover_plan,
+            )
+        except Exception:
+            raw_cover = None
+    cover_png = _ensure_valid_image_bytes(
+        raw_cover,
+        fallback_title=getattr(cover_plan, "headline", "Math Worksheets"),
+        fallback_sub=getattr(cover_plan, "subheadline", "Printable Activity Pack"),
     )
-    cover_png = _safe_png_bytes(raw_cover, title=getattr(cover_plan, "headline", "Math Worksheets"))
+
     preview_pngs: list[tuple[int, bytes]] = []
     if fitz and ws_only_pdf:
         try:
@@ -465,10 +854,11 @@ def _build_standard_artifacts(
             for p_num in preview_page_nums:
                 if 1 <= p_num <= len(doc_full):
                     pix = doc_full[p_num - 1].get_pixmap(matrix=fitz.Matrix(1.3, 1.3), alpha=False)
-                    preview_pngs.append((p_num, _safe_png_bytes(pix.tobytes("png"), title=f"Page {p_num}")))
+                    preview_pngs.append((p_num, _ensure_valid_image_bytes(pix.tobytes("png"), fallback_title=f"Page {p_num}")))
             doc_full.close()
         except Exception:
             preview_pngs = []
+
     listing_dict = {
         "title": listing_plan.title,
         "tags": listing_plan.tags,
@@ -484,35 +874,6 @@ def _build_standard_artifacts(
         "listing_kit": listing_dict,
         "zip_bytes": zip_bytes,
     }
-
-
-def _count_duplicate_issues(pages: list) -> tuple[int, int]:
-    within_page_dups = 0
-    cross_page_dups = 0
-    seen_all: set[str] = set()
-    for p in pages:
-        seen_in_page: set[str] = set()
-        for it in getattr(p, "items", []):
-            if "count" in it and p.format_kind in ("count_box", "match_num"):
-                sig = f"{p.format_kind}:cnt={it.get('count')}:src={it.get('src', ('', ''))[0]}"
-            elif "left_n" in it and "right_n" in it:
-                sig = f"{p.format_kind}:{it.get('op_sym', '')}:{it.get('left_n')}:{it.get('right_n')}"
-            elif "tokens" in it:
-                sig = f"{p.format_kind}:{' '.join(str(v) for _, v in it.get('tokens', []))}"
-            else:
-                sig = f"{p.format_kind}:{it.get('idx')}:{it.get('answer')}"
-
-            if sig in seen_in_page:
-                within_page_dups += 1
-            else:
-                seen_in_page.add(sig)
-
-            g_sig = f"{p.format_kind}|{sig}"
-            if g_sig in seen_all:
-                cross_page_dups += 1
-            else:
-                seen_all.add(g_sig)
-    return within_page_dups, cross_page_dups
 
 
 st.title("🐾 Happy Paws Learning — Worksheet Studio")
@@ -708,8 +1069,8 @@ cfg_key = (
 )
 
 if "std_pages_data" not in st.session_state or st.session_state.get("std_last_cfg_key") != cfg_key:
-    fresh_pages = generate_packet_data(cfg, categories_map) if callable(generate_packet_data) else []
-    fresh_pages, _ = deduplicate_packet_items(fresh_pages, cfg, categories_map, seed_val=int(seed))
+    fresh_pages = generate_packet_data(cfg, categories_map)
+    fresh_pages, _ = _enforce_strict_dedup(fresh_pages, cfg, categories_map, seed_val=int(seed))
     st.session_state["std_pages_data"] = fresh_pages
     st.session_state["std_last_cfg_key"] = cfg_key
     st.session_state["dedup_status_msg"] = ""
@@ -770,15 +1131,15 @@ def _gemini_guided_seed_and_dedup(current_pages: list) -> tuple[list, int, str]:
     pgs = current_pages
     total_changed = 0
     for pass_i in range(6):
-        pgs, chg = deduplicate_packet_items(
+        pgs, chg = _enforce_strict_dedup(
             pgs,
             cfg,
             categories_map,
-            seed_val=int(seed) + seed_offset + pass_i * 37,
+            seed_val=int(seed) + seed_offset + pass_i * 41,
         )
         total_changed += chg
-        w_dup, c_dup = _count_duplicate_issues(pgs)
-        if w_dup == 0 and c_dup == 0:
+        w_dup, _ = _count_duplicate_issues(pgs)
+        if w_dup == 0 and total_changed > 0:
             break
 
     w_after, c_after = _count_duplicate_issues(pgs)
@@ -812,8 +1173,8 @@ with col_a1:
             cfg.seed,
             cfg.topic_order_mode,
         )
-        fresh = generate_packet_data(cfg, categories_map) if callable(generate_packet_data) else []
-        fresh, _ = deduplicate_packet_items(fresh, cfg, categories_map, seed_val=next_seed)
+        fresh = generate_packet_data(cfg, categories_map)
+        fresh, _ = _enforce_strict_dedup(fresh, cfg, categories_map, seed_val=next_seed)
         st.session_state["std_pages_data"] = fresh
         st.session_state["std_last_cfg_key"] = new_cfg_key
         st.session_state["dedup_status_msg"] = ""
@@ -939,7 +1300,11 @@ if st.session_state.get("std_art_cache_key") != art_cache_key:
 art = st.session_state["std_artifacts"]
 full_pdf = art["full_pdf"]
 preview_pdf = art["preview_pdf"]
-cover_png = _safe_png_bytes(art.get("cover_png"), title=getattr(cover_plan, "headline", "Math Worksheets"))
+cover_png = _ensure_valid_image_bytes(
+    art.get("cover_png"),
+    fallback_title=getattr(cover_plan, "headline", "Math Worksheets"),
+    fallback_sub=getattr(cover_plan, "subheadline", "Printable Activity Pack"),
+)
 preview_pngs = art["preview_pngs"]
 listing_kit = art["listing_kit"]
 zip_bytes = art["zip_bytes"]
@@ -1041,7 +1406,7 @@ with tab1:
             p_cols = st.columns(2)
             for idx, (p_num, p_bytes) in enumerate(preview_pngs):
                 with p_cols[idx % 2]:
-                    st.image(_safe_png_bytes(p_bytes, title=f"Page {p_num}"), caption=f"หน้า {p_num}", use_container_width=True)
+                    st.image(_ensure_valid_image_bytes(p_bytes, fallback_title=f"Page {p_num}"), caption=f"หน้า {p_num}", use_container_width=True)
 
 with tab2:
     top_f1, top_f2 = st.columns([1.4, 1.6])
@@ -1077,7 +1442,7 @@ with tab2:
         for col_i, (pdf_pg_num, png_b) in enumerate(rendered_batch):
             lbl = f"ใบงาน หน้า {pdf_pg_num}" if pdf_pg_num <= len(pages_data) else f"เฉลย หน้า {pdf_pg_num - len(pages_data)}"
             with view_cols[col_i % 3]:
-                st.image(_safe_png_bytes(png_b, title=lbl), caption=lbl, use_container_width=True)
+                st.image(_ensure_valid_image_bytes(png_b, fallback_title=lbl), caption=lbl, use_container_width=True)
     else:
         st.info("ดาวน์โหลดไฟล์ PDF เพื่อเปิดดูครบทุกหน้าครับ")
 
