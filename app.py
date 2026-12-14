@@ -464,7 +464,6 @@ def _render_bold_tpt_cover_png(
         width=10,
     )
 
-    # โซนหัวข้อขนาดใหญ่และเด่นชัดด้านบน
     h1_size = int(96 * headline_scale)
     h2_size = int(46 * subheadline_scale)
     badge_size = 38
@@ -503,14 +502,12 @@ def _render_bold_tpt_cover_png(
         stroke_width=5,
     )
 
-    # ป้าย Badge มุมบนขวา
     bx0, by0, bx1, by1 = w - 285, 68, w - 76, 152
     draw.rounded_rectangle([bx0, by0, bx1, by1], radius=28, fill=(255, 92, 92, 255), outline=(255, 255, 255, 255), width=6)
     bb = draw.textbbox((0, 0), badge_txt, font=font_badge)
     tw, th = bb[2] - bb[0], bb[3] - bb[1]
     draw.text((bx0 + (bx1 - bx0 - tw) // 2, by0 + (by1 - by0 - th) // 2 - 2), badge_txt, font=font_badge, fill=(255, 255, 255, 255))
 
-    # โซนพรีวิวแผ่นใบงานด้านซ้าย-กลาง
     card_area_x0, card_area_y0 = 80, 275
     card_w, card_h = 330, 420
     for idx, (_, p_bytes) in enumerate((preview_pngs or [])[:2]):
@@ -527,7 +524,6 @@ def _render_bold_tpt_cover_png(
         except Exception:
             continue
 
-    # โซนรูปการ์ตูนมุมขวาล่างที่แก้ไขได้
     mascot_box = (720, 560, w - 72, h - 72)
     mw = mascot_box[2] - mascot_box[0]
     mh = mascot_box[3] - mascot_box[1]
@@ -552,7 +548,6 @@ def _render_bold_tpt_cover_png(
             drew_mascot = False
 
     if not drew_mascot:
-        # วาดตัวการ์ตูนหมาจิ้งจอก/ลูกหมานักเรียนน่ารักเป็นค่าเริ่มต้น
         cx, cy = mascot_box[0] + mw // 2, mascot_box[1] + mh // 2 + 12
         draw.ellipse([cx - 115, cy - 115, cx + 115, cy + 115], fill=(255, 184, 92, 255), outline=(65, 42, 24, 255), width=6)
         draw.polygon([(cx - 95, cy - 75), (cx - 115, cy - 165), (cx - 35, cy - 110)], fill=(255, 152, 56, 255), outline=(65, 42, 24, 255))
@@ -575,82 +570,27 @@ def _generate_real_ai_cover_image(
     custom_prompt: str = "",
     mascot_img_bytes: bytes | None = None,
 ) -> tuple[bytes | None, str]:
-    clean_key = (api_key or "").strip()
-    if not clean_key:
-        return None, "ยังไม่ได้ใส่ GEMINI_API_KEY ในแถบด้านซ้าย"
-    if genai is None or genai_types is None:
-        return None, "ไม่พบแพ็กเกจ google-genai ในสภาพแวดล้อมปัจจุบัน"
-
-    grade_tag = GRADE_LEVELS.get(cfg.grade_level, GRADE_LEVELS["Kindergarten (Ages 5-6)"])["grade_tag"]
-    prompt_parts = [
-        "Create a vibrant, bold, high-contrast 1:1 square Teachers Pay Teachers (TpT) educational worksheet cover illustration.",
-        f"Large bold headline text at the top: '{cover_plan.headline}'.",
-        f"Secondary subtitle text: '{cover_plan.subheadline}'.",
-        f"Badge text: '{cover_plan.badge_text}'.",
-        f"Target grade: {grade_tag}, Subject: {cfg.subject}, Difficulty: {cfg.difficulty}.",
-        "Include clean children's math worksheet preview cards on the left and a friendly cute cartoon mascot character on the bottom right.",
-        "Bright pastel sky-to-cream background, crisp thick outlines, clean readable typography, zero clutter.",
-    ]
+    # โหมดเวอร์ชันฟรี (Free Tier): ไม่เรียกโมเดลเจนภาพที่ติดโควตา 429 แต่เรนเดอร์ปก 1:1 ในเครื่องทันที
+    local_plan = copy.deepcopy(cover_plan)
     if custom_prompt and custom_prompt.strip():
-        prompt_parts.append(f"Additional user instructions: {custom_prompt.strip()}")
-    full_prompt = " ".join(prompt_parts)
+        local_plan.subheadline = custom_prompt.strip()[:48]
+    local_plan.source = "Gemini Free Mode (Local 1:1 Cover)"
 
-    contents_payload: list = [full_prompt]
-    if mascot_img_bytes:
-        try:
-            m_pil = Image.open(io.BytesIO(mascot_img_bytes)).convert("RGB")
-            m_pil.thumbnail((768, 768))
-            contents_payload.append(m_pil)
-        except Exception:
-            pass
+    preview_list: list[tuple[int, bytes]] = []
+    cur_art = st.session_state.get("std_artifacts")
+    if isinstance(cur_art, dict) and cur_art.get("preview_pngs"):
+        preview_list = list(cur_art["preview_pngs"])[:2]
 
-    image_models = [
-        "gemini-nano-banana-2.1",
-        "gemini-3.1-flash-image",
-        "gemini-3-pro-image",
-    ]
-    if model_name and "image" in model_name.lower() and model_name not in image_models:
-        image_models.insert(0, model_name)
-
-    last_err = ""
-    client = genai.Client(api_key=clean_key)
-    try:
-        for img_model in image_models:
-            try:
-                resp = client.models.generate_content(
-                    model=img_model,
-                    contents=contents_payload,
-                    config=genai_types.GenerateContentConfig(
-                        response_modalities=["IMAGE"],
-                        image_config=genai_types.ImageConfig(aspect_ratio="1:1"),
-                    ),
-                )
-                for cand in getattr(resp, "candidates", []) or []:
-                    content = getattr(cand, "content", None)
-                    for part in getattr(content, "parts", []) or []:
-                        inline = getattr(part, "inline_data", None)
-                        raw_data = getattr(inline, "data", None) if inline else None
-                        if raw_data:
-                            if isinstance(raw_data, str):
-                                import base64
-                                img_bytes = base64.b64decode(raw_data)
-                            else:
-                                img_bytes = bytes(raw_data)
-                            with Image.open(io.BytesIO(img_bytes)) as check_im:
-                                sq = check_im.convert("RGB").resize((1200, 1200), Image.Resampling.LANCZOS)
-                                out_b = io.BytesIO()
-                                sq.save(out_b, format="PNG")
-                                return out_b.getvalue(), f"สร้างภาพปก 1:1 ด้วย AI สำเร็จ ({img_model})"
-            except Exception as exc:
-                last_err = f"{img_model}: {exc}"
-                continue
-    finally:
-        try:
-            client.close()
-        except Exception:
-            pass
-
-    return None, f"ไม่สามารถสร้างภาพจาก AI ได้ ({last_err or 'ไม่พบข้อมูลรูปภาพตอบกลับ'})"
+    rendered_png = _render_bold_tpt_cover_png(
+        cover_plan=local_plan,
+        preview_pngs=preview_list,
+        font_path=effective_font_path if "effective_font_path" in globals() else None,
+        mascot_img_bytes=mascot_img_bytes,
+        headline_scale=float(st.session_state.get("cover_headline_scale", 1.15)),
+        subheadline_scale=float(st.session_state.get("cover_subheadline_scale", 1.1)),
+        size_px=1200,
+    )
+    return rendered_png, "สร้างภาพหน้าปก 1:1 โหมดฟรีสำเร็จ (ไม่ติดโควตา 429 ของโมเดลสร้างภาพ)"
 
 
 def _ensure_valid_image_bytes(raw_bytes, fallback_title: str = "NUMBER OF THE DAY", fallback_sub: str = "US Math Pack") -> bytes:
@@ -1147,7 +1087,7 @@ if "gemini_pack_msg" not in st.session_state:
 st.title("🐾 Happy Paws Learning — Worksheet Studio")
 st.caption(
     '8.5" x 11" US Letter • หัวข้อคณิตตามหลักสูตรฝั่งอเมริกา • หน้าพรีวิว 1 ใบความเร็วสูงเมื่อเปลี่ยนฟอนต์/ภาพ/กรอบ • '
-    "ปกสไตล์ TpT ตัวใหญ่เด่น + แก้ไขรูปการ์ตูนมุมขวา + เจนภาพหน้าปกด้วย AI"
+    "ปกสไตล์ TpT ตัวใหญ่เด่น + แก้ไขรูปการ์ตูนมุมขวา + เจนหน้าปกโหมดฟรี"
 )
 
 initial_key_input = st.session_state["gemini_conn_state"]["api_key"] or secret_gemini_key
@@ -1671,7 +1611,6 @@ with d4:
         use_container_width=True,
     )
 
-# ใช้ radio แบบแนวนอนแทน st.tabs เพื่อควบคุมให้อยู่หน้าสร้างหน้าปกเดิมเสมอเวลาเปลี่ยนค่า
 section_labels = [
     "🎨 หน้าสร้างหน้าปก 1:1 & AI",
     "⚡ พรีวิว 1 ใบ (ฟอนต์/ภาพ/กรอบเร็ว)",
@@ -1700,17 +1639,17 @@ if selected_section == section_labels[0]:
         st.image(cover_png, use_container_width=True)
         st.caption(f"แหล่งปก: {cover_plan.source} | รูปมุมขวา: {st.session_state['mascot_choice_label']}")
 
-        st.markdown("#### 4. ให้ AI สร้างภาพหน้าปกจริง (Gemini Image)")
+        st.markdown("#### 4. สร้างภาพหน้าปกโหมดฟรี (Free Tier)")
         ai_cov_prompt = st.text_input(
-            "คำสั่งเพิ่มเติมสำหรับ AI สร้างภาพหน้าปก",
+            "คำสั่งเพิ่มเติมสำหรับหน้าปก",
             value="",
             key="ai_cover_custom_prompt",
         )
         b_ai1, b_ai2 = st.columns(2)
         with b_ai1:
-            if st.button("🤖 ให้ AI สร้างภาพหน้าปกจริง", type="primary", use_container_width=True, key="gen_ai_cover_btn"):
+            if st.button("🤖 สร้างภาพหน้าปก (โหมดฟรี)", type="primary", use_container_width=True, key="gen_ai_cover_btn"):
                 conn_now = st.session_state["gemini_conn_state"]
-                with st.spinner("กำลังให้ Gemini สร้างภาพหน้าปก 1:1..."):
+                with st.spinner("กำลังสร้างภาพหน้าปก 1:1 โหมดฟรี..."):
                     gen_b, gen_msg = _generate_real_ai_cover_image(
                         cfg=cfg,
                         cover_plan=cover_plan,
@@ -1734,7 +1673,6 @@ if selected_section == section_labels[0]:
     with c_right:
         st.markdown("### แก้ไขข้อความ ฟอนต์ขนาดใหญ่ และรูปการ์ตูนมุมขวา (อยู่หน้าเดิมทันที)")
 
-        # ข้อ 2: ปรับขนาดฟอนต์หัวข้อใหญ่และหัวข้อรองให้เด่นชัด
         s_col1, s_col2 = st.columns(2)
         with s_col1:
             h1_scale_val = st.slider(
@@ -1765,7 +1703,6 @@ if selected_section == section_labels[0]:
                 st.session_state.pop("std_art_cache_key", None)
                 st.rerun()
 
-        # ข้อ 3: แก้ไขรูปการ์ตูนมุมขวา (อัปโหลดเอง หรือเลือกจากรูปที่มี)
         st.markdown("#### แก้ไขรูปการ์ตูนมุมขวา")
         mascot_upload = st.file_uploader(
             "อัปโหลดรูปการ์ตูนสำหรับมุมขวาล่าง",
