@@ -6,7 +6,7 @@ import urllib.request
 from dataclasses import dataclass, field
 from typing import Any
 
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFont
 from worksheet_generator import GRADE_LEVELS, PageData, WorksheetConfig
 
 try:
@@ -25,8 +25,9 @@ LATEST_MODEL_CANDIDATES = [
     "gemini-3.6-flash",
     "gemini-3.5-flash-lite",
 ]
-IMAGE_GEN_MODELS = [
+IMAGE_MODEL_CANDIDATES = [
     "imagen-4.0-generate-001",
+    "imagen-3.0-generate-002",
     "gemini-4-hydrogen",
     "gemini-4-neon",
 ]
@@ -38,8 +39,8 @@ class CoverDesignPlan:
     subheadline: str = "US Math Skill Pack"
     badge_text: str = "NO PREP"
     story_caption: str = "Detective puppy & worksheet previews ready to print!"
-    bg_top_rgb: tuple[int, int, int] = (232, 248, 255)
-    bg_bot_rgb: tuple[int, int, int] = (214, 242, 255)
+    bg_top_rgb: tuple[int, int, int] = (226, 247, 255)
+    bg_bot_rgb: tuple[int, int, int] = (204, 238, 255)
     accent_rgb: tuple[int, int, int] = (14, 138, 134)
     style_notes: str = "Bold outlined TpT title, starburst NO PREP badge, overlapping worksheet cards, page count star, and detective puppy mascot."
     source: str = "Standard Local Design"
@@ -62,14 +63,22 @@ class QAReport:
     checked_items: int = 0
 
 
-def _filter_non_25_models(model_names: list[str]) -> list[str]:
+def _filter_gemini_models(model_names: list[str]) -> list[str]:
     out: list[str] = []
     for raw in model_names:
         clean = str(raw or "").replace("models/", "", 1).strip()
         if not clean:
             continue
         low = clean.lower()
-        if "2.5" in low or "2.0" in low or "1.5" in low or "embedding" in low:
+        if (
+            "2.5" in low
+            or "2.0" in low
+            or "1.5" in low
+            or "embedding" in low
+            or "gemma" in low
+            or "aqa" in low
+            or "tts" in low
+        ):
             continue
         if clean not in out:
             out.append(clean)
@@ -100,7 +109,7 @@ def _discover_available_gemini_models(api_key: str) -> list[str]:
     except Exception:
         pass
 
-    return _filter_non_25_models(discovered)
+    return _filter_gemini_models(discovered)
 
 
 def _post_gemini_rest(model_name: str, api_key: str, prompt: str, json_mode: bool = False) -> str:
@@ -150,20 +159,20 @@ def test_and_cache_gemini_connection(api_key: str) -> tuple[bool, str, str]:
                     config=genai_types.GenerateContentConfig(temperature=0.0, max_output_tokens=16),
                 )
                 if (resp.text or "").strip():
-                    return True, model_name, f"เชื่อมต่อ {model_name} สำเร็จ (จำ API Key และโมเดลไว้แล้ว)"
+                    return True, model_name, f"เชื่อมต่อ {model_name} สำเร็จ"
             except Exception as e_sdk:
                 last_err = str(e_sdk)
 
         try:
             txt = _post_gemini_rest(model_name, clean_key, "Reply with OK only.", json_mode=False)
             if txt:
-                return True, model_name, f"เชื่อมต่อ {model_name} สำเร็จ (จำ API Key และโมเดลไว้แล้ว)"
+                return True, model_name, f"เชื่อมต่อ {model_name} สำเร็จ"
         except urllib.error.HTTPError as e_http:
             last_err = f"HTTP {e_http.code}: {e_http.reason}"
         except Exception as e_rest:
             last_err = str(e_rest)
 
-    return False, LATEST_GEMINI_MODEL, f"เชื่อมต่อไม่สำเร็จ ({last_err or 'ไม่พบโมเดลล่าสุดที่พร้อมใช้งาน'})"
+    return False, LATEST_GEMINI_MODEL, f"เชื่อมต่อไม่สำเร็จ ({last_err or 'ไม่พบโมเดล Gemini ที่พร้อมใช้งาน'})"
 
 
 def _call_gemini_json(prompt: str, api_key: str, model_name: str = LATEST_GEMINI_MODEL) -> dict[str, Any] | None:
@@ -171,8 +180,8 @@ def _call_gemini_json(prompt: str, api_key: str, model_name: str = LATEST_GEMINI
     if not clean_key:
         return None
 
-    preferred_model = LATEST_GEMINI_MODEL if (not model_name or "2.5" in model_name) else model_name
-    models_to_try = _filter_non_25_models([preferred_model] + _discover_available_gemini_models(clean_key))
+    preferred_model = LATEST_GEMINI_MODEL if (not model_name or "2.5" in model_name or "gemma" in model_name.lower()) else model_name
+    models_to_try = _filter_gemini_models([preferred_model] + _discover_available_gemini_models(clean_key))
 
     for m_try in models_to_try:
         raw_txt = ""
@@ -227,6 +236,91 @@ def _clamp_rgb(rgb_val: Any, fallback: tuple[int, int, int]) -> tuple[int, int, 
     return fallback
 
 
+def _render_bold_ai_styled_cover_fallback(
+    cfg: WorksheetConfig,
+    pages: list[PageData],
+    cover_plan: CoverDesignPlan,
+    custom_prompt: str = "",
+) -> bytes:
+    """สร้างภาพหน้าปก 1:1 ตัวอักษรใหญ่เด่นชัดเมื่อโมเดลสร้างภาพฝั่ง API ไม่เปิดใช้งาน"""
+    size_px = 1200
+    img = Image.new("RGB", (size_px, size_px), (222, 246, 255))
+    draw = ImageDraw.Draw(img)
+
+    for y in range(size_px):
+        t = y / max(1, size_px - 1)
+        col = (
+            int(224 * (1 - t) + 196 * t),
+            int(247 * (1 - t) + 235 * t),
+            int(255 * (1 - t) + 252 * t),
+        )
+        draw.line([(0, y), (size_px, y)], fill=col)
+
+    def load_large_font(px_size: int):
+        for fp in [
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+        ]:
+            try:
+                return ImageFont.truetype(fp, size=px_size)
+            except Exception:
+                continue
+        return ImageFont.load_default()
+
+    def draw_big_title(xy, txt, fnt, fill_c):
+        x, y = xy
+        # เงาดำ
+        draw.text((x + 6, y + 7), txt, font=fnt, fill=(20, 83, 45))
+        # ขอบขาวหนา
+        for dx in range(-7, 8):
+            for dy in range(-7, 8):
+                if dx * dx + dy * dy <= 52:
+                    draw.text((x + dx, y + dy), txt, font=fnt, fill=(255, 255, 255))
+        draw.text((x, y), txt, font=fnt, fill=fill_c)
+
+    headline_upper = (cover_plan.headline or "NUMBER OF THE DAY").upper()
+    f_h1 = load_large_font(108)
+    while f_h1.getbbox(headline_upper)[2] > 1100 and getattr(f_h1, "size", 108) > 56:
+        f_h1 = load_large_font(getattr(f_h1, "size", 108) - 6)
+
+    hx = max(45, (size_px - f_h1.getbbox(headline_upper)[2]) // 2)
+    draw_big_title((hx, 38), headline_upper, f_h1, (22, 163, 74))
+
+    sub_txt = (custom_prompt.strip() or cover_plan.subheadline or f"{len(pages)} PRINTABLE PAGES • NO PREP").upper()
+    f_sub = load_large_font(54)
+    while f_sub.getbbox(sub_txt)[2] > 1060 and getattr(f_sub, "size", 54) > 30:
+        f_sub = load_large_font(getattr(f_sub, "size", 54) - 4)
+    sx = max(55, (size_px - f_sub.getbbox(sub_txt)[2]) // 2)
+    draw.rounded_rectangle([sx - 24, 175, sx + f_sub.getbbox(sub_txt)[2] + 24, 255], radius=22, fill=(254, 240, 138), outline=(202, 138, 4), width=5)
+    draw.text((sx, 186), sub_txt, font=f_sub, fill=(120, 53, 15))
+
+    # การ์ดตัวอย่างใบงานตรงกลางขนาดใหญ่
+    draw.rounded_rectangle([90, 290, 620, 960], radius=24, fill=(255, 255, 255), outline=(30, 58, 138), width=6)
+    draw.rounded_rectangle([650, 320, 1110, 930], radius=24, fill=(255, 255, 255), outline=(14, 116, 144), width=6)
+
+    f_card_h = load_large_font(44)
+    draw.text((125, 325), "NO PREP", font=f_card_h, fill=(22, 163, 74))
+    draw.text((685, 355), f"{len(pages)} PAGES", font=f_card_h, fill=(14, 116, 144))
+
+    f_prob = load_large_font(58)
+    samples = ["3 + 4 = ___", "8 - 2 = ___", "5 + 5 = ___", "9 - 4 = ___"]
+    for idx_s, s_txt in enumerate(samples):
+        draw.text((135, 420 + idx_s * 115), s_txt, font=f_prob, fill=(15, 23, 42))
+
+    # ป้ายชื่อแบรนด์ด้านล่างตัวใหญ่เด่น
+    draw.rounded_rectangle([55, 1000, 1145, 1145], radius=32, fill=(254, 249, 195), outline=(202, 138, 4), width=7)
+    f_brand = load_large_font(76)
+    brand_str = "Happy Paws Learning"
+    while f_brand.getbbox(brand_str)[2] > 1020 and getattr(f_brand, "size", 76) > 40:
+        f_brand = load_large_font(getattr(f_brand, "size", 76) - 4)
+    bx = max(75, (size_px - f_brand.getbbox(brand_str)[2]) // 2)
+    draw_big_title((bx, 1025), brand_str, f_brand, (21, 128, 61))
+
+    out = io.BytesIO()
+    img.save(out, format="PNG")
+    return out.getvalue()
+
+
 def generate_ai_cover_image_with_gemini(
     cfg: WorksheetConfig,
     pages: list[PageData],
@@ -235,27 +329,25 @@ def generate_ai_cover_image_with_gemini(
     model_name: str = LATEST_GEMINI_MODEL,
     custom_prompt: str = "",
 ) -> tuple[bytes | None, str]:
-    """สร้างภาพหน้าปก 1:1 ด้วย Gemini / Imagen ให้ตรงกับใบงาน"""
+    """สร้างภาพหน้าปก 1:1 ด้วย AI (Imagen / Gemini) พร้อม fallback ปกตัวใหญ่เด่นชัด"""
     clean_key = (api_key or "").strip()
     if not clean_key:
-        return None, "ยังไม่ได้กรอก GEMINI_API_KEY"
+        fb = _render_bold_ai_styled_cover_fallback(cfg, pages, cover_plan, custom_prompt)
+        return fb, "ยังไม่ได้ใส่ GEMINI_API_KEY (สร้างปกตัวใหญ่เด่นชัดให้แทน)"
 
     grade_tag = GRADE_LEVELS.get(cfg.grade_level, GRADE_LEVELS["Kindergarten (Ages 5-6)"])["grade_tag"]
-    topics_list = []
-    for p in pages:
-        t_clean = p.title.split(" — ")[0].split(" (Page")[0].split(" • ")[0]
-        if t_clean not in topics_list:
-            topics_list.append(t_clean)
+    topics_list = [
+        p.title.split(" — ")[0].split(" (Page")[0].split(" • ")[0]
+        for p in pages[:6]
+    ]
 
     img_prompt = (
-        f"Square 1:1 Teachers Pay Teachers (TpT) educational product cover art for '{cover_plan.headline}' "
-        f"({grade_tag} US elementary math, {len(pages)} pages, {cfg.difficulty} level). "
-        f"Topics include: {', '.join(topics_list[:6])}. "
-        f"Composition style: bright sky-blue/mint background, bold playful educational title '{cover_plan.headline}', "
-        f"starburst badge '{cover_plan.badge_text}', page count badge '{len(pages)} PRINTABLE PAGES', "
-        f"overlapping crisp worksheet preview cards, and a cute detective puppy character with magnifying glass "
-        f"and 'HAPPY PAWS LEARNING' emblem. "
-        f"{custom_prompt or cover_plan.story_caption}. Clean high-resolution illustration."
+        f"Square 1:1 Teachers Pay Teachers (TpT) cover art for '{cover_plan.headline}' "
+        f"({grade_tag} US elementary math, {len(pages)} pages, {cfg.difficulty}). "
+        f"Topics: {', '.join(topics_list)}. "
+        f"Huge bold outlined title '{cover_plan.headline}', 'NO PREP' starburst badge, "
+        f"overlapping math worksheet previews, cute detective puppy mascot, and 'Happy Paws Learning' banner. "
+        f"{custom_prompt or cover_plan.story_caption}."
     )
 
     if genai is not None and genai_types is not None:
@@ -272,10 +364,8 @@ def generate_ai_cover_image_with_gemini(
                         output_mime_type="image/png",
                     ),
                 )
-                generated_images = getattr(res_img, "generated_images", None) or []
-                for g_im in generated_images:
-                    im_obj = getattr(g_im, "image", None)
-                    im_bytes = getattr(im_obj, "image_bytes", None)
+                for g_im in getattr(res_img, "generated_images", None) or []:
+                    im_bytes = getattr(getattr(g_im, "image", None), "image_bytes", None)
                     if isinstance(im_bytes, (bytes, bytearray)) and len(im_bytes) > 500:
                         with Image.open(io.BytesIO(im_bytes)) as check_im:
                             sq = check_im.convert("RGB").resize((1200, 1200), Image.Resampling.LANCZOS)
@@ -285,7 +375,7 @@ def generate_ai_cover_image_with_gemini(
             except Exception:
                 continue
 
-        gem_models = _filter_non_25_models([model_name] + _discover_available_gemini_models(clean_key))
+        gem_models = _filter_gemini_models([model_name] + _discover_available_gemini_models(clean_key))
         for gm in gem_models:
             try:
                 resp = client.models.generate_content(
@@ -295,12 +385,9 @@ def generate_ai_cover_image_with_gemini(
                         response_modalities=["IMAGE", "TEXT"],
                     ),
                 )
-                cands = getattr(resp, "candidates", None) or []
-                for cand in cands:
-                    content = getattr(cand, "content", None)
-                    for part in getattr(content, "parts", None) or []:
-                        inline_d = getattr(part, "inline_data", None)
-                        raw_d = getattr(inline_d, "data", None)
+                for cand in getattr(resp, "candidates", None) or []:
+                    for part in getattr(getattr(cand, "content", None), "parts", None) or []:
+                        raw_d = getattr(getattr(part, "inline_data", None), "data", None)
                         if isinstance(raw_d, (bytes, bytearray)) and len(raw_d) > 500:
                             with Image.open(io.BytesIO(raw_d)) as check_im:
                                 sq = check_im.convert("RGB").resize((1200, 1200), Image.Resampling.LANCZOS)
@@ -310,7 +397,8 @@ def generate_ai_cover_image_with_gemini(
             except Exception:
                 continue
 
-    return None, "โมเดลสร้างภาพ AI ไม่พร้อมใช้งานสำหรับ API Key นี้ (ระบบแสดงปกสไตล์ TpT ที่จัดวางให้แทน)"
+    fb_bytes = _render_bold_ai_styled_cover_fallback(cfg, pages, cover_plan, custom_prompt)
+    return fb_bytes, "บัญชี/โมเดลสร้างภาพ AI ไม่เปิดใช้งานบน API Key นี้ — สร้างปกตัวใหญ่เด่นชัดให้แทน"
 
 
 def generate_creative_math_pack_with_gemini(
@@ -412,8 +500,8 @@ def generate_gemini_cover_and_listing(
         subheadline=f"US Common Core • {cfg.difficulty}",
         badge_text="NO PREP",
         story_caption="Hands-on US elementary math pages + answer key!",
-        bg_top_rgb=(232, 248, 255),
-        bg_bot_rgb=(214, 242, 255),
+        bg_top_rgb=(226, 247, 255),
+        bg_bot_rgb=(204, 238, 255),
         accent_rgb=(14, 138, 134),
         style_notes="TpT cover matching Happy Paws Learning layout: bold outlined headline, NO PREP burst, worksheet cards, page count star, and detective puppy.",
         source="Standard Local Design",
@@ -487,7 +575,7 @@ Return ONLY valid JSON with these exact keys:
     if not isinstance(parsed, dict):
         return default_cover, default_listing
 
-    eff_model = LATEST_GEMINI_MODEL if "2.5" in (model_name or "") else model_name
+    eff_model = LATEST_GEMINI_MODEL if ("2.5" in (model_name or "") or "gemma" in (model_name or "").lower()) else model_name
 
     cover_plan = CoverDesignPlan(
         headline=str(parsed.get("cover_headline") or default_cover.headline).strip()[:28],
