@@ -26,17 +26,17 @@ SDCARD_DIR = Path("/sdcard/worksheet_factory")
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"}
 
 GRADE_LEVELS = {
-    "Pre-K (Ages 3-4)": {"min_n": 1, "max_n": 6, "max_add": 6, "grade_tag": "Pre-K"},
-    "Kindergarten (Ages 5-6)": {"min_n": 1, "max_n": 12, "max_add": 12, "grade_tag": "Kindergarten"},
+    "Pre-K (Ages 3-4)": {"min_n": 1, "max_n": 5, "max_add": 5, "grade_tag": "Pre-K"},
+    "Kindergarten (Ages 5-6)": {"min_n": 1, "max_n": 10, "max_add": 10, "grade_tag": "Kindergarten"},
     "Grade 1 (Ages 6-7)": {"min_n": 1, "max_n": 20, "max_add": 20, "grade_tag": "Grade 1"},
     "Grade 2 (Ages 7-8)": {"min_n": 2, "max_n": 50, "max_add": 50, "grade_tag": "Grade 2"},
     "Grade 3 (Ages 8-9)": {"min_n": 5, "max_n": 100, "max_add": 100, "grade_tag": "Grade 3"},
 }
 
 DIFFICULTY_PROFILES = {
-    "Easy": {"label": "Easy", "scale": 0.65, "rows_boost": -1},
+    "Easy": {"label": "Easy", "scale": 0.7, "rows_boost": -1},
     "Medium": {"label": "Medium", "scale": 1.0, "rows_boost": 0},
-    "Challenge": {"label": "Challenge", "scale": 1.35, "rows_boost": 1},
+    "Challenge": {"label": "Challenge", "scale": 1.2, "rows_boost": 1},
 }
 
 FRAME_OPTIONS = {
@@ -78,7 +78,7 @@ _READER_CACHE: dict[str, tuple[ImageReader, tuple[float, float]] | None] = {}
 
 def _sanitize_text(text: str) -> str:
     s = str(text or "")
-    s = s.replace("✔", "").replace("✓", "")
+    s = s.replace("✔", "").replace("✓", "").replace("$", "").replace("\\Box", "").replace("\\boxed", "")
     s = re.sub(r"\$\(\s*>\s*,\s*<\s*,\s*=\s*,?\s*\$?\s*greater\s*,\s*less\s*\)", "(>, <, =)", s, flags=re.I)
     s = s.replace("$(>, <, =, $ greater, less)", "(>, <, =)")
     s = re.sub(r"\.\.+", ".", s)
@@ -138,11 +138,11 @@ def _build_diverse_topics_for_grade(grade_tag: str) -> dict[str, tuple[str, str,
         ]
     elif grade_tag == "Kindergarten":
         specs = [
-            ("Counting & Cardinality", "Count objects, match sets to numbers, and compare counts.", "count_box"),
-            ("Comparing Numbers & Quantities", "Compare left and right groups or numbers (>, <, =, greater, less).", "compare_sym"),
+            ("Counting & Cardinality", "Count objects and write how many are in each box.", "count_box"),
+            ("Comparing Numbers & Quantities", "Compare left and right groups and write >, <, or =.", "compare_sym"),
             ("Number Order & Missing Numbers (5-Item)", "Fill in the 2 missing boxes in each 5-number sequence.", "seq_5_fill2"),
-            ("Addition Within 10 / 12", "Solve addition problems and missing addends.", "add_row"),
-            ("Subtraction Within 10 / 12", "Solve subtraction problems and missing subtrahends.", "sub_row"),
+            ("Addition Within 10", "Solve each addition problem and write the sum.", "add_row"),
+            ("Subtraction Within 10", "Solve each subtraction problem and write what remains.", "sub_row"),
             ("Pattern Sequences (A, B, C)", "Look at the pattern and circle A, B, or C for what comes next.", "pattern_abc"),
         ]
     elif grade_tag == "Grade 1":
@@ -411,12 +411,8 @@ def _number_range(cfg: WorksheetConfig, grade_tag: str) -> tuple[int, int]:
     g = GRADE_LEVELS.get(cfg.grade_level, GRADE_LEVELS["Kindergarten (Ages 5-6)"])
     d = DIFFICULTY_PROFILES.get(cfg.difficulty, DIFFICULTY_PROFILES["Medium"])
     low = g["min_n"]
-    high = max(low + 4, int(round(g["max_n"] * d["scale"])))
-    if cfg.difficulty == "Easy":
-        high = max(low + 3, min(g["max_n"], high))
-    elif cfg.difficulty == "Challenge":
-        high = min(100, max(g["max_n"] + 5, high))
-    return low, min(100, high)
+    high = max(low + 3, min(g["max_n"], int(round(g["max_n"] * d["scale"]))))
+    return low, high
 
 
 def _row_count_for_grade_and_diff(
@@ -587,16 +583,16 @@ def _build_seq5_item(
     for _ in range(80):
         direction, step = rng.choice(modes)
         if difficulty == "Easy":
-            step = 1 if step > 2 else step
+            step = 1
             direction = "inc"
 
         span = 4 * step
-        max_start = max(low + span + 4, high)
+        max_start = max(low + span + 2, high)
         if direction == "inc":
             start_v = rng.randint(low, max_start)
             seq_vals = [start_v + i * step for i in range(5)]
         else:
-            start_v = rng.randint(low + span, max(low + span + 6, high))
+            start_v = rng.randint(low + span, max(low + span + 4, high))
             seq_vals = [start_v - i * step for i in range(5)]
 
         b_idx_1, b_idx_2 = rng.choice(blank_patterns)
@@ -634,41 +630,42 @@ def _build_expr_item(
     if kind == "seq_5_fill2":
         return _build_seq5_item(idx, src, low, high, grade_tag, difficulty, rng, used_sigs=used_sigs)
 
-    diff_bonus = 0 if difficulty == "Easy" else (3 if difficulty == "Medium" else 10)
-    cap_hi = min(100, high + diff_bonus)
+    cap_hi = max(5, high)
     used_set = used_sigs if used_sigs is not None else set()
 
     candidate: dict = {}
     for _ in range(80):
-        n1 = rng.randint(low, max(low + 3, cap_hi))
-        n2 = rng.randint(1, max(3, min(20, max(4, cap_hi // 2 + 1))))
-        n3 = rng.randint(1, max(3, min(12, diff_bonus + 4)))
-
         if kind == "missing_add_part":
-            part_a = rng.randint(1, max(2, cap_hi - 2))
-            part_b = rng.randint(1, max(2, min(20, cap_hi)))
-            total_v = part_a + part_b
+            total_v = rng.randint(max(3, low + 2), cap_hi)
+            part_a = rng.randint(1, max(1, total_v - 1))
+            part_b = total_v - part_a
             tokens = [("txt", f"{part_a} +"), ("box", "blank"), ("txt", f"= {total_v}")]
             ans = str(part_b)
         elif kind == "missing_sub_part":
-            hi_v = rng.randint(max(4, low + 2), max(6, cap_hi))
+            hi_v = rng.randint(max(3, low + 2), cap_hi)
             sub_v = rng.randint(1, max(1, hi_v - 1))
             rem_v = hi_v - sub_v
             tokens = [("txt", f"{hi_v} -"), ("box", "blank"), ("txt", f"= {rem_v}")]
             ans = str(sub_v)
         elif kind == "triple_add":
-            tokens = [("txt", f"{n1} + {n2} + {n3} ="), ("box", "ans")]
-            ans = str(n1 + n2 + n3)
+            a_t = rng.randint(1, max(2, cap_hi // 2))
+            b_t = rng.randint(1, max(2, cap_hi // 2))
+            c_t = rng.randint(1, max(2, cap_hi // 2))
+            tokens = [("txt", f"{a_t} + {b_t} + {c_t} ="), ("box", "ans")]
+            ans = str(a_t + b_t + c_t)
         elif kind == "add_sub_mix":
-            hi_mix = n1 + n2
+            a_m = rng.randint(1, max(2, cap_hi // 2))
+            b_m = rng.randint(1, max(2, cap_hi // 2))
+            hi_mix = a_m + b_m
             sub_part = rng.randint(1, max(1, hi_mix - 1))
-            tokens = [("txt", f"{n1} + {n2} - {sub_part} ="), ("box", "ans")]
+            tokens = [("txt", f"{a_m} + {b_m} - {sub_part} ="), ("box", "ans")]
             ans = str(hi_mix - sub_part)
         else:
-            a_v = rng.randint(low, max(low + 2, cap_hi - 2))
-            b_v = rng.randint(1, max(2, min(20, cap_hi)))
+            sum_target = rng.randint(max(2, low + 1), cap_hi)
+            a_v = rng.randint(1, max(1, sum_target - 1))
+            b_v = sum_target - a_v
             tokens = [("txt", f"{a_v} + {b_v} ="), ("box", "ans")]
-            ans = str(a_v + b_v)
+            ans = str(sum_target)
 
         candidate = {
             "idx": idx,
@@ -713,7 +710,7 @@ def generate_single_page_data(
     else:
         base_title, base_inst, base_kind = TOPICS.get(
             topic,
-            ("1. Counting & Cardinality", "Count objects, match sets to numbers, and compare counts.", "count_box"),
+            ("1. Counting & Cardinality", "Count objects and write how many are in each box.", "count_box"),
         )
         clean_topic_name = base_title.split(". ", 1)[-1] if ". " in base_title else base_title
         if single_topic_mode:
@@ -763,7 +760,7 @@ def generate_single_page_data(
         for i in range(n):
             cnt = rng.randint(low, high)
             for _ in range(60):
-                cand_cnt = rng.randint(low, max(high, low + n + 3))
+                cand_cnt = rng.randint(low, max(high, low + n + 2))
                 if cand_cnt not in used_counts:
                     cand_item = {"idx": i + 1, "kind": "count_box", "src": srcs[i], "count": cand_cnt, "answer": str(cand_cnt)}
                     if _item_signature(cand_item) not in local_seen:
@@ -811,7 +808,7 @@ def generate_single_page_data(
     elif kind == "match_num":
         rows = _row_count_for_grade_and_diff(cfg, grade_tag, default_even=4, default_odd=4, variant_index=variant_index, rng=rng)
         srcs = pick_unique_sources(rows, rng, pool)
-        pool_nums = list(range(low, max(high, low + rows + 5) + 1))
+        pool_nums = list(range(low, max(high, low + rows + 3) + 1))
         true_nums = rng.sample(pool_nums, min(rows, len(pool_nums)))
         while len(true_nums) < rows:
             cand_n = rng.randint(low, high)
@@ -840,7 +837,7 @@ def generate_single_page_data(
         for i in range(rows):
             a, b = 1, 2
             for _ in range(60):
-                t_pair = rng.sample(range(low, max(high, low + 6) + 1), 2)
+                t_pair = rng.sample(range(low, max(high, low + 4) + 1), 2)
                 ans_t = str(max(t_pair[0], t_pair[1]) if kind == "pick_max" else min(t_pair[0], t_pair[1]))
                 cand = {
                     "idx": i + 1,
@@ -872,7 +869,7 @@ def generate_single_page_data(
     elif kind in ("add_row", "sub_row", "double_add"):
         g_meta = GRADE_LEVELS.get(cfg.grade_level, GRADE_LEVELS["Kindergarten (Ages 5-6)"])
         d_scale = DIFFICULTY_PROFILES.get(cfg.difficulty, DIFFICULTY_PROFILES["Medium"])["scale"]
-        max_sum = max(6, min(100, int(round(g_meta["max_add"] * d_scale))))
+        max_sum = max(5, min(g_meta["max_add"], int(round(g_meta["max_add"] * d_scale))))
         num_q = 8 if cfg.difficulty == "Easy" else (10 if cfg.difficulty == "Medium" else 12)
         srcs = pick_unique_sources(num_q, rng, pool)
 
@@ -880,7 +877,7 @@ def generate_single_page_data(
             item: dict = {}
             for _ in range(80):
                 if kind == "sub_row":
-                    total = rng.randint(max(3, low + 1), max(5, max_sum))
+                    total = rng.randint(max(3, low + 1), max(4, max_sum))
                     take = rng.randint(1, max(1, total - 1))
                     item = {
                         "idx": i + 1,
@@ -904,8 +901,9 @@ def generate_single_page_data(
                         "answer": str(a * 2),
                     }
                 else:
-                    a = rng.randint(1, max(2, max_sum - 1))
-                    b = rng.randint(1, max(2, min(max_sum, max_sum - a + max(1, low // 2))))
+                    sum_v = rng.randint(max(2, low + 1), max(3, max_sum))
+                    a = rng.randint(1, max(1, sum_v - 1))
+                    b = sum_v - a
                     item = {
                         "idx": i + 1,
                         "kind": kind,
@@ -913,7 +911,7 @@ def generate_single_page_data(
                         "op_sym": "+",
                         "left_n": a,
                         "right_n": b,
-                        "answer": str(a + b),
+                        "answer": str(sum_v),
                     }
                 if _item_signature(item) not in local_seen:
                     break
@@ -988,34 +986,35 @@ def _regenerate_single_item_distinct(
     if kind in ("add_row", "sub_row", "double_add"):
         op_s = new_item.get("op_sym", "-" if kind == "sub_row" else "+")
         for _ in range(100):
-            a_new = rng.randint(low, max(low + 6, high + 6))
-            b_new = rng.randint(1, max(5, high // 2 + 5))
             if op_s == "-":
-                hi_n = max(a_new + 1, b_new + 1)
-                lo_n = min(a_new, b_new)
-                if hi_n == lo_n:
-                    hi_n += 1
+                hi_n = rng.randint(max(3, low + 1), max(4, high))
+                lo_n = rng.randint(1, max(1, hi_n - 1))
                 new_item["left_n"] = hi_n
                 new_item["right_n"] = lo_n
                 new_item["answer"] = str(hi_n - lo_n)
             elif kind == "double_add":
+                half_cap = max(2, high // 2)
+                a_new = rng.randint(1, half_cap)
                 new_item["left_n"] = a_new
                 new_item["right_n"] = a_new
                 new_item["answer"] = str(a_new * 2)
             else:
+                sum_n = rng.randint(max(2, low + 1), max(3, high))
+                a_new = rng.randint(1, max(1, sum_n - 1))
+                b_new = sum_n - a_new
                 new_item["left_n"] = a_new
                 new_item["right_n"] = b_new
-                new_item["answer"] = str(a_new + b_new)
+                new_item["answer"] = str(sum_n)
             if _item_signature(new_item) not in forbidden_sigs:
                 return new_item
         return new_item
 
     if kind in ("compare_sym", "pick_max", "pick_min"):
         for _ in range(100):
-            a_new = rng.randint(low, max(low + 6, high + 6))
-            b_new = rng.randint(low, max(low + 6, high + 6))
+            a_new = rng.randint(low, high)
+            b_new = rng.randint(low, high)
             if kind != "compare_sym" and a_new == b_new:
-                b_new = a_new + 1
+                b_new = a_new + 1 if a_new < high else max(1, a_new - 1)
             new_item["left_n"] = a_new
             new_item["right_n"] = b_new
             if kind == "compare_sym":
@@ -1030,7 +1029,7 @@ def _regenerate_single_item_distinct(
 
     if kind in ("count_box", "match_num"):
         for _ in range(100):
-            c_new = rng.randint(low, max(low + 8, high + 8))
+            c_new = rng.randint(low, high)
             new_item["count"] = c_new
             new_item["answer"] = str(c_new)
             if _item_signature(new_item) not in forbidden_sigs:
@@ -1836,7 +1835,9 @@ def render_page_items(
             box_sz = min(36.0, max(24.0, rh * 0.34))
             mid_x = x + w / 2.0 - box_sz / 2.0
             mid_y = ry + (rh - box_sz) / 2.0 - 2.0
-            ans_sym = _cmp_symbol(int(item.get("left_n", 1)), int(item.get("right_n", 1)))
+            ln = int(item.get("left_n", 1))
+            rn = int(item.get("right_n", 1))
+            ans_sym = _cmp_symbol(ln, rn)
             draw_answer_box(c, mid_x, mid_y, box_sz, box_sz, accent, "> / < / =", overlay_answer=ans_sym if is_answer_overlay else None)
 
             left_x = x + 8
@@ -1845,8 +1846,8 @@ def render_page_items(
             right_w = max(24.0, (x + w - 8) - right_x)
             inner_y = ry + 6
             inner_h = max(18.0, rh - 12)
-            draw_animal_cluster(c, item["left_src"], left_x, inner_y, left_w, inner_h, item["left_n"], jitter_seed=page.layout_id + idx * 2)
-            draw_animal_cluster(c, item["right_src"], right_x, inner_y, right_w, inner_h, item["right_n"], jitter_seed=page.layout_id + idx * 2 + 1)
+            draw_animal_cluster(c, item["left_src"], left_x, inner_y, left_w, inner_h, ln, jitter_seed=page.layout_id + idx * 2)
+            draw_animal_cluster(c, item["right_src"], right_x, inner_y, right_w, inner_h, rn, jitter_seed=page.layout_id + idx * 2 + 1)
             c.restoreState()
 
     elif kind == "match_num":
@@ -2062,8 +2063,8 @@ def render_page_items(
             r, col = divmod(idx, cols)
             cx = x + col * (cw + gap_x)
             cy = top_y - (r + 1) * ch - r * gap_y
-            tokens = item.get("tokens", [("txt", item.get("expr", "")), ("box", "ans")])
-            ans_str = str(item.get("answer", ""))
+            tokens = item.get("tokens", [("txt", _sanitize_text(item.get("expr", ""))), ("box", "ans")])
+            ans_str = _sanitize_text(str(item.get("answer", "")))
 
             c.saveState()
             c.setStrokeColor(accent)
@@ -2084,7 +2085,7 @@ def render_page_items(
             avail_w = max(50.0, avail_end - avail_start)
 
             total_tok_w = sum(
-                (c.stringWidth(t_val, "Helvetica-Bold", txt_font_sz) + 7.0)
+                (c.stringWidth(_sanitize_text(t_val), "Helvetica-Bold", txt_font_sz) + 7.0)
                 if t_type == "txt"
                 else (box_w + 7.0)
                 for t_type, t_val in tokens
@@ -2093,7 +2094,7 @@ def render_page_items(
                 txt_font_sz = 15.0
                 box_w = 44.0
                 total_tok_w = sum(
-                    (c.stringWidth(t_val, "Helvetica-Bold", txt_font_sz) + 5.0)
+                    (c.stringWidth(_sanitize_text(t_val), "Helvetica-Bold", txt_font_sz) + 5.0)
                     if t_type == "txt"
                     else (box_w + 5.0)
                     for t_type, t_val in tokens
@@ -2104,10 +2105,11 @@ def render_page_items(
 
             for t_type, t_val in tokens:
                 if t_type == "txt":
+                    clean_t = _sanitize_text(t_val)
                     c.setFillColor(colors.HexColor("#0F172A"))
                     c.setFont("Helvetica-Bold", txt_font_sz)
-                    c.drawString(cur_x, mid_y - txt_font_sz * 0.34, t_val)
-                    cur_x += c.stringWidth(t_val, "Helvetica-Bold", txt_font_sz) + 6.0
+                    c.drawString(cur_x, mid_y - txt_font_sz * 0.34, clean_t)
+                    cur_x += c.stringWidth(clean_t, "Helvetica-Bold", txt_font_sz) + 6.0
                 else:
                     by = mid_y - box_h / 2.0
                     draw_answer_box(
