@@ -696,7 +696,7 @@ def _render_bold_tpt_cover_png(
     size_px: int = 1200,
     logo_bytes: bytes | None = None,
 ) -> bytes:
-    """เรนเดอร์ปก 1:1 แยกหัวข้อบนไม่ให้ทับกัน + 3 ใบงาน + ชื่อร้านซ้ายและโลโก้มุมล่างขวาให้สมดุล"""
+    """เรนเดอร์ปก 1:1 แยกหัวข้อบนไม่ให้ทับกัน + 3 ใบงาน + ย่อกรอบล่างเข้ามาและจัดชื่อร้านกับโลโก้ให้อยู่กึ่งกลางพอดี"""
     w = h = int(size_px)
     canvas = Image.new("RGBA", (w, h), (222, 245, 255, 255))
     draw = ImageDraw.Draw(canvas)
@@ -727,7 +727,7 @@ def _render_bold_tpt_cover_png(
     font_h2 = _load_bold_font(font_path, h2_size)
     font_noprep = _load_bold_font(font_path, 38)
     font_pages = _load_bold_font(font_path, 42)
-    font_brand = _load_bold_font(font_path, 48)
+    font_brand = _load_bold_font(font_path, 44)
 
     headline_txt = str(getattr(cover_plan, "headline", "KINDERGARTEN MATH") or "KINDERGARTEN MATH").upper()
     sub_txt = str(getattr(cover_plan, "subheadline", "US Curriculum • Medium") or "US Curriculum • Medium")
@@ -798,40 +798,66 @@ def _render_bold_tpt_cover_png(
         fill=(255, 255, 255, 255),
     )
 
-    # แถบด้านล่าง: ชื่อร้านฝั่งซ้าย + โลโก้วงกลมมุมล่างขวาให้สมดุล
+    # ย่อกรอบชื่อร้าน + โลโก้เข้ามาทั้งสองฝั่งให้อยู่กึ่งกลางหน้าปกพอดี
+    footer_x0 = 185
+    footer_x1 = w - 185
     footer_y0 = 1024
-    footer_y1 = 1146
+    footer_y1 = 1144
+    footer_w = footer_x1 - footer_x0
+    footer_h = footer_y1 - footer_y0
+
     draw.rounded_rectangle(
-        [70, footer_y0, w - 70, footer_y1],
+        [footer_x0, footer_y0, footer_x1, footer_y1],
         radius=26,
         fill=(255, 252, 240, 248),
         outline=(20, 46, 96, 255),
         width=5,
     )
 
-    logo_diam = 98
-    logo_cx = (w - 70) - 66
-    logo_cy = (footer_y0 + footer_y1) // 2
-    has_logo = _paste_circular_logo(canvas, logo_bytes, cx=logo_cx, cy=logo_cy, diameter=logo_diam)
+    logo_diam = 88
+    gap_between = 20
+    has_raw_logo = isinstance(logo_bytes, (bytes, bytearray)) and len(logo_bytes) > 100
 
-    right_limit_x = (logo_cx - logo_diam // 2 - 22) if has_logo else (w - 100)
-    while getattr(font_brand, "size", 48) > 28:
+    max_text_w = (footer_w - 60 - (logo_diam + gap_between)) if has_raw_logo else (footer_w - 60)
+    while getattr(font_brand, "size", 44) > 26:
         bb = draw.textbbox((0, 0), brand_txt, font=font_brand)
-        if (bb[2] - bb[0]) <= (right_limit_x - 104):
+        if (bb[2] - bb[0]) <= max_text_w:
             break
-        font_brand = _load_bold_font(font_path, int(getattr(font_brand, "size", 48) * 0.92))
+        font_brand = _load_bold_font(font_path, int(getattr(font_brand, "size", 44) * 0.92))
 
     bb = draw.textbbox((0, 0), brand_txt, font=font_brand)
-    brand_y = footer_y0 + ((footer_y1 - footer_y0) - (bb[3] - bb[1])) // 2 - 3
-    _draw_outlined_text(
-        draw,
-        (104, brand_y),
-        brand_txt,
-        font=font_brand,
-        fill=(20, 46, 96, 255),
-        stroke_fill=(255, 255, 255, 255),
-        stroke_width=4,
-    )
+    brand_w = bb[2] - bb[0]
+    brand_h = bb[3] - bb[1]
+
+    if has_raw_logo:
+        group_w = brand_w + gap_between + logo_diam
+        group_start_x = footer_x0 + (footer_w - group_w) // 2
+        brand_x = group_start_x
+        brand_y = footer_y0 + (footer_h - brand_h) // 2 - 3
+        _draw_outlined_text(
+            draw,
+            (brand_x, brand_y),
+            brand_txt,
+            font=font_brand,
+            fill=(20, 46, 96, 255),
+            stroke_fill=(255, 255, 255, 255),
+            stroke_width=4,
+        )
+        logo_cx = group_start_x + brand_w + gap_between + (logo_diam // 2)
+        logo_cy = footer_y0 + footer_h // 2
+        _paste_circular_logo(canvas, logo_bytes, cx=logo_cx, cy=logo_cy, diameter=logo_diam)
+    else:
+        brand_x = footer_x0 + (footer_w - brand_w) // 2
+        brand_y = footer_y0 + (footer_h - brand_h) // 2 - 3
+        _draw_outlined_text(
+            draw,
+            (brand_x, brand_y),
+            brand_txt,
+            font=font_brand,
+            fill=(20, 46, 96, 255),
+            stroke_fill=(255, 255, 255, 255),
+            stroke_width=4,
+        )
 
     letter_ratio = 8.5 / 11.0
     back_h = max(560, min(610, (footer_y0 - 22) - (bar_y1 + 40)))
