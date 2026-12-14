@@ -1,3 +1,4 @@
+import io
 import json
 import re
 import urllib.error
@@ -5,6 +6,7 @@ import urllib.request
 from dataclasses import dataclass, field
 from typing import Any
 
+from PIL import Image
 from worksheet_generator import GRADE_LEVELS, PageData, WorksheetConfig
 
 try:
@@ -23,18 +25,23 @@ LATEST_MODEL_CANDIDATES = [
     "gemini-3.6-flash",
     "gemini-3.5-flash-lite",
 ]
+IMAGE_GEN_MODELS = [
+    "imagen-4.0-generate-001",
+    "gemini-4-hydrogen",
+    "gemini-4-neon",
+]
 
 
 @dataclass
 class CoverDesignPlan:
-    headline: str = "Math Skill Pack"
-    subheadline: str = "No Prep Printable Worksheets"
+    headline: str = "NUMBER OF THE DAY"
+    subheadline: str = "US Math Skill Pack"
     badge_text: str = "NO PREP"
-    story_caption: str = "Cute animal friends counting, adding & subtracting together!"
-    bg_top_rgb: tuple[int, int, int] = (146, 218, 128)
-    bg_bot_rgb: tuple[int, int, int] = (104, 190, 96)
-    accent_rgb: tuple[int, int, int] = (9, 126, 122)
-    style_notes: str = "Storybook TpT cover blending real worksheet artwork with playful educational badges."
+    story_caption: str = "Detective puppy & worksheet previews ready to print!"
+    bg_top_rgb: tuple[int, int, int] = (232, 248, 255)
+    bg_bot_rgb: tuple[int, int, int] = (214, 242, 255)
+    accent_rgb: tuple[int, int, int] = (14, 138, 134)
+    style_notes: str = "Bold outlined TpT title, starburst NO PREP badge, overlapping worksheet cards, page count star, and detective puppy mascot."
     source: str = "Standard Local Design"
 
 
@@ -88,7 +95,7 @@ def _discover_available_gemini_models(api_key: str) -> list[str]:
             name_raw = str(m.get("name", ""))
             short_name = name_raw.replace("models/", "", 1).strip()
             methods = m.get("supportedGenerationMethods") or []
-            if short_name and (not methods or "generateContent" in methods):
+            if short_name and (not methods or "generateContent" in methods or "predict" in methods):
                 discovered.append(short_name)
     except Exception:
         pass
@@ -220,6 +227,92 @@ def _clamp_rgb(rgb_val: Any, fallback: tuple[int, int, int]) -> tuple[int, int, 
     return fallback
 
 
+def generate_ai_cover_image_with_gemini(
+    cfg: WorksheetConfig,
+    pages: list[PageData],
+    cover_plan: CoverDesignPlan,
+    api_key: str,
+    model_name: str = LATEST_GEMINI_MODEL,
+    custom_prompt: str = "",
+) -> tuple[bytes | None, str]:
+    """สร้างภาพหน้าปก 1:1 ด้วย Gemini / Imagen ให้ตรงกับใบงาน"""
+    clean_key = (api_key or "").strip()
+    if not clean_key:
+        return None, "ยังไม่ได้กรอก GEMINI_API_KEY"
+
+    grade_tag = GRADE_LEVELS.get(cfg.grade_level, GRADE_LEVELS["Kindergarten (Ages 5-6)"])["grade_tag"]
+    topics_list = []
+    for p in pages:
+        t_clean = p.title.split(" — ")[0].split(" (Page")[0].split(" • ")[0]
+        if t_clean not in topics_list:
+            topics_list.append(t_clean)
+
+    img_prompt = (
+        f"Square 1:1 Teachers Pay Teachers (TpT) educational product cover art for '{cover_plan.headline}' "
+        f"({grade_tag} US elementary math, {len(pages)} pages, {cfg.difficulty} level). "
+        f"Topics include: {', '.join(topics_list[:6])}. "
+        f"Composition style: bright sky-blue/mint background, bold playful educational title '{cover_plan.headline}', "
+        f"starburst badge '{cover_plan.badge_text}', page count badge '{len(pages)} PRINTABLE PAGES', "
+        f"overlapping crisp worksheet preview cards, and a cute detective puppy character with magnifying glass "
+        f"and 'HAPPY PAWS LEARNING' emblem. "
+        f"{custom_prompt or cover_plan.story_caption}. Clean high-resolution illustration."
+    )
+
+    if genai is not None and genai_types is not None:
+        client = genai.Client(api_key=clean_key)
+
+        for img_model in ["imagen-4.0-generate-001", "imagen-3.0-generate-002"]:
+            try:
+                res_img = client.models.generate_images(
+                    model=img_model,
+                    prompt=img_prompt,
+                    config=genai_types.GenerateImagesConfig(
+                        number_of_images=1,
+                        aspect_ratio="1:1",
+                        output_mime_type="image/png",
+                    ),
+                )
+                generated_images = getattr(res_img, "generated_images", None) or []
+                for g_im in generated_images:
+                    im_obj = getattr(g_im, "image", None)
+                    im_bytes = getattr(im_obj, "image_bytes", None)
+                    if isinstance(im_bytes, (bytes, bytearray)) and len(im_bytes) > 500:
+                        with Image.open(io.BytesIO(im_bytes)) as check_im:
+                            sq = check_im.convert("RGB").resize((1200, 1200), Image.Resampling.LANCZOS)
+                            out_b = io.BytesIO()
+                            sq.save(out_b, format="PNG")
+                            return out_b.getvalue(), f"สร้างภาพหน้าปกด้วย AI ({img_model}) สำเร็จ"
+            except Exception:
+                continue
+
+        gem_models = _filter_non_25_models([model_name] + _discover_available_gemini_models(clean_key))
+        for gm in gem_models:
+            try:
+                resp = client.models.generate_content(
+                    model=gm,
+                    contents=img_prompt,
+                    config=genai_types.GenerateContentConfig(
+                        response_modalities=["IMAGE", "TEXT"],
+                    ),
+                )
+                cands = getattr(resp, "candidates", None) or []
+                for cand in cands:
+                    content = getattr(cand, "content", None)
+                    for part in getattr(content, "parts", None) or []:
+                        inline_d = getattr(part, "inline_data", None)
+                        raw_d = getattr(inline_d, "data", None)
+                        if isinstance(raw_d, (bytes, bytearray)) and len(raw_d) > 500:
+                            with Image.open(io.BytesIO(raw_d)) as check_im:
+                                sq = check_im.convert("RGB").resize((1200, 1200), Image.Resampling.LANCZOS)
+                                out_b = io.BytesIO()
+                                sq.save(out_b, format="PNG")
+                                return out_b.getvalue(), f"สร้างภาพหน้าปกด้วย AI ({gm}) สำเร็จ"
+            except Exception:
+                continue
+
+    return None, "โมเดลสร้างภาพ AI ไม่พร้อมใช้งานสำหรับ API Key นี้ (ระบบแสดงปกสไตล์ TpT ที่จัดวางให้แทน)"
+
+
 def generate_creative_math_pack_with_gemini(
     grade_level: str,
     difficulty: str,
@@ -228,36 +321,34 @@ def generate_creative_math_pack_with_gemini(
     theme_prompt: str = "",
     num_problems: int = 12,
 ) -> dict[str, Any] | None:
-    """ให้ Gemini คิดชื่อหัวข้อใบงานและออกแบบโจทย์บวก-ลบอย่างอิสระโดยไม่ฟิกรูปแบบตายตัว"""
     grade_tag = GRADE_LEVELS.get(grade_level, GRADE_LEVELS["Kindergarten (Ages 5-6)"])["grade_tag"]
-    max_cap = 5 if grade_tag == "Pre-K" else (10 if grade_tag == "Kindergarten" else (15 if grade_tag == "Grade 1" else (20 if grade_tag == "Grade 2" else 25)))
+    max_cap = (
+        5 if grade_tag == "Pre-K"
+        else (10 if grade_tag == "Kindergarten"
+        else (15 if grade_tag == "Grade 1"
+        else (20 if grade_tag == "Grade 2" else 25)))
+    )
     if difficulty == "Challenge":
         max_cap = min(30, max_cap + 5)
 
-    prompt = f"""You are a creative elementary math curriculum designer for Teachers Pay Teachers (TpT).
+    prompt = f"""You are a US Common Core elementary math curriculum designer for Teachers Pay Teachers (TpT).
 Design an original, non-formulaic math worksheet set for:
-- Grade: {grade_level} ({grade_tag})
+- Grade: {grade_level} ({grade_tag}, US curriculum)
 - Difficulty: {difficulty}
 - Max number ceiling: {max_cap}
 - Number of problems: {num_problems}
-- Teacher's creative direction: {theme_prompt or "Fresh, varied addition and subtraction practice with creative titles and non-repetitive numbers"}
+- Teacher's creative direction: {theme_prompt or "Varied US elementary addition and subtraction with distinct pairs"}
 
-Do NOT force fixed templates like always "+5" or always "-1". Mix addition ('+') and subtraction ('-') freely with varied, distinct number pairs so every problem feels natural and distinct.
-
-Return ONLY valid JSON (no markdown fences) using this schema:
+Mix addition ('+') and subtraction ('-') freely with distinct number pairs (a, b) so problems do not repeat.
+Return ONLY valid JSON:
 {{
-  "title": "creative engaging worksheet title (max 60 chars)",
+  "title": "engaging US math worksheet title (max 60 chars)",
   "instruction": "clear student instruction (max 95 chars)",
   "problems": [
     {{"op": "+", "a": 4, "b": 7}},
     {{"op": "-", "a": 14, "b": 6}}
   ]
-}}
-Rules for every problem in "problems":
-- "op" must be "+" or "-"
-- If "op" is "+": 1 <= a <= {max_cap - 1}, 1 <= b <= {max_cap - 1}, and a + b <= {max_cap}
-- If "op" is "-": 2 <= a <= {max_cap}, 1 <= b <= a - 1 (so answer is always >= 1)
-- Avoid repeating identical (op, a, b) pairs."""
+}}"""
 
     parsed = _call_gemini_json(prompt, api_key=api_key, model_name=model_name)
     if not isinstance(parsed, dict):
@@ -296,8 +387,8 @@ Rules for every problem in "problems":
         return None
 
     return {
-        "title": str(parsed.get("title") or f"{grade_tag} Creative Add & Subtract").strip()[:64],
-        "instruction": str(parsed.get("instruction") or "Solve each addition and subtraction problem carefully.").strip()[:100],
+        "title": str(parsed.get("title") or f"{grade_tag} US Math Practice").strip()[:64],
+        "instruction": str(parsed.get("instruction") or "Solve each problem and write your answer in the box.").strip()[:100],
         "problems": clean_probs[:num_problems],
     }
 
@@ -317,20 +408,20 @@ def generate_gemini_cover_and_listing(
             topics_sample.append(clean_t)
 
     default_cover = CoverDesignPlan(
-        headline=f"{grade_tag} Math",
-        subheadline=f"{cfg.difficulty} Story Pack",
+        headline=f"{grade_tag.upper()} MATH",
+        subheadline=f"US Common Core • {cfg.difficulty}",
         badge_text="NO PREP",
-        story_caption="Classroom critters teaming up for fun math adventures!",
-        bg_top_rgb=(146, 218, 128),
-        bg_bot_rgb=(104, 190, 96),
-        accent_rgb=(9, 126, 122),
-        style_notes="TpT storybook scene using real worksheet illustrations, crisp title banner, and clear page badge.",
+        story_caption="Hands-on US elementary math pages + answer key!",
+        bg_top_rgb=(232, 248, 255),
+        bg_bot_rgb=(214, 242, 255),
+        accent_rgb=(14, 138, 134),
+        style_notes="TpT cover matching Happy Paws Learning layout: bold outlined headline, NO PREP burst, worksheet cards, page count star, and detective puppy.",
         source="Standard Local Design",
     )
 
     topics_bullet = "\n".join(f"• {t}" for t in topics_sample[:15])
     if len(topics_sample) > 15:
-        topics_bullet += f"\n• ...and {len(topics_sample) - 15} more varied math activities"
+        topics_bullet += f"\n• ...and {len(topics_sample) - 15} more US curriculum math skills"
 
     default_listing = ListingDesignPlan(
         title=(
@@ -341,7 +432,7 @@ def generate_gemini_cover_and_listing(
             "no prep printable",
             f"{grade_tag.lower()} math",
             f"{grade_tag.lower()} worksheets",
-            "math worksheets",
+            "common core math",
             "printable worksheets",
             "morning work",
             "math centers",
@@ -350,7 +441,7 @@ def generate_gemini_cover_and_listing(
             cfg.difficulty.lower(),
         ]),
         description=(
-            f"Save prep time with these No Prep Printable {grade_tag} Math Worksheets "
+            f"Save prep time with these No Prep Printable {grade_tag} US Math Worksheets "
             f"({len(pages)} worksheet pages, {cfg.difficulty} level) plus a matching Answer Key, "
             f'formatted on standard 8.5" x 11" US Letter pages.\n\n'
             f"WHAT IS INCLUDED ({len(pages)} WORKSHEET PAGES + ANSWER KEY):\n"
@@ -358,7 +449,7 @@ def generate_gemini_cover_and_listing(
             f"• Full Answer Key matching every worksheet page\n\n"
             f"KEY FEATURES:\n"
             f'• Ready-to-print 8.5" x 11" US Letter worksheets\n'
-            f"• Clean layouts, varied practice sets, and verified answers\n"
+            f"• Aligned with US elementary math skills and varied layouts\n"
             f"• Great for morning work, math centers, small groups, homework, and sub plans"
         ),
         source="Standard Local Design",
@@ -367,26 +458,26 @@ def generate_gemini_cover_and_listing(
     if not (api_key or "").strip():
         return default_cover, default_listing
 
-    prompt = f"""You are an experienced Teachers Pay Teachers (TpT) educational product designer for brand "Happy Paws Learning".
-Create a rich TpT storybook cover plan and listing copy for this worksheet packet:
+    prompt = f"""You are a Teachers Pay Teachers (TpT) educational product designer for brand "Happy Paws Learning".
+Create a cover design plan and TpT listing copy for this US elementary math worksheet packet:
 - Grade Level: {cfg.grade_level} ({grade_tag})
 - Difficulty: {cfg.difficulty}
 - Total Worksheet Pages: {len(pages)}
 - Frame Style: {cfg.frame_style}
 - Font Style: {cfg.font_choice}
-- Topics included: {", ".join(topics_sample[:12])}
-- Teacher's story / theme prompt: {custom_theme_note or "Playful classroom adventure with friendly worksheet animals"}
+- US Math Topics included: {", ".join(topics_sample[:12])}
+- Teacher note: {custom_theme_note or "Bright TpT cover with worksheet previews, NO PREP starburst, and detective puppy"}
 
-Return ONLY valid JSON (no markdown code fences) with these exact keys:
+Return ONLY valid JSON with these exact keys:
 {{
-  "cover_headline": "short catchy cover title (max 28 chars)",
-  "cover_subheadline": "short subtitle (max 32 chars)",
-  "cover_badge": "short pill badge (max 14 chars, e.g. NO PREP)",
-  "story_caption": "fun 1-line storybook scene tagline using the real characters (max 68 chars)",
+  "cover_headline": "bold cover title (max 24 chars)",
+  "cover_subheadline": "short US grade/skill subtitle (max 30 chars)",
+  "cover_badge": "short badge text (max 12 chars, e.g. NO PREP)",
+  "story_caption": "short caption line (max 62 chars)",
   "bg_top_rgb": [r, g, b],
   "bg_bot_rgb": [r, g, b],
   "accent_rgb": [r, g, b],
-  "cover_style_notes": "1 concise sentence describing visual composition",
+  "cover_style_notes": "1 concise sentence",
   "tpt_title": "SEO-friendly TpT title (max 100 chars)",
   "tpt_tags": "10 comma-separated TpT tags in lowercase",
   "tpt_description": "well-structured TpT product description with WHAT IS INCLUDED and KEY FEATURES"
@@ -399,10 +490,10 @@ Return ONLY valid JSON (no markdown code fences) with these exact keys:
     eff_model = LATEST_GEMINI_MODEL if "2.5" in (model_name or "") else model_name
 
     cover_plan = CoverDesignPlan(
-        headline=str(parsed.get("cover_headline") or default_cover.headline).strip()[:32],
-        subheadline=str(parsed.get("cover_subheadline") or default_cover.subheadline).strip()[:36],
-        badge_text=str(parsed.get("cover_badge") or default_cover.badge_text).strip()[:16],
-        story_caption=str(parsed.get("story_caption") or default_cover.story_caption).strip()[:72],
+        headline=str(parsed.get("cover_headline") or default_cover.headline).strip()[:28],
+        subheadline=str(parsed.get("cover_subheadline") or default_cover.subheadline).strip()[:34],
+        badge_text=str(parsed.get("cover_badge") or default_cover.badge_text).strip()[:14],
+        story_caption=str(parsed.get("story_caption") or default_cover.story_caption).strip()[:68],
         bg_top_rgb=_clamp_rgb(parsed.get("bg_top_rgb"), default_cover.bg_top_rgb),
         bg_bot_rgb=_clamp_rgb(parsed.get("bg_bot_rgb"), default_cover.bg_bot_rgb),
         accent_rgb=_clamp_rgb(parsed.get("accent_rgb"), default_cover.accent_rgb),
