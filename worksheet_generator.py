@@ -225,6 +225,11 @@ FRAME_OPTIONS = {
     "Double Dashed Frame": 1,
     "Pill Frame": 2,
     "Top-Bottom Bar Frame": 3,
+    "Starburst Corner Frame": 4,
+    "Scallop Ribbon Frame": 5,
+    "Notebook Stitch Frame": 6,
+    "Polka Border Frame": 7,
+    "Dotted Pastel Frame": 8,
 }
 
 PALETTES = [
@@ -311,11 +316,14 @@ def register_display_font(
     font_choice: str = "Auto (Default)",
     custom_font_path: Path | str | None = None,
 ) -> str:
-    font_name = "WorksheetDisplayFont"
+    safe_tag = "".join(ch if ch.isalnum() else "_" for ch in (font_choice or "default"))[:24]
+    font_name = f"WorksheetDisplayFont_{safe_tag}"
     available = discover_available_fonts(extra_font_path=custom_font_path)
 
     chosen_path: str | None = None
-    if font_choice and font_choice != "Auto (Default)" and font_choice in available:
+    if custom_font_path and Path(custom_font_path).exists():
+        chosen_path = str(custom_font_path)
+    elif font_choice and font_choice != "Auto (Default)" and font_choice in available:
         chosen_path = available[font_choice]
     elif available:
         chosen_path = next(iter(available.values()))
@@ -456,15 +464,15 @@ def pick_unique_sources(
 
 
 def _number_range(cfg: WorksheetConfig, grade_tag: str) -> tuple[int, int]:
-    if grade_tag == "Pre-K":
-        return (1, 5)
-    if grade_tag == "Kindergarten":
-        return (1, 10)
-    g = GRADE_LEVELS.get(cfg.grade_level, GRADE_LEVELS["Grade 1 (Ages 6-7)"])
+    g = GRADE_LEVELS.get(cfg.grade_level, GRADE_LEVELS["Kindergarten (Ages 5-6)"])
     d = DIFFICULTY_PROFILES.get(cfg.difficulty, DIFFICULTY_PROFILES["Medium"])
     low = g["min_n"]
-    high = max(low + 4, int(round(g["max_n"] * d["scale"])))
-    return low, min(25, high)
+    high = max(low + 3, int(round(g["max_n"] * d["scale"])))
+    if grade_tag == "Pre-K" and cfg.difficulty == "Easy":
+        high = min(5, high)
+    elif grade_tag == "Kindergarten" and cfg.difficulty == "Easy":
+        high = min(8, high)
+    return low, min(30, high)
 
 
 def _row_count_for_grade_and_diff(
@@ -502,19 +510,21 @@ def _build_expr_item(
     grade_tag: str,
     rng: random.Random,
 ) -> dict:
-    cap_hi = min(10, high) if grade_tag in ("Pre-K", "Kindergarten") else high
+    cap_hi = min(12, high) if grade_tag in ("Pre-K", "Kindergarten") else high
     n1 = rng.randint(low, max(low + 2, cap_hi))
-    n2 = rng.randint(1, max(2, min(5, cap_hi // 2)))
-    n3 = rng.randint(1, 3)
+    n2 = rng.randint(1, max(2, min(7, max(2, cap_hi // 2))))
+    n3 = rng.randint(1, 4)
 
     if kind == "step_one_more":
-        base_v = max(1, min(cap_hi - 1, n1))
-        tokens = [("txt", f"{base_v} + 1 ="), ("box", "ans")]
-        ans = str(base_v + 1)
+        step = rng.randint(1, 3) if grade_tag not in ("Pre-K",) else 1
+        base_v = max(1, min(cap_hi - step, n1))
+        tokens = [("txt", f"{base_v} + {step} ="), ("box", "ans")]
+        ans = str(base_v + step)
     elif kind == "step_one_less":
-        base_v = max(2, min(cap_hi, n1))
-        tokens = [("txt", f"{base_v} - 1 ="), ("box", "ans")]
-        ans = str(base_v - 1)
+        step = rng.randint(1, 3) if grade_tag not in ("Pre-K",) else 1
+        base_v = max(step + 1, min(cap_hi, n1))
+        tokens = [("txt", f"{base_v} - {step} ="), ("box", "ans")]
+        ans = str(base_v - step)
     elif kind == "missing_before":
         target_n = max(2, min(cap_hi, n1))
         tokens = [("box", "blank"), ("txt", f", {target_n}")]
@@ -524,20 +534,27 @@ def _build_expr_item(
         tokens = [("txt", f"{start_n},"), ("box", "blank")]
         ans = str(start_n + 1)
     elif kind == "num_step_add":
-        if grade_tag in ("Pre-K", "Kindergarten"):
-            a_v = rng.randint(1, 5)
-            b_v = rng.randint(1, 5)
+        if grade_tag == "Pre-K":
+            a_v = rng.randint(1, 3)
+            b_v = rng.randint(1, 5 - a_v)
+        elif grade_tag == "Kindergarten":
+            a_v = rng.randint(1, 8)
+            b_v = rng.randint(1, 10 - a_v)
         else:
-            a_v, b_v = n1, n2
+            a_v = rng.randint(low, max(low + 2, cap_hi - 2))
+            b_v = rng.randint(2, max(3, min(12, cap_hi)))
         tokens = [("txt", f"{a_v} + {b_v} ="), ("box", "ans")]
         ans = str(a_v + b_v)
     elif kind == "num_step_sub":
-        if grade_tag in ("Pre-K", "Kindergarten"):
+        if grade_tag == "Pre-K":
+            hi_v = rng.randint(2, 5)
+            sub_v = rng.randint(1, hi_v - 1)
+        elif grade_tag == "Kindergarten":
             hi_v = rng.randint(3, 10)
             sub_v = rng.randint(1, hi_v - 1)
         else:
-            hi_v = max(n1, n2 + 1)
-            sub_v = n2
+            hi_v = rng.randint(max(4, low + 2), max(6, cap_hi))
+            sub_v = rng.randint(2, max(2, hi_v - 1))
         tokens = [("txt", f"{hi_v} - {sub_v} ="), ("box", "ans")]
         ans = str(hi_v - sub_v)
     elif kind == "missing_add_part":
@@ -545,7 +562,8 @@ def _build_expr_item(
             part_a = rng.randint(1, 7)
             part_b = rng.randint(1, 10 - part_a)
         else:
-            part_a, part_b = n1, n2
+            part_a = rng.randint(1, max(2, cap_hi - 2))
+            part_b = rng.randint(1, max(2, min(10, cap_hi - part_a)))
         total_v = part_a + part_b
         tokens = [("txt", f"{part_a} +"), ("box", "blank"), ("txt", f"= {total_v}")]
         ans = str(part_b)
@@ -554,8 +572,8 @@ def _build_expr_item(
             hi_v = rng.randint(3, 10)
             sub_v = rng.randint(1, hi_v - 1)
         else:
-            hi_v = max(n1 + n2, n2 + 2)
-            sub_v = n2
+            hi_v = rng.randint(4, max(5, cap_hi))
+            sub_v = rng.randint(1, hi_v - 1)
         rem_v = hi_v - sub_v
         tokens = [("txt", f"{hi_v} -"), ("box", "blank"), ("txt", f"= {rem_v}")]
         ans = str(sub_v)
@@ -713,23 +731,20 @@ def generate_single_page_data(
             })
 
     elif kind in ("add_row", "sub_row", "double_add"):
-        max_sum = 5 if grade_tag == "Pre-K" else (10 if grade_tag == "Kindergarten" else min(25, GRADE_LEVELS[cfg.grade_level]["max_add"]))
+        max_sum = 5 if grade_tag == "Pre-K" else (10 if grade_tag == "Kindergarten" else min(30, int(round(GRADE_LEVELS[cfg.grade_level]["max_add"] * DIFFICULTY_PROFILES.get(cfg.difficulty, DIFFICULTY_PROFILES["Medium"])["scale"]))))
         num_q = 10
         srcs = pick_unique_sources(num_q, rng, pool)
-        recent_rems: list[int] = []
+        used_pairs: set[tuple[str, int, int]] = set()
         for i in range(num_q):
             if kind == "sub_row":
-                total = rng.randint(3, max_sum)
-                take = rng.randint(1, max(1, total - 1))
-                rem = total - take
-                if rem in recent_rems and max_sum >= 5:
-                    for _ in range(6):
-                        t_try = rng.randint(3, max_sum)
-                        k_try = rng.randint(1, max(1, t_try - 1))
-                        if (t_try - k_try) not in recent_rems:
-                            total, take, rem = t_try, k_try, t_try - k_try
-                            break
-                recent_rems = (recent_rems + [rem])[-3:]
+                total, take, rem = 4, 2, 2
+                for _ in range(40):
+                    t_try = rng.randint(3, max(4, max_sum))
+                    k_try = rng.randint(1, max(1, t_try - 1))
+                    if ("-", t_try, k_try) not in used_pairs:
+                        total, take, rem = t_try, k_try, t_try - k_try
+                        break
+                used_pairs.add(("-", total, take))
                 page.items.append({
                     "idx": i + 1,
                     "src": srcs[i],
@@ -741,6 +756,12 @@ def generate_single_page_data(
             elif kind == "double_add":
                 half_cap = max(2, max_sum // 2)
                 a = rng.randint(1, half_cap)
+                for _ in range(20):
+                    a_try = rng.randint(1, half_cap)
+                    if ("+", a_try, a_try) not in used_pairs:
+                        a = a_try
+                        break
+                used_pairs.add(("+", a, a))
                 page.items.append({
                     "idx": i + 1,
                     "src": srcs[i],
@@ -750,8 +771,14 @@ def generate_single_page_data(
                     "answer": str(a * 2),
                 })
             else:
-                a = rng.randint(1, max(1, max_sum - 1))
-                b = rng.randint(1, max(1, max_sum - a))
+                a, b = 1, 1
+                for _ in range(40):
+                    a_try = rng.randint(1, max(1, max_sum - 1))
+                    b_try = rng.randint(1, max(1, max_sum - a_try))
+                    if ("+", a_try, b_try) not in used_pairs:
+                        a, b = a_try, b_try
+                        break
+                used_pairs.add(("+", a, b))
                 page.items.append({
                     "idx": i + 1,
                     "src": srcs[i],
@@ -919,8 +946,13 @@ def rebind_page_to_categories(
         labels = ["A", "B", "C"]
         for idx, it in enumerate(updated.items):
             a, b, c_dist = srcs[3 * idx], srcs[3 * idx + 1], srcs[3 * idx + 2]
-            ptype = idx % 2
-            seq, correct = ([a, b, a, b], a) if ptype == 0 else ([a, a, b, a], a)
+            ptype = rng.randrange(3)
+            if ptype == 0:
+                seq, correct = [a, b, a, b], a
+            elif ptype == 1:
+                seq, correct = [a, a, b, a], a
+            else:
+                seq, correct = [a, b, b, a], b
             choices = [a, b, c_dist]
             rng.shuffle(choices)
             c_idx = choices.index(correct)
@@ -997,12 +1029,12 @@ def apply_real_patch_to_pages(
 
     if action_type == "สุ่มรูปภาพข้อนี้ใหม่ (Change Picture)":
         new_srcs = pick_unique_sources(3, rng, pool)
-        if "src" in item:
-            item["src"] = new_srcs[0]
         if kind == "sub_row":
             item["left_src"] = new_srcs[0]
             item["right_src"] = new_srcs[0]
         else:
+            if "src" in item:
+                item["src"] = new_srcs[0]
             if "left_src" in item:
                 item["left_src"] = new_srcs[0]
             if "right_src" in item:
@@ -1018,8 +1050,8 @@ def apply_real_patch_to_pages(
             item["answer"] = f"{['A', 'B', 'C'][c_idx]} ({_clean_label(a[0])[:8]})"
         return updated, f"เปลี่ยนรูปภาพหน้า {page_num} ข้อ {item_num} แล้ว"
 
-    a_val = max(1, min(25, int(num_a or 1)))
-    b_val = max(1, min(25, int(num_b or 1)))
+    a_val = max(1, min(30, int(num_a or 1)))
+    b_val = max(1, min(30, int(num_b or 1)))
 
     if kind in ("count_box", "match_num"):
         item["count"] = a_val
@@ -1037,7 +1069,7 @@ def apply_real_patch_to_pages(
 
     if kind in ("pick_max", "pick_min"):
         if a_val == b_val:
-            b_val = a_val + 1 if a_val < 25 else a_val - 1
+            b_val = a_val + 1 if a_val < 30 else a_val - 1
         item["left_n"] = a_val
         item["right_n"] = b_val
         ask_max = item.get("ask_max", target_page.extra.get("ask_max", kind == "pick_max"))
@@ -1131,7 +1163,7 @@ def _cluster_grid_dims(count: int, w: float, h: float) -> tuple[int, int]:
         return (3, 5) if w >= h * 1.1 else (5, 3)
     if count <= 20:
         return (4, 5) if w >= h * 0.9 else (5, 4)
-    return (5, 5)
+    return (5, 6)
 
 
 def draw_animal_cluster(
@@ -1215,7 +1247,7 @@ def _resolve_frame_mode(page: PageData, frame_style: str) -> int:
     fixed = FRAME_OPTIONS.get(frame_style, -1)
     if fixed >= 0:
         return fixed
-    return page.layout_id % 4
+    return page.layout_id % len(FRAME_OPTIONS)
 
 
 def draw_page_chrome(
@@ -1240,24 +1272,68 @@ def draw_page_chrome(
     c.setStrokeColor(accent)
     frame_bottom = 20.0
     frame_h = page_h - 32.0
+    fx, fy, fw = 14.0, frame_bottom, page_w - 28.0
+
     if mode == 0:
         c.setLineWidth(2.0)
-        c.roundRect(14, frame_bottom, page_w - 28, frame_h, radius=12, stroke=1, fill=0)
+        c.roundRect(fx, fy, fw, frame_h, radius=12, stroke=1, fill=0)
     elif mode == 1:
         c.setLineWidth(1.6)
-        c.rect(14, frame_bottom, page_w - 28, frame_h, stroke=1, fill=0)
+        c.rect(fx, fy, fw, frame_h, stroke=1, fill=0)
         c.setDash([5, 3])
-        c.rect(18.5, frame_bottom + 4.5, page_w - 37, frame_h - 9, stroke=1, fill=0)
+        c.rect(fx + 4.5, fy + 4.5, fw - 9, frame_h - 9, stroke=1, fill=0)
     elif mode == 2:
         c.setLineWidth(2.2)
-        c.roundRect(16, frame_bottom, page_w - 32, frame_h, radius=16, stroke=1, fill=0)
-    else:
+        c.roundRect(fx + 2, fy, fw - 4, frame_h, radius=16, stroke=1, fill=0)
+    elif mode == 3:
         c.setFillColor(accent)
-        c.rect(14, page_h - 18, page_w - 28, 6, stroke=1, fill=1)
-        c.rect(14, frame_bottom, page_w - 28, 6, stroke=1, fill=1)
+        c.rect(fx, page_h - 18, fw, 6, stroke=1, fill=1)
+        c.rect(fx, fy, fw, 6, stroke=1, fill=1)
         c.setLineWidth(1.1)
-        c.line(14, frame_bottom + 6, 14, page_h - 18)
-        c.line(page_w - 14, frame_bottom + 6, page_w - 14, page_h - 18)
+        c.line(fx, fy + 6, fx, page_h - 18)
+        c.line(fx + fw, fy + 6, fx + fw, page_h - 18)
+    elif mode == 4:
+        c.setLineWidth(2.0)
+        c.roundRect(fx, fy, fw, frame_h, radius=10, stroke=1, fill=0)
+        c.setFillColor(accent)
+        for corner_x, corner_y in [
+            (fx, fy + frame_h),
+            (fx + fw, fy + frame_h),
+            (fx, fy),
+            (fx + fw, fy),
+        ]:
+            c.circle(corner_x, corner_y, 5.5, stroke=1, fill=1)
+    elif mode == 5:
+        c.setLineWidth(1.8)
+        c.roundRect(fx, fy, fw, frame_h, radius=14, stroke=1, fill=0)
+        c.setDash([2.5, 4.5])
+        c.setLineWidth(2.4)
+        c.roundRect(fx + 5, fy + 5, fw - 10, frame_h - 10, radius=11, stroke=1, fill=0)
+    elif mode == 6:
+        c.setLineWidth(1.5)
+        c.rect(fx, fy, fw, frame_h, stroke=1, fill=0)
+        c.setDash([7, 4])
+        c.line(fx + 6, fy + 6, fx + fw - 6, fy + 6)
+        c.line(fx + 6, fy + frame_h - 6, fx + fw - 6, fy + frame_h - 6)
+        c.line(fx + 6, fy + 6, fx + 6, fy + frame_h - 6)
+        c.line(fx + fw - 6, fy + 6, fx + fw - 6, fy + frame_h - 6)
+    elif mode == 7:
+        c.setLineWidth(1.8)
+        c.roundRect(fx, fy, fw, frame_h, radius=8, stroke=1, fill=0)
+        c.setFillColor(accent)
+        step_x = 26.0
+        cur = fx + 12.0
+        while cur < fx + fw - 10.0:
+            c.circle(cur, fy + frame_h - 3.0, 2.0, stroke=0, fill=1)
+            c.circle(cur, fy + 3.0, 2.0, stroke=0, fill=1)
+            cur += step_x
+    else:
+        c.setLineWidth(2.2)
+        c.setDash([1.5, 5.0])
+        c.roundRect(fx, fy, fw, frame_h, radius=14, stroke=1, fill=0)
+        c.setDash([])
+        c.setLineWidth(1.0)
+        c.roundRect(fx + 4.0, fy + 4.0, fw - 8.0, frame_h - 8.0, radius=11, stroke=1, fill=0)
     c.restoreState()
 
     header_h = 52.0
@@ -1860,14 +1936,54 @@ def _draw_outlined_text(
 
 def _fit_font_to_width(text: str, max_width: int, start_size: int, bold: bool = True):
     sz = start_size
-    while sz >= 24:
+    while sz >= 22:
         f = _load_pil_font(sz, bold=bold)
         bbox = f.getbbox(text)
         tw = bbox[2] - bbox[0]
         if tw <= max_width:
             return f
         sz -= 4
-    return _load_pil_font(24, bold=bold)
+    return _load_pil_font(22, bold=bold)
+
+
+def _collect_real_worksheet_images(pages: list[PageData], categories_map: dict[str, list[Path]], cfg: WorksheetConfig) -> list[Path]:
+    found: list[Path] = []
+    seen: set[Path] = set()
+
+    def push_src(src_obj):
+        if isinstance(src_obj, (list, tuple)) and len(src_obj) >= 2 and src_obj[1]:
+            p = Path(str(src_obj[1]))
+            if p.exists() and p.is_file():
+                rp = p.resolve()
+                if rp not in seen:
+                    seen.add(rp)
+                    found.append(p)
+
+    for p in pages:
+        push_src(p.badge_src)
+        for it in getattr(p, "items", []):
+            if not isinstance(it, dict):
+                continue
+            push_src(it.get("src"))
+            push_src(it.get("left_src"))
+            push_src(it.get("right_src"))
+            for s in it.get("seq", []) or []:
+                push_src(s)
+            for ch in it.get("choices", []) or []:
+                push_src(ch)
+        for l_item in (p.extra or {}).get("legend", []) or []:
+            if isinstance(l_item, dict):
+                push_src(l_item.get("src"))
+
+    for pool_p in get_pool_for_categories(categories_map, cfg.selected_categories):
+        if len(found) >= 12:
+            break
+        rp = pool_p.resolve()
+        if rp not in seen:
+            seen.add(rp)
+            found.append(pool_p)
+
+    return found
 
 
 def render_square_cover_png(
@@ -1876,13 +1992,15 @@ def render_square_cover_png(
     worksheet_png_pages: list[bytes],
     categories_map: dict[str, list[Path]],
     size_px: int = 1200,
+    cover_plan=None,
 ) -> bytes:
-    bg_top = (146, 218, 128)
-    bg_bot = (104, 190, 96)
+    bg_top = getattr(cover_plan, "bg_top_rgb", None) or (146, 218, 128)
+    bg_bot = getattr(cover_plan, "bg_bot_rgb", None) or (104, 190, 96)
+    accent_rgb = getattr(cover_plan, "accent_rgb", None) or (9, 126, 122)
     ink_dark = (22, 36, 48)
-    teal_title = (9, 126, 122)
     crimson_badge = (214, 38, 62)
     amber_badge = (250, 196, 25)
+    cream_card = (255, 252, 240)
     white = (255, 255, 255)
 
     cover = Image.new("RGB", (size_px, size_px), bg_top)
@@ -1890,52 +2008,99 @@ def render_square_cover_png(
 
     for y in range(size_px):
         t = y / max(1, size_px - 1)
-        col = tuple(int(bg_top[i] * (1 - t) + bg_bot[i] * t) for i in range(3))
+        col = tuple(max(0, min(255, int(bg_top[i] * (1 - t) + bg_bot[i] * t))) for i in range(3))
         draw.line([(0, y), (size_px, y)], fill=col)
 
-    cx0, cy0 = size_px // 2, 560
-    for ray_i in range(12):
-        ang = math.radians(ray_i * 30 + 10)
+    cx0, cy0 = size_px // 2, 575
+    ray_col = tuple(min(255, int(c * 0.85 + 255 * 0.15)) for c in bg_top)
+    for ray_i in range(14):
+        ang = math.radians(ray_i * (360 / 14) + 7)
         x_end = int(cx0 + math.cos(ang) * 1200)
         y_end = int(cy0 + math.sin(ang) * 1200)
-        x_end2 = int(cx0 + math.cos(ang + 0.14) * 1200)
-        y_end2 = int(cy0 + math.sin(ang + 0.14) * 1200)
-        draw.polygon([(cx0, cy0), (x_end, y_end), (x_end2, y_end2)], fill=(168, 232, 148))
+        x_end2 = int(cx0 + math.cos(ang + 0.12) * 1200)
+        y_end2 = int(cy0 + math.sin(ang + 0.12) * 1200)
+        draw.polygon([(cx0, cy0), (x_end, y_end), (x_end2, y_end2)], fill=ray_col)
+
+    draw.rounded_rectangle(
+        [44, 345, size_px - 44, 835],
+        radius=38,
+        fill=cream_card,
+        outline=accent_rgb,
+        width=6,
+    )
 
     grade_short = GRADE_LEVELS.get(cfg.grade_level, {}).get("grade_tag", cfg.grade_level)
-    line1_text = f"{grade_short} Math"
-    line2_text = f"{cfg.difficulty} Skill Pack"
+    line1_text = (getattr(cover_plan, "headline", "") or f"{grade_short} Math").strip()
+    line2_text = (getattr(cover_plan, "subheadline", "") or f"{cfg.difficulty} Story Pack").strip()
+    badge_txt = (getattr(cover_plan, "badge_text", "") or "NO PREP").strip()
+    story_txt = (getattr(cover_plan, "story_caption", "") or "Real worksheet friends teaming up for math fun!").strip()
 
     font_line1 = _fit_font_to_width(line1_text, max_width=760, start_size=64, bold=True)
-    font_line2 = _fit_font_to_width(line2_text, max_width=760, start_size=46, bold=True)
+    font_line2 = _fit_font_to_width(line2_text, max_width=760, start_size=44, bold=True)
 
-    _draw_outlined_text(draw, (48, 28), line1_text, font_line1, teal_title, white, width=3)
-    _draw_outlined_text(draw, (48, 102), line2_text, font_line2, ink_dark, white, width=3)
+    _draw_outlined_text(draw, (48, 26), line1_text, font_line1, accent_rgb, white, width=3)
+    _draw_outlined_text(draw, (48, 100), line2_text, font_line2, ink_dark, white, width=3)
 
-    badge_box = [48, 168, 410, 284]
+    badge_box = [48, 166, 420, 278]
     draw.rounded_rectangle(badge_box, radius=20, fill=amber_badge, outline=white, width=5)
-    font_noprep = _load_pil_font(28, bold=True)
-    draw.text((72, 182), "NO PREP", fill=crimson_badge, font=font_noprep)
-    draw.text((72, 228), "PRINTABLE", fill=ink_dark, font=font_noprep)
+    font_noprep = _fit_font_to_width(badge_txt, max_width=330, start_size=30, bold=True)
+    draw.text((70, 178), badge_txt, fill=crimson_badge, font=font_noprep)
+    font_sub_badge = _load_pil_font(22, bold=True)
+    draw.text((70, 224), "PRINTABLE • TPT READY", fill=ink_dark, font=font_sub_badge)
+
+    real_imgs = _collect_real_worksheet_images(pages, categories_map, cfg)
+    story_slots = [
+        (165, 575, 220, -8.0),
+        (430, 520, 245, -3.0),
+        (735, 520, 245, 3.0),
+        (1005, 575, 220, 8.0),
+    ]
+    for idx, (scx, scy, s_sz, rot_deg) in enumerate(story_slots):
+        if idx >= len(real_imgs):
+            break
+        try:
+            with Image.open(real_imgs[idx]) as raw_im:
+                art_im = raw_im.convert("RGBA")
+            art_im.thumbnail((s_sz, s_sz))
+            card_w = art_im.width + 24
+            card_h = art_im.height + 44
+            card_im = Image.new("RGBA", (card_w, card_h), (255, 255, 255, 255))
+            c_draw = ImageDraw.Draw(card_im)
+            c_draw.rounded_rectangle([0, 0, card_w - 1, card_h - 1], radius=18, outline=accent_rgb, width=4)
+            card_im.paste(art_im, (12, 10), art_im if art_im.mode == "RGBA" else None)
+            lbl_font = _load_pil_font(16, bold=True)
+            char_lbl = _clean_label(real_imgs[idx].stem)[:14]
+            c_draw.text((14, card_h - 26), char_lbl, fill=ink_dark, font=lbl_font)
+
+            rotated = card_im.rotate(rot_deg, expand=True, resample=Image.Resampling.BICUBIC)
+            cover.paste(rotated, (int(scx - rotated.width // 2), int(scy - rotated.height // 2)), rotated)
+        except Exception:
+            continue
+
+    story_banner = [68, 756, size_px - 68, 816]
+    draw.rounded_rectangle(story_banner, radius=18, fill=accent_rgb, outline=white, width=3)
+    font_story = _fit_font_to_width(story_txt, max_width=size_px - 170, start_size=26, bold=True)
+    st_bbox = font_story.getbbox(story_txt)
+    st_w = st_bbox[2] - st_bbox[0]
+    draw.text(((size_px - st_w) // 2, 770), story_txt, fill=white, font=font_story)
 
     ws_only_count = len(pages)
     avail_ws_pngs = worksheet_png_pages[:ws_only_count] if ws_only_count > 0 else worksheet_png_pages
-
-    card_positions = [
-        (0, -6.0, 245, 595),
-        (1, 0.0, 595, 565),
-        (2, 6.0, 945, 595),
+    mini_positions = [
+        (0, -5.0, 210, 965),
+        (1, 4.0, 445, 965),
     ]
-    for p_idx, angle_deg, px_center, py_center in card_positions:
+    for p_idx, angle_deg, px_center, py_center in mini_positions:
         if p_idx < len(avail_ws_pngs):
-            pg_img = Image.open(io.BytesIO(avail_ws_pngs[p_idx])).convert("RGBA")
-            pg_img.thumbnail((290, 395))
-            framed = Image.new("RGBA", (pg_img.width + 12, pg_img.height + 12), (255, 255, 255, 255))
-            framed.paste(pg_img, (6, 6), pg_img)
-            rot = framed.rotate(angle_deg, expand=True, resample=Image.Resampling.BICUBIC)
-            rx = int(px_center - rot.width // 2)
-            ry = int(py_center - rot.height // 2)
-            cover.paste(rot, (rx, ry), rot)
+            try:
+                pg_img = Image.open(io.BytesIO(avail_ws_pngs[p_idx])).convert("RGBA")
+                pg_img.thumbnail((170, 220))
+                framed = Image.new("RGBA", (pg_img.width + 10, pg_img.height + 10), (255, 255, 255, 255))
+                framed.paste(pg_img, (5, 5), pg_img)
+                rot = framed.rotate(angle_deg, expand=True, resample=Image.Resampling.BICUBIC)
+                cover.paste(rot, (int(px_center - rot.width // 2), int(py_center - rot.height // 2)), rot)
+            except Exception:
+                pass
 
     pg_badge = [885, 865, 1152, 1015]
     draw.rounded_rectangle(pg_badge, radius=22, fill=crimson_badge, outline=white, width=5)
@@ -1951,12 +2116,11 @@ def render_square_cover_png(
     draw.text((badge_cx - lbl_w // 2, 948), "PAGES", fill=(254, 240, 138), font=font_pages_lbl)
 
     font_brand = _fit_font_to_width("Happy Paws Learning", max_width=660, start_size=40, bold=True)
-    _draw_outlined_text(draw, (48, 1118), "Happy Paws Learning", font_brand, teal_title, white, width=3)
+    _draw_outlined_text(draw, (48, 1118), "Happy Paws Learning", font_brand, accent_rgb, white, width=3)
 
-    pool = get_pool_for_categories(categories_map, cfg.selected_categories)
-    if pool:
+    if real_imgs:
         try:
-            st_img = Image.open(pool[-1]).convert("RGBA")
+            st_img = Image.open(real_imgs[-1]).convert("RGBA")
             st_img.thumbnail((165, 165))
             cover.paste(
                 st_img,
