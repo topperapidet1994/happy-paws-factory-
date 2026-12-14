@@ -13,19 +13,25 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import streamlit as st
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 
 import worksheet_generator as wg
 from gemini_studio_qa import (
     LATEST_GEMINI_MODEL,
     CoverDesignPlan,
     ListingDesignPlan,
-    generate_ai_cover_image_with_gemini,
     generate_creative_math_pack_with_gemini,
     generate_gemini_cover_and_listing,
     test_and_cache_gemini_connection,
     verify_worksheet_packet,
 )
+
+try:
+    from google import genai
+    from google.genai import types as genai_types
+except Exception:
+    genai = None
+    genai_types = None
 
 try:
     import fitz  # PyMuPDF
@@ -294,7 +300,6 @@ build_tpt_listing_kit = _wg("build_tpt_listing_kit", _fallback_listing_kit)
 build_zip_bundle = _wg("build_zip_bundle", _fallback_zip)
 _wg_generate_packet_data = _wg("generate_packet_data")
 _wg_render_pdf_from_pages = _wg("render_pdf_from_pages")
-_wg_render_square_cover_png = _wg("render_square_cover_png")
 select_4_preview_pages = _wg("select_4_preview_pages", lambda pages: [1, 2, 3, 4][: len(pages)])
 
 
@@ -347,9 +352,9 @@ FONT_CACHE_DIR.mkdir(parents=True, exist_ok=True)
 PERSIST_STATE_FILE = Path(tempfile.gettempdir()) / "happy_paws_persisted_session.json"
 
 TPT_15_FONTS: list[tuple[str, str]] = [
-    ("✨ Fredoka (TpT Cute Rounded)", "Fredoka:wght@600"),
-    ("✨ Baloo 2 (TpT Playful Kids)", "Baloo+2:wght@600"),
-    ("✨ Nunito (TpT Friendly Clean)", "Nunito:wght@700"),
+    ("✨ Fredoka (TpT Cute Rounded)", "Fredoka:wght@700"),
+    ("✨ Baloo 2 (TpT Playful Kids)", "Baloo+2:wght@700"),
+    ("✨ Nunito (TpT Friendly Clean)", "Nunito:wght@800"),
     ("✨ Quicksand (TpT Soft Modern)", "Quicksand:wght@700"),
     ("✨ Patrick Hand (TpT Handwriting)", "Patrick+Hand"),
     ("✨ Comfortaa (TpT Bubble Round)", "Comfortaa:wght@700"),
@@ -361,7 +366,7 @@ TPT_15_FONTS: list[tuple[str, str]] = [
     ("✨ Shadows Into Light (TpT Neat Print)", "Shadows+Into+Light"),
     ("✨ Luckiest Guy (TpT Bold Display)", "Luckiest+Guy"),
     ("✨ Comic Neue (TpT Friendly Bold)", "Comic+Neue:wght@700"),
-    ("✨ Sour Gummy (TpT Sweet Primary)", "Sour+Gummy:wght@600"),
+    ("✨ Sour Gummy (TpT Sweet Primary)", "Sour+Gummy:wght@700"),
 ]
 
 
@@ -385,24 +390,267 @@ def _save_persisted_state(updates: dict):
         pass
 
 
-def _fallback_cover_png(
-    title: str = "NUMBER OF THE DAY",
-    subtitle: str = "US Math Pack",
+def _load_bold_font(font_path: Path | None, size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+    candidates = []
+    if font_path and Path(font_path).exists():
+        candidates.append(str(font_path))
+    for sys_p in [
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+        "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+        "C:/Windows/Fonts/arialbd.ttf",
+    ]:
+        if Path(sys_p).exists():
+            candidates.append(sys_p)
+
+    for fp in candidates:
+        try:
+            return ImageFont.truetype(fp, size=max(16, int(size)))
+        except Exception:
+            continue
+    return ImageFont.load_default()
+
+
+def _draw_outlined_text(
+    draw: ImageDraw.ImageDraw,
+    xy: tuple[int, int],
+    text: str,
+    font,
+    fill=(255, 255, 255),
+    stroke_fill=(24, 48, 92),
+    stroke_width: int = 5,
+):
+    x, y = xy
+    if stroke_width > 0:
+        for dx in range(-stroke_width, stroke_width + 1):
+            for dy in range(-stroke_width, stroke_width + 1):
+                if dx == 0 and dy == 0:
+                    continue
+                if dx * dx + dy * dy <= stroke_width * stroke_width + 1:
+                    draw.text((x + dx, y + dy), text, font=font, fill=stroke_fill)
+    draw.text((x, y), text, font=font, fill=fill)
+
+
+def _render_bold_tpt_cover_png(
+    cover_plan: CoverDesignPlan,
+    preview_pngs: list[tuple[int, bytes]],
+    font_path: Path | None = None,
+    mascot_img_bytes: bytes | None = None,
+    headline_scale: float = 1.0,
+    subheadline_scale: float = 1.0,
     size_px: int = 1200,
 ) -> bytes:
-    img = Image.new("RGB", (size_px, size_px), color=(228, 247, 255))
-    draw = ImageDraw.Draw(img)
-    margin = int(size_px * 0.05)
+    w = h = int(size_px)
+    canvas = Image.new("RGBA", (w, h), (225, 246, 255, 255))
+    draw = ImageDraw.Draw(canvas)
+
+    top_c = getattr(cover_plan, "bg_top_rgb", (214, 243, 255))
+    bot_c = getattr(cover_plan, "bg_bot_rgb", (255, 246, 224))
+    acc_c = getattr(cover_plan, "accent_rgb", (27, 94, 168))
+
+    for y in range(h):
+        t = y / max(1, h - 1)
+        r = int(top_c[0] * (1 - t) + bot_c[0] * t)
+        g = int(top_c[1] * (1 - t) + bot_c[1] * t)
+        b = int(top_c[2] * (1 - t) + bot_c[2] * t)
+        draw.line([(0, y), (w, y)], fill=(r, g, b, 255))
+
+    pad = 36
     draw.rounded_rectangle(
-        [margin, margin, size_px - margin, size_px - margin],
-        radius=48,
-        fill=(255, 255, 255),
-        outline=(46, 158, 110),
+        [pad, pad, w - pad, h - pad],
+        radius=52,
+        fill=(255, 255, 255, 210),
+        outline=(*acc_c, 255),
         width=10,
     )
-    buf = io.BytesIO()
-    img.save(buf, format="PNG")
-    return buf.getvalue()
+
+    # โซนหัวข้อขนาดใหญ่และเด่นชัดด้านบน
+    h1_size = int(96 * headline_scale)
+    h2_size = int(46 * subheadline_scale)
+    badge_size = 38
+
+    font_h1 = _load_bold_font(font_path, h1_size)
+    font_h2 = _load_bold_font(font_path, h2_size)
+    font_badge = _load_bold_font(font_path, badge_size)
+
+    headline_txt = str(getattr(cover_plan, "headline", "MATH PACK") or "MATH PACK").upper()
+    sub_txt = str(getattr(cover_plan, "subheadline", "US ELEMENTARY WORKSHEETS") or "US ELEMENTARY WORKSHEETS")
+    badge_txt = str(getattr(cover_plan, "badge_text", "NO PREP") or "NO PREP").upper()
+
+    while getattr(font_h1, "size", h1_size) > 54:
+        bbox = draw.textbbox((0, 0), headline_txt, font=font_h1)
+        if (bbox[2] - bbox[0]) <= (w - 340):
+            break
+        font_h1 = _load_bold_font(font_path, int(getattr(font_h1, "size", h1_size) * 0.9))
+
+    _draw_outlined_text(
+        draw,
+        (82, 74),
+        headline_txt,
+        font=font_h1,
+        fill=(255, 214, 46, 255),
+        stroke_fill=(20, 46, 96, 255),
+        stroke_width=8,
+    )
+
+    _draw_outlined_text(
+        draw,
+        (86, 186),
+        sub_txt,
+        font=font_h2,
+        fill=(255, 255, 255, 255),
+        stroke_fill=(35, 72, 128, 255),
+        stroke_width=5,
+    )
+
+    # ป้าย Badge มุมบนขวา
+    bx0, by0, bx1, by1 = w - 285, 68, w - 76, 152
+    draw.rounded_rectangle([bx0, by0, bx1, by1], radius=28, fill=(255, 92, 92, 255), outline=(255, 255, 255, 255), width=6)
+    bb = draw.textbbox((0, 0), badge_txt, font=font_badge)
+    tw, th = bb[2] - bb[0], bb[3] - bb[1]
+    draw.text((bx0 + (bx1 - bx0 - tw) // 2, by0 + (by1 - by0 - th) // 2 - 2), badge_txt, font=font_badge, fill=(255, 255, 255, 255))
+
+    # โซนพรีวิวแผ่นใบงานด้านซ้าย-กลาง
+    card_area_x0, card_area_y0 = 80, 275
+    card_w, card_h = 330, 420
+    for idx, (_, p_bytes) in enumerate((preview_pngs or [])[:2]):
+        try:
+            p_im = Image.open(io.BytesIO(p_bytes)).convert("RGBA").resize((card_w, card_h), Image.Resampling.LANCZOS)
+            cx = card_area_x0 + idx * 195
+            cy = card_area_y0 + (idx % 2) * 32
+            if idx == 1:
+                p_im = p_im.rotate(-4, expand=True, resample=Image.Resampling.BICUBIC)
+            shadow = Image.new("RGBA", (p_im.width + 14, p_im.height + 14), (20, 35, 60, 65))
+            canvas.alpha_composite(shadow, (cx + 8, cy + 10))
+            canvas.alpha_composite(p_im, (cx, cy))
+            draw.rectangle([cx, cy, cx + p_im.width, cy + p_im.height], outline=(30, 64, 120, 255), width=4)
+        except Exception:
+            continue
+
+    # โซนรูปการ์ตูนมุมขวาล่างที่แก้ไขได้
+    mascot_box = (720, 560, w - 72, h - 72)
+    mw = mascot_box[2] - mascot_box[0]
+    mh = mascot_box[3] - mascot_box[1]
+    draw.rounded_rectangle(
+        [mascot_box[0] - 10, mascot_box[1] - 10, mascot_box[2] + 10, mascot_box[3] + 10],
+        radius=40,
+        fill=(255, 255, 255, 235),
+        outline=(255, 165, 0, 255),
+        width=6,
+    )
+
+    drew_mascot = False
+    if mascot_img_bytes:
+        try:
+            m_im = Image.open(io.BytesIO(mascot_img_bytes)).convert("RGBA")
+            m_im.thumbnail((mw - 16, mh - 16), Image.Resampling.LANCZOS)
+            mx = mascot_box[0] + (mw - m_im.width) // 2
+            my = mascot_box[1] + (mh - m_im.height) // 2
+            canvas.alpha_composite(m_im, (mx, my))
+            drew_mascot = True
+        except Exception:
+            drew_mascot = False
+
+    if not drew_mascot:
+        # วาดตัวการ์ตูนหมาจิ้งจอก/ลูกหมานักเรียนน่ารักเป็นค่าเริ่มต้น
+        cx, cy = mascot_box[0] + mw // 2, mascot_box[1] + mh // 2 + 12
+        draw.ellipse([cx - 115, cy - 115, cx + 115, cy + 115], fill=(255, 184, 92, 255), outline=(65, 42, 24, 255), width=6)
+        draw.polygon([(cx - 95, cy - 75), (cx - 115, cy - 165), (cx - 35, cy - 110)], fill=(255, 152, 56, 255), outline=(65, 42, 24, 255))
+        draw.polygon([(cx + 95, cy - 75), (cx + 115, cy - 165), (cx + 35, cy - 110)], fill=(255, 152, 56, 255), outline=(65, 42, 24, 255))
+        draw.ellipse([cx - 52, cy - 28, cx - 22, cy + 8], fill=(35, 35, 35, 255))
+        draw.ellipse([cx + 22, cy - 28, cx + 52, cy + 8], fill=(35, 35, 35, 255))
+        draw.ellipse([cx - 16, cy + 12, cx + 16, cy + 36], fill=(65, 42, 24, 255))
+        draw.arc([cx - 34, cy + 28, cx + 34, cy + 68], start=15, end=165, fill=(65, 42, 24, 255), width=6)
+
+    out_buf = io.BytesIO()
+    canvas.convert("RGB").save(out_buf, format="PNG")
+    return out_buf.getvalue()
+
+
+def _generate_real_ai_cover_image(
+    cfg,
+    cover_plan: CoverDesignPlan,
+    api_key: str,
+    model_name: str,
+    custom_prompt: str = "",
+    mascot_img_bytes: bytes | None = None,
+) -> tuple[bytes | None, str]:
+    clean_key = (api_key or "").strip()
+    if not clean_key:
+        return None, "ยังไม่ได้ใส่ GEMINI_API_KEY ในแถบด้านซ้าย"
+    if genai is None or genai_types is None:
+        return None, "ไม่พบแพ็กเกจ google-genai ในสภาพแวดล้อมปัจจุบัน"
+
+    grade_tag = GRADE_LEVELS.get(cfg.grade_level, GRADE_LEVELS["Kindergarten (Ages 5-6)"])["grade_tag"]
+    prompt_parts = [
+        "Create a vibrant, bold, high-contrast 1:1 square Teachers Pay Teachers (TpT) educational worksheet cover illustration.",
+        f"Large bold headline text at the top: '{cover_plan.headline}'.",
+        f"Secondary subtitle text: '{cover_plan.subheadline}'.",
+        f"Badge text: '{cover_plan.badge_text}'.",
+        f"Target grade: {grade_tag}, Subject: {cfg.subject}, Difficulty: {cfg.difficulty}.",
+        "Include clean children's math worksheet preview cards on the left and a friendly cute cartoon mascot character on the bottom right.",
+        "Bright pastel sky-to-cream background, crisp thick outlines, clean readable typography, zero clutter.",
+    ]
+    if custom_prompt and custom_prompt.strip():
+        prompt_parts.append(f"Additional user instructions: {custom_prompt.strip()}")
+    full_prompt = " ".join(prompt_parts)
+
+    contents_payload: list = [full_prompt]
+    if mascot_img_bytes:
+        try:
+            m_pil = Image.open(io.BytesIO(mascot_img_bytes)).convert("RGB")
+            m_pil.thumbnail((768, 768))
+            contents_payload.append(m_pil)
+        except Exception:
+            pass
+
+    image_models = [
+        "gemini-nano-banana-2.1",
+        "gemini-3.1-flash-image",
+        "gemini-3-pro-image",
+    ]
+    if model_name and "image" in model_name.lower() and model_name not in image_models:
+        image_models.insert(0, model_name)
+
+    last_err = ""
+    client = genai.Client(api_key=clean_key)
+    try:
+        for img_model in image_models:
+            try:
+                resp = client.models.generate_content(
+                    model=img_model,
+                    contents=contents_payload,
+                    config=genai_types.GenerateContentConfig(
+                        response_modalities=["IMAGE"],
+                        image_config=genai_types.ImageConfig(aspect_ratio="1:1"),
+                    ),
+                )
+                for cand in getattr(resp, "candidates", []) or []:
+                    content = getattr(cand, "content", None)
+                    for part in getattr(content, "parts", []) or []:
+                        inline = getattr(part, "inline_data", None)
+                        raw_data = getattr(inline, "data", None) if inline else None
+                        if raw_data:
+                            if isinstance(raw_data, str):
+                                import base64
+                                img_bytes = base64.b64decode(raw_data)
+                            else:
+                                img_bytes = bytes(raw_data)
+                            with Image.open(io.BytesIO(img_bytes)) as check_im:
+                                sq = check_im.convert("RGB").resize((1200, 1200), Image.Resampling.LANCZOS)
+                                out_b = io.BytesIO()
+                                sq.save(out_b, format="PNG")
+                                return out_b.getvalue(), f"สร้างภาพปก 1:1 ด้วย AI สำเร็จ ({img_model})"
+            except Exception as exc:
+                last_err = f"{img_model}: {exc}"
+                continue
+    finally:
+        try:
+            client.close()
+        except Exception:
+            pass
+
+    return None, f"ไม่สามารถสร้างภาพจาก AI ได้ ({last_err or 'ไม่พบข้อมูลรูปภาพตอบกลับ'})"
 
 
 def _ensure_valid_image_bytes(raw_bytes, fallback_title: str = "NUMBER OF THE DAY", fallback_sub: str = "US Math Pack") -> bytes:
@@ -413,7 +661,10 @@ def _ensure_valid_image_bytes(raw_bytes, fallback_title: str = "NUMBER OF THE DA
             return bytes(raw_bytes)
         except Exception:
             pass
-    return _fallback_cover_png(title=fallback_title, subtitle=fallback_sub)
+    return _render_bold_tpt_cover_png(
+        CoverDesignPlan(headline=fallback_title, subheadline=fallback_sub),
+        preview_pngs=[],
+    )
 
 
 def _download_tpt_font_ttf(label: str, css_family: str) -> Path | None:
@@ -776,6 +1027,9 @@ def _build_standard_artifacts(
     cover_plan: CoverDesignPlan,
     listing_plan: ListingDesignPlan,
     ai_cover_bytes: bytes | None = None,
+    mascot_img_bytes: bytes | None = None,
+    headline_scale: float = 1.0,
+    subheadline_scale: float = 1.0,
 ) -> dict:
     full_pdf = render_pdf_from_pages(
         pages_data,
@@ -801,19 +1055,15 @@ def _build_standard_artifacts(
     if ai_cover_bytes:
         cover_png = _ensure_valid_image_bytes(ai_cover_bytes)
     else:
-        raw_cover = None
-        if callable(_wg_render_square_cover_png):
-            try:
-                raw_cover = _wg_render_square_cover_png(
-                    cfg,
-                    pages_data,
-                    [b for _, b in cover_first_4],
-                    categories_map,
-                    size_px=1200,
-                    cover_plan=cover_plan,
-                )
-            except Exception:
-                raw_cover = None
+        raw_cover = _render_bold_tpt_cover_png(
+            cover_plan=cover_plan,
+            preview_pngs=cover_first_4,
+            font_path=effective_font_path,
+            mascot_img_bytes=mascot_img_bytes,
+            headline_scale=headline_scale,
+            subheadline_scale=subheadline_scale,
+            size_px=1200,
+        )
         cover_png = _ensure_valid_image_bytes(
             raw_cover,
             fallback_title=getattr(cover_plan, "headline", "NUMBER OF THE DAY"),
@@ -881,6 +1131,14 @@ if "ai_cover_png_bytes" not in st.session_state:
     st.session_state["ai_cover_png_bytes"] = None
 if "ai_cover_msg" not in st.session_state:
     st.session_state["ai_cover_msg"] = ""
+if "mascot_img_bytes" not in st.session_state:
+    st.session_state["mascot_img_bytes"] = None
+if "mascot_choice_label" not in st.session_state:
+    st.session_state["mascot_choice_label"] = "การ์ตูนหมาจิ้งจอกค่าเริ่มต้น"
+if "cover_headline_scale" not in st.session_state:
+    st.session_state["cover_headline_scale"] = 1.15
+if "cover_subheadline_scale" not in st.session_state:
+    st.session_state["cover_subheadline_scale"] = 1.1
 if "dedup_status_msg" not in st.session_state:
     st.session_state["dedup_status_msg"] = ""
 if "gemini_pack_msg" not in st.session_state:
@@ -889,7 +1147,7 @@ if "gemini_pack_msg" not in st.session_state:
 st.title("🐾 Happy Paws Learning — Worksheet Studio")
 st.caption(
     '8.5" x 11" US Letter • หัวข้อคณิตตามหลักสูตรฝั่งอเมริกา • หน้าพรีวิว 1 ใบความเร็วสูงเมื่อเปลี่ยนฟอนต์/ภาพ/กรอบ • '
-    "ปกสไตล์ TpT + เจนภาพหน้าปกด้วย AI"
+    "ปกสไตล์ TpT ตัวใหญ่เด่น + แก้ไขรูปการ์ตูนมุมขวา + เจนภาพหน้าปกด้วย AI"
 )
 
 initial_key_input = st.session_state["gemini_conn_state"]["api_key"] or secret_gemini_key
@@ -1091,7 +1349,7 @@ if "cover_plan" not in st.session_state or st.session_state.get("cover_plan_grad
         headline=f"{grade_short.upper()} MATH",
         subheadline=f"US Curriculum • {cfg.difficulty}",
         badge_text="NO PREP",
-        story_caption="Detective puppy & worksheet previews ready to print!",
+        story_caption="Cute cartoon character & worksheet previews ready to print!",
         source="Standard Local Design",
     )
     st.session_state["cover_plan_grade"] = grade_short
@@ -1339,6 +1597,9 @@ art_cache_key = (
     cover_plan.bg_top_rgb,
     cover_plan.bg_bot_rgb,
     cover_plan.accent_rgb,
+    float(st.session_state["cover_headline_scale"]),
+    float(st.session_state["cover_subheadline_scale"]),
+    len(st.session_state.get("mascot_img_bytes") or b""),
     bool(st.session_state.get("ai_cover_png_bytes")),
     len(st.session_state.get("ai_cover_png_bytes") or b""),
     listing_plan.title,
@@ -1357,6 +1618,9 @@ if st.session_state.get("std_art_cache_key") != art_cache_key:
         cover_plan=cover_plan,
         listing_plan=listing_plan,
         ai_cover_bytes=st.session_state.get("ai_cover_png_bytes"),
+        mascot_img_bytes=st.session_state.get("mascot_img_bytes"),
+        headline_scale=float(st.session_state["cover_headline_scale"]),
+        subheadline_scale=float(st.session_state["cover_subheadline_scale"]),
     )
     st.session_state["std_art_cache_key"] = art_cache_key
 
@@ -1407,16 +1671,192 @@ with d4:
         use_container_width=True,
     )
 
-tab1, tab2, tab3, tab4 = st.tabs(
-    [
-        "⚡ พรีวิว 1 ใบ (ฟอนต์/ภาพ/กรอบเร็ว)",
-        "🎨 ปก 1:1 แนว TpT & เจนภาพ AI",
-        "📄 พรีวิวทุกหน้า & เฉลย",
-        "🛍️ ชื่อเรื่อง & รายละเอียดมาตรฐาน TpT",
-    ]
-)
+# ใช้ radio แบบแนวนอนแทน st.tabs เพื่อควบคุมให้อยู่หน้าสร้างหน้าปกเดิมเสมอเวลาเปลี่ยนค่า
+section_labels = [
+    "🎨 หน้าสร้างหน้าปก 1:1 & AI",
+    "⚡ พรีวิว 1 ใบ (ฟอนต์/ภาพ/กรอบเร็ว)",
+    "📄 พรีวิวทุกหน้า & เฉลย",
+    "🛍️ ชื่อเรื่อง & รายละเอียดมาตรฐาน TpT",
+]
+if "current_section" not in st.session_state:
+    st.session_state["current_section"] = section_labels[0]
 
-with tab1:
+selected_section = st.radio(
+    "เลือกส่วนทำงาน",
+    section_labels,
+    index=section_labels.index(st.session_state["current_section"]),
+    horizontal=True,
+    label_visibility="collapsed",
+)
+if selected_section != st.session_state["current_section"]:
+    st.session_state["current_section"] = selected_section
+
+if selected_section == section_labels[0]:
+    st.session_state["current_section"] = section_labels[0]
+    c_left, c_right = st.columns([1.05, 1.35])
+
+    with c_left:
+        st.markdown("### หน้าปก 1:1 สไตล์ TpT (1200x1200 px)")
+        st.image(cover_png, use_container_width=True)
+        st.caption(f"แหล่งปก: {cover_plan.source} | รูปมุมขวา: {st.session_state['mascot_choice_label']}")
+
+        st.markdown("#### 4. ให้ AI สร้างภาพหน้าปกจริง (Gemini Image)")
+        ai_cov_prompt = st.text_input(
+            "คำสั่งเพิ่มเติมสำหรับ AI สร้างภาพหน้าปก",
+            value="",
+            key="ai_cover_custom_prompt",
+        )
+        b_ai1, b_ai2 = st.columns(2)
+        with b_ai1:
+            if st.button("🤖 ให้ AI สร้างภาพหน้าปกจริง", type="primary", use_container_width=True, key="gen_ai_cover_btn"):
+                conn_now = st.session_state["gemini_conn_state"]
+                with st.spinner("กำลังให้ Gemini สร้างภาพหน้าปก 1:1..."):
+                    gen_b, gen_msg = _generate_real_ai_cover_image(
+                        cfg=cfg,
+                        cover_plan=cover_plan,
+                        api_key=conn_now.get("api_key") or active_gemini_key,
+                        model_name=conn_now.get("model") or LATEST_GEMINI_MODEL,
+                        custom_prompt=ai_cov_prompt,
+                        mascot_img_bytes=st.session_state.get("mascot_img_bytes"),
+                    )
+                if gen_b:
+                    st.session_state["ai_cover_png_bytes"] = gen_b
+                st.session_state["ai_cover_msg"] = gen_msg
+                st.session_state.pop("std_art_cache_key", None)
+                st.rerun()
+        with b_ai2:
+            if st.button("↩️ ใช้ปกจัดวางในเครื่อง (ไม่ใช้ภาพ AI)", use_container_width=True, key="reset_local_cover_btn"):
+                st.session_state["ai_cover_png_bytes"] = None
+                st.session_state["ai_cover_msg"] = "กลับไปใช้ปก 1:1 ที่เรนเดอร์ในเครื่อง (อยู่หน้าเดิมแล้ว)"
+                st.session_state.pop("std_art_cache_key", None)
+                st.rerun()
+
+    with c_right:
+        st.markdown("### แก้ไขข้อความ ฟอนต์ขนาดใหญ่ และรูปการ์ตูนมุมขวา (อยู่หน้าเดิมทันที)")
+
+        # ข้อ 2: ปรับขนาดฟอนต์หัวข้อใหญ่และหัวข้อรองให้เด่นชัด
+        s_col1, s_col2 = st.columns(2)
+        with s_col1:
+            h1_scale_val = st.slider(
+                "ขนาดฟอนต์หัวข้อใหญ่",
+                min_value=0.8,
+                max_value=1.6,
+                value=float(st.session_state["cover_headline_scale"]),
+                step=0.05,
+                key="cov_h1_scale_slider",
+            )
+            if h1_scale_val != st.session_state["cover_headline_scale"]:
+                st.session_state["cover_headline_scale"] = h1_scale_val
+                st.session_state["ai_cover_png_bytes"] = None
+                st.session_state.pop("std_art_cache_key", None)
+                st.rerun()
+        with s_col2:
+            h2_scale_val = st.slider(
+                "ขนาดฟอนต์หัวข้อรอง",
+                min_value=0.8,
+                max_value=1.5,
+                value=float(st.session_state["cover_subheadline_scale"]),
+                step=0.05,
+                key="cov_h2_scale_slider",
+            )
+            if h2_scale_val != st.session_state["cover_subheadline_scale"]:
+                st.session_state["cover_subheadline_scale"] = h2_scale_val
+                st.session_state["ai_cover_png_bytes"] = None
+                st.session_state.pop("std_art_cache_key", None)
+                st.rerun()
+
+        # ข้อ 3: แก้ไขรูปการ์ตูนมุมขวา (อัปโหลดเอง หรือเลือกจากรูปที่มี)
+        st.markdown("#### แก้ไขรูปการ์ตูนมุมขวา")
+        mascot_upload = st.file_uploader(
+            "อัปโหลดรูปการ์ตูนสำหรับมุมขวาล่าง",
+            type=["png", "jpg", "jpeg", "webp"],
+            key="cover_mascot_uploader",
+        )
+        if mascot_upload is not None:
+            up_bytes = mascot_upload.getvalue()
+            if up_bytes != st.session_state.get("mascot_img_bytes"):
+                st.session_state["mascot_img_bytes"] = up_bytes
+                st.session_state["mascot_choice_label"] = f"อัปโหลด: {mascot_upload.name}"
+                st.session_state["ai_cover_png_bytes"] = None
+                st.session_state.pop("std_art_cache_key", None)
+                st.rerun()
+
+        flat_imgs: list[Path] = []
+        for img_list in categories_map.values():
+            flat_imgs.extend(img_list)
+
+        m_col1, m_col2 = st.columns([2, 1])
+        with m_col1:
+            if flat_imgs:
+                picked_mascot = st.selectbox(
+                    "หรือเลือกรูปการ์ตูนจากคลังรูป",
+                    options=["[ค่าเริ่มต้น] การ์ตูนหมาจิ้งจอก"] + [str(p) for p in flat_imgs[:40]],
+                    key="cover_mascot_picker",
+                )
+            else:
+                picked_mascot = "[ค่าเริ่มต้น] การ์ตูนหมาจิ้งจอก"
+        with m_col2:
+            st.write("")
+            if st.button("ใช้รูปการ์ตูนนี้", key="apply_mascot_btn", use_container_width=True):
+                if picked_mascot == "[ค่าเริ่มต้น] การ์ตูนหมาจิ้งจอก":
+                    st.session_state["mascot_img_bytes"] = None
+                    st.session_state["mascot_choice_label"] = "การ์ตูนหมาจิ้งจอกค่าเริ่มต้น"
+                else:
+                    p_obj = Path(picked_mascot)
+                    if p_obj.exists():
+                        st.session_state["mascot_img_bytes"] = p_obj.read_bytes()
+                        st.session_state["mascot_choice_label"] = p_obj.name
+                st.session_state["ai_cover_png_bytes"] = None
+                st.session_state.pop("std_art_cache_key", None)
+                st.rerun()
+
+        st.divider()
+        st.markdown("#### ปรับข้อความบนปกโดยตรง (อัปเดตแล้วอยู่หน้าเดิม)")
+        h1_edit = st.text_input("หัวข้อใหญ่บนปก", value=cover_plan.headline, key="cov_h1")
+        h2_edit = st.text_input("หัวข้อรองบนปก", value=cover_plan.subheadline, key="cov_h2")
+        b_edit = st.text_input("ข้อความป้ายมุมขวาบน", value=cover_plan.badge_text, key="cov_badge")
+        if st.button("อัปเดตข้อความบนปก", key="cov_save_btn", use_container_width=True):
+            cover_plan.headline = h1_edit.strip() or cover_plan.headline
+            cover_plan.subheadline = h2_edit.strip() or cover_plan.subheadline
+            cover_plan.badge_text = b_edit.strip() or cover_plan.badge_text
+            cover_plan.source = "Custom Edited"
+            st.session_state["cover_plan"] = cover_plan
+            st.session_state["ai_cover_png_bytes"] = None
+            st.session_state.pop("std_art_cache_key", None)
+            st.rerun()
+
+        theme_note = st.text_input(
+            "พล็อตหรือธีมให้ Gemini ช่วยคิดข้อความปก + รายละเอียด TpT",
+            value="",
+            key="gemini_cover_note",
+        )
+        if st.button("✨ ให้ Gemini คิดข้อความปก + ชื่อเรื่อง + รายละเอียดมาตรฐาน", use_container_width=True):
+            conn_now = st.session_state["gemini_conn_state"]
+            if not conn_now["connected"] and active_gemini_key:
+                ok, mdl, msg = test_and_cache_gemini_connection(active_gemini_key)
+                st.session_state["gemini_conn_state"] = {
+                    "connected": ok,
+                    "api_key": active_gemini_key,
+                    "model": mdl,
+                    "message": msg,
+                }
+                conn_now = st.session_state["gemini_conn_state"]
+            with st.spinner("กำลังให้ Gemini ออกแบบข้อความบนปกและรายละเอียดมาตรฐาน..."):
+                new_cov, new_lst = generate_gemini_cover_and_listing(
+                    cfg=cfg,
+                    pages=pages_data,
+                    api_key=conn_now["api_key"] or active_gemini_key,
+                    model_name=conn_now["model"],
+                    custom_theme_note=theme_note,
+                )
+                st.session_state["cover_plan"] = new_cov
+                st.session_state["listing_plan"] = new_lst
+                st.session_state["ai_cover_png_bytes"] = None
+                st.session_state.pop("std_art_cache_key", None)
+                st.rerun()
+
+elif selected_section == section_labels[1]:
+    st.session_state["current_section"] = section_labels[1]
     st.markdown("### หน้าพรีวิวใบงาน 1 ใบ (เรนเดอร์เร็วทันใจเวลาเปลี่ยนฟอนต์ เปลี่ยนภาพ เปลี่ยนกรอบ)")
     p1_c1, p1_c2, p1_c3, p1_c4 = st.columns([1.3, 1.2, 0.9, 1.0])
 
@@ -1499,95 +1939,8 @@ with tab1:
             use_container_width=True,
         )
 
-with tab2:
-    c_left, c_right = st.columns([1.05, 1.35])
-    with c_left:
-        st.markdown("### หน้าปก 1:1 สไตล์ TpT (1200x1200 px)")
-        st.image(cover_png, use_container_width=True)
-        st.caption(f"แหล่งปก: {cover_plan.source} — {cover_plan.style_notes}")
-
-        ai_cov_prompt = st.text_input(
-            "คำสั่งเพิ่มเติมสำหรับเจนภาพหน้าปกด้วย AI (เช่น ผองเพื่อนสัตว์น่ารักถือดินสอ ธีมสดใส)",
-            value="",
-            key="ai_cover_custom_prompt",
-        )
-        b_ai1, b_ai2 = st.columns(2)
-        with b_ai1:
-            if st.button("🎨 เจนภาพหน้าปกด้วย AI (Gemini)", type="primary", use_container_width=True, key="gen_ai_cover_btn"):
-                conn_now = st.session_state["gemini_conn_state"]
-                with st.spinner("กำลังให้ Gemini สร้างภาพหน้าปกให้ตรงกับใบงาน..."):
-                    gen_b, gen_msg = generate_ai_cover_image_with_gemini(
-                        cfg=cfg,
-                        pages=pages_data,
-                        cover_plan=cover_plan,
-                        api_key=conn_now.get("api_key") or active_gemini_key,
-                        model_name=conn_now.get("model") or LATEST_GEMINI_MODEL,
-                        custom_prompt=ai_cov_prompt,
-                    )
-                if gen_b:
-                    st.session_state["ai_cover_png_bytes"] = gen_b
-                st.session_state["ai_cover_msg"] = gen_msg
-                st.session_state.pop("std_art_cache_key", None)
-                st.rerun()
-        with b_ai2:
-            if st.button("↩️ ใช้ปกสไตล์การ์ดใบงาน+นักสืบ", use_container_width=True, key="reset_local_cover_btn"):
-                st.session_state["ai_cover_png_bytes"] = None
-                st.session_state["ai_cover_msg"] = "กลับไปใช้ปก 1:1 ที่จัดวางการ์ดใบงานและนักสืบอัตโนมัติ"
-                st.session_state.pop("std_art_cache_key", None)
-                st.rerun()
-
-    with c_right:
-        st.markdown("### ให้ Gemini ออกแบบข้อความหน้าปก + รายละเอียดมาตรฐาน TpT")
-        theme_note = st.text_input(
-            "พล็อตหรือธีมบนปก (เช่น NUMBER OF THE DAY, US Elementary Math)",
-            value="",
-            key="gemini_cover_note",
-        )
-        if st.button("✨ ให้ Gemini คิดข้อความปก + ชื่อเรื่อง + รายละเอียดมาตรฐาน", use_container_width=True):
-            conn_now = st.session_state["gemini_conn_state"]
-            if not conn_now["connected"] and active_gemini_key:
-                ok, mdl, msg = test_and_cache_gemini_connection(active_gemini_key)
-                st.session_state["gemini_conn_state"] = {
-                    "connected": ok,
-                    "api_key": active_gemini_key,
-                    "model": mdl,
-                    "message": msg,
-                }
-                conn_now = st.session_state["gemini_conn_state"]
-            with st.spinner("กำลังให้ Gemini ออกแบบข้อความบนปกและรายละเอียดมาตรฐาน..."):
-                new_cov, new_lst = generate_gemini_cover_and_listing(
-                    cfg=cfg,
-                    pages=pages_data,
-                    api_key=conn_now["api_key"] or active_gemini_key,
-                    model_name=conn_now["model"],
-                    custom_theme_note=theme_note,
-                )
-                st.session_state["cover_plan"] = new_cov
-                st.session_state["listing_plan"] = new_lst
-                st.session_state.pop("std_art_cache_key", None)
-                st.rerun()
-
-        st.markdown("#### ปรับข้อความบนปกโดยตรง")
-        h1_edit = st.text_input("หัวข้อใหญ่บนปก", value=cover_plan.headline, key="cov_h1")
-        h2_edit = st.text_input("หัวข้อรองบนปก", value=cover_plan.subheadline, key="cov_h2")
-        b_edit = st.text_input("ข้อความในดาว NO PREP", value=cover_plan.badge_text, key="cov_badge")
-        if st.button("อัปเดตข้อความบนปก", key="cov_save_btn"):
-            cover_plan.headline = h1_edit.strip() or cover_plan.headline
-            cover_plan.subheadline = h2_edit.strip() or cover_plan.subheadline
-            cover_plan.badge_text = b_edit.strip() or cover_plan.badge_text
-            cover_plan.source = "Custom Edited"
-            st.session_state["cover_plan"] = cover_plan
-            st.session_state.pop("std_art_cache_key", None)
-            st.rerun()
-
-        st.markdown("#### พรีวิว 4 หน้าสำหรับ TpT")
-        if preview_pngs:
-            p_cols = st.columns(2)
-            for idx, (p_num, p_bytes) in enumerate(preview_pngs):
-                with p_cols[idx % 2]:
-                    st.image(_ensure_valid_image_bytes(p_bytes, fallback_title=f"Page {p_num}"), caption=f"หน้า {p_num}", use_container_width=True)
-
-with tab3:
+elif selected_section == section_labels[2]:
+    st.session_state["current_section"] = section_labels[2]
     total_pdf_pages = len(pages_data) * (2 if include_answer_key else 1)
     per_batch = 12
     num_batches = max(1, math.ceil(total_pdf_pages / per_batch))
@@ -1611,7 +1964,8 @@ with tab3:
     else:
         st.info("ดาวน์โหลดไฟล์ PDF เพื่อเปิดดูครบทุกหน้าครับ")
 
-with tab4:
+else:
+    st.session_state["current_section"] = section_labels[3]
     st.caption(f"แหล่งข้อมูลปัจจุบัน: {listing_plan.source}")
     edited_title = st.text_input("TpT Title (มาตรฐานสูงสุด 100 ตัวอักษร)", value=listing_plan.title, key="lst_title_in")
     edited_tags = st.text_area("TpT Tags", value=listing_plan.tags, height=80, key="lst_tags_in")
