@@ -423,7 +423,7 @@ def _download_tpt_font_ttf(label: str, css_family: str) -> Path | None:
         if dest.exists() and dest.stat().st_size > 8000:
             return dest
 
-        css_url = f"[https://fonts.googleapis.com/css2?family=](https://fonts.googleapis.com/css2?family=){css_family}&display=swap"
+        css_url = f"https://fonts.googleapis.com/css2?family={css_family}&display=swap"
         req = urllib.request.Request(
             css_url,
             headers={
@@ -435,8 +435,8 @@ def _download_tpt_font_ttf(label: str, css_family: str) -> Path | None:
 
         ttf_url = None
         for line in css_text.splitlines():
-            if "src:" in line and "[https://fonts.gstatic.com/](https://fonts.gstatic.com/)" in line:
-                start = line.find("[https://fonts.gstatic.com/](https://fonts.gstatic.com/)")
+            if "src:" in line and "https://fonts.gstatic.com/" in line:
+                start = line.find("https://fonts.gstatic.com/")
                 end = line.find(")", start)
                 if start != -1 and end != -1:
                     cand = line[start:end].strip("'\"")
@@ -689,7 +689,6 @@ def _mutate_item_non_duplicate(
             if not in_page_dup and not in_glob_dup:
                 return cand, True
 
-    # Fallback บังคับเปลี่ยนค่าตัวเลข/คำตอบจริงแม้ตัวเลือกจำกัด เพื่อไม่ให้กดแล้วนิ่ง
     if "count" in best_cand and kind in ("count_box", "match_num"):
         cur_c = int(best_cand.get("count", 1))
         best_cand["count"] = (cur_c % max_num) + 1
@@ -1139,7 +1138,6 @@ def _force_mutate_duplicates_and_refresh(current_pages: list) -> tuple[list, int
             p.extra["right_nums"] = [it.get("count", k + 1) for k, it in enumerate(p.items)]
             rng.shuffle(p.extra["right_nums"])
 
-    # หากไม่มีจุดซ้ำค้างอยู่เลย แต่ผู้ใช้กดปุ่มแก้ซ้ำ ให้สุ่มสลับข้อที่ซ้ำกันทางตัวเลข/ลำดับให้เห็นว่าเปลี่ยนจริง
     if changed == 0 and pgs:
         p0 = pgs[0]
         if getattr(p0, "items", []):
