@@ -13,13 +13,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import streamlit as st
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw
 
 import worksheet_generator as wg
 from gemini_studio_qa import (
     LATEST_GEMINI_MODEL,
     CoverDesignPlan,
     ListingDesignPlan,
+    generate_ai_cover_image_with_gemini,
     generate_creative_math_pack_with_gemini,
     generate_gemini_cover_and_listing,
     test_and_cache_gemini_connection,
@@ -46,7 +47,7 @@ def _wg(name: str, fallback=None):
 @dataclass
 class _FallbackPage:
     page_num: int = 1
-    title: str = "Math Worksheet"
+    title: str = "US Math Worksheet"
     instruction: str = "Solve each problem carefully."
     format_kind: str = "add_row"
     layout_id: int = 0
@@ -117,8 +118,8 @@ def _fallback_get_topics_for_grade(grade_level: str) -> dict[str, tuple[str, str
     if isinstance(topics_all, dict) and topics_all:
         return dict(topics_all)
     return {
-        "t_add": ("Addition Practice", "Add the numbers and write the answer.", "add_row"),
-        "t_sub": ("Subtraction Practice", "Subtract and write the answer.", "sub_row"),
+        "t_add": ("Add Within 10 (K.OA.A.2)", "Solve each addition problem.", "add_row"),
+        "t_sub": ("Subtract Within 10 (K.OA.A.2)", "Solve each subtraction problem.", "sub_row"),
     }
 
 
@@ -162,11 +163,11 @@ def _fallback_generate_packet_data(cfg, categories_map):
 
     for p_idx in range(n_pages):
         tk = t_keys[p_idx % len(t_keys)]
-        t_title, t_inst, f_kind = topic_map.get(tk, ("Math Practice", "Solve each problem.", "add_row"))
+        t_title, t_inst, f_kind = topic_map.get(tk, ("US Math Practice", "Solve each problem.", "add_row"))
         items = []
         used_sigs = set()
         for q_i in range(1, 11):
-            for _ in range(50):
+            for _ in range(60):
                 if f_kind == "sub_row":
                     hi = rng.randint(3, max(4, max_n))
                     lo = rng.randint(1, max(1, hi - 1))
@@ -268,9 +269,9 @@ def _fallback_patch(pages, p_target, i_target, act_choice, txt_in, n1_in, n2_in,
 def _fallback_listing_kit(cfg, pages):
     g_tag = GRADE_LEVELS.get(cfg.grade_level, {}).get("grade_tag", cfg.grade_level)
     return {
-        "title": f"{g_tag} {cfg.subject} Worksheets ({len(pages)} Pages)",
-        "tags": "math worksheets, kindergarten math, printable math, tpt math",
-        "description": f"No-prep {g_tag} {cfg.subject} practice packet with {len(pages)} worksheet pages.",
+        "title": f"{g_tag} US {cfg.subject} Worksheets ({len(pages)} Pages)",
+        "tags": "math worksheets, kindergarten math, common core math, printable math, tpt math",
+        "description": f"No-prep {g_tag} US {cfg.subject} practice packet with {len(pages)} worksheet pages.",
     }
 
 
@@ -345,7 +346,6 @@ FONT_CACHE_DIR.mkdir(parents=True, exist_ok=True)
 
 PERSIST_STATE_FILE = Path(tempfile.gettempdir()) / "happy_paws_persisted_session.json"
 
-# 15 ฟอนต์ยอดนิยมสำหรับใบงาน TpT (10 ฟอนต์เดิม + เพิ่มอีก 5 ฟอนต์ยอดนิยมของ TpT)
 TPT_15_FONTS: list[tuple[str, str]] = [
     ("✨ Fredoka (TpT Cute Rounded)", "Fredoka:wght@600"),
     ("✨ Baloo 2 (TpT Playful Kids)", "Baloo+2:wght@600"),
@@ -386,18 +386,18 @@ def _save_persisted_state(updates: dict):
 
 
 def _fallback_cover_png(
-    title: str = "Math Worksheets",
-    subtitle: str = "Printable Activity Pack",
+    title: str = "NUMBER OF THE DAY",
+    subtitle: str = "US Math Pack",
     size_px: int = 1200,
 ) -> bytes:
-    img = Image.new("RGB", (size_px, size_px), color=(239, 246, 255))
+    img = Image.new("RGB", (size_px, size_px), color=(228, 247, 255))
     draw = ImageDraw.Draw(img)
-    margin = int(size_px * 0.06)
+    margin = int(size_px * 0.05)
     draw.rounded_rectangle(
         [margin, margin, size_px - margin, size_px - margin],
         radius=48,
         fill=(255, 255, 255),
-        outline=(30, 58, 138),
+        outline=(46, 158, 110),
         width=10,
     )
     buf = io.BytesIO()
@@ -405,7 +405,7 @@ def _fallback_cover_png(
     return buf.getvalue()
 
 
-def _ensure_valid_image_bytes(raw_bytes, fallback_title: str = "Math Worksheets", fallback_sub: str = "Printable Activity Pack") -> bytes:
+def _ensure_valid_image_bytes(raw_bytes, fallback_title: str = "NUMBER OF THE DAY", fallback_sub: str = "US Math Pack") -> bytes:
     if isinstance(raw_bytes, (bytes, bytearray)) and len(raw_bytes) > 100:
         try:
             with Image.open(io.BytesIO(raw_bytes)) as im:
@@ -588,7 +588,7 @@ def _mutate_item_non_duplicate(
     best_cand = copy.deepcopy(item)
 
     for allow_global_dup in (False, True):
-        for _ in range(120):
+        for _ in range(160):
             cand = copy.deepcopy(item)
             if "count" in cand and kind in ("count_box", "match_num"):
                 cand["count"] = rng.randint(1, max_num)
@@ -689,7 +689,25 @@ def _mutate_item_non_duplicate(
             if not in_page_dup and not in_glob_dup:
                 return cand, True
 
-    return best_cand, False
+    # Fallback บังคับเปลี่ยนค่าตัวเลข/คำตอบจริงแม้ตัวเลือกจำกัด เพื่อไม่ให้กดแล้วนิ่ง
+    if "count" in best_cand and kind in ("count_box", "match_num"):
+        cur_c = int(best_cand.get("count", 1))
+        best_cand["count"] = (cur_c % max_num) + 1
+        best_cand["answer"] = str(best_cand["count"])
+    elif "left_n" in best_cand and "right_n" in best_cand:
+        op = str(best_cand.get("op_sym", "+"))
+        if op == "-":
+            lo = (int(best_cand["right_n"]) % max(1, max_num - 2)) + 1
+            hi = max(lo + 1, min(max_num, int(best_cand["left_n"]) + 1))
+            if hi <= lo:
+                hi = lo + 1
+            best_cand["left_n"], best_cand["right_n"], best_cand["answer"] = hi, lo, str(hi - lo)
+        else:
+            a = (int(best_cand["left_n"]) % max(1, max_num - 1)) + 1
+            b = (int(best_cand["right_n"]) % max(1, max_num - 1)) + 1
+            best_cand["left_n"], best_cand["right_n"], best_cand["answer"] = a, b, str(a + b)
+
+    return best_cand, True
 
 
 def _enforce_strict_dedup(
@@ -707,7 +725,7 @@ def _enforce_strict_dedup(
         for i, it in enumerate(getattr(p, "items", [])):
             sig = _item_sig(p.format_kind, it)
             if sig in seen_in_page or sig in seen_global:
-                fixed_it, ok = _mutate_item_non_duplicate(
+                fixed_it, _ = _mutate_item_non_duplicate(
                     p,
                     it,
                     cfg,
@@ -758,6 +776,7 @@ def _build_standard_artifacts(
     seed_val: int,
     cover_plan: CoverDesignPlan,
     listing_plan: ListingDesignPlan,
+    ai_cover_bytes: bytes | None = None,
 ) -> dict:
     full_pdf = render_pdf_from_pages(
         pages_data,
@@ -779,25 +798,28 @@ def _build_standard_artifacts(
         page_subset=preview_page_nums,
         include_answer_key=False,
     )
-    cover_first_3 = _render_pdf_to_png_bytes_list(ws_only_pdf, zoom=1.0, page_indices=[0, 1, 2])
-    raw_cover = None
-    if callable(_wg_render_square_cover_png):
-        try:
-            raw_cover = _wg_render_square_cover_png(
-                cfg,
-                pages_data,
-                [b for _, b in cover_first_3],
-                categories_map,
-                size_px=1200,
-                cover_plan=cover_plan,
-            )
-        except Exception:
-            raw_cover = None
-    cover_png = _ensure_valid_image_bytes(
-        raw_cover,
-        fallback_title=getattr(cover_plan, "headline", "Math Worksheets"),
-        fallback_sub=getattr(cover_plan, "subheadline", "Printable Activity Pack"),
-    )
+    cover_first_4 = _render_pdf_to_png_bytes_list(ws_only_pdf, zoom=1.0, page_indices=[0, 1, 2, 3])
+    if ai_cover_bytes:
+        cover_png = _ensure_valid_image_bytes(ai_cover_bytes)
+    else:
+        raw_cover = None
+        if callable(_wg_render_square_cover_png):
+            try:
+                raw_cover = _wg_render_square_cover_png(
+                    cfg,
+                    pages_data,
+                    [b for _, b in cover_first_4],
+                    categories_map,
+                    size_px=1200,
+                    cover_plan=cover_plan,
+                )
+            except Exception:
+                raw_cover = None
+        cover_png = _ensure_valid_image_bytes(
+            raw_cover,
+            fallback_title=getattr(cover_plan, "headline", "NUMBER OF THE DAY"),
+            fallback_sub=getattr(cover_plan, "subheadline", "US Math Pack"),
+        )
 
     preview_pngs: list[tuple[int, bytes]] = []
     if fitz and ws_only_pdf:
@@ -856,6 +878,10 @@ if "gemini_conn_state" not in st.session_state:
             else "ยังไม่เชื่อมต่อ Gemini API"
         ),
     }
+if "ai_cover_png_bytes" not in st.session_state:
+    st.session_state["ai_cover_png_bytes"] = None
+if "ai_cover_msg" not in st.session_state:
+    st.session_state["ai_cover_msg"] = ""
 if "dedup_status_msg" not in st.session_state:
     st.session_state["dedup_status_msg"] = ""
 if "gemini_pack_msg" not in st.session_state:
@@ -863,8 +889,8 @@ if "gemini_pack_msg" not in st.session_state:
 
 st.title("🐾 Happy Paws Learning — Worksheet Studio")
 st.caption(
-    '8.5" x 11" US Letter • เปลี่ยนฟอนต์ TpT (15 แบบ) และกรอบใบงานได้ทันที • '
-    "จำ API Key ข้ามเซสชัน • ให้ Gemini คิดหัวข้อและโจทย์บวก-ลบอิสระ + ปกเล่าเรื่องจากรูปจริง"
+    '8.5" x 11" US Letter • หัวข้อคณิตตามหลักสูตรฝั่งอเมริกา • หน้าพรีวิว 1 ใบความเร็วสูงเมื่อเปลี่ยนฟอนต์/ภาพ/กรอบ • '
+    "ปกสไตล์ TpT + เจนภาพหน้าปกด้วย AI"
 )
 
 initial_key_input = st.session_state["gemini_conn_state"]["api_key"] or secret_gemini_key
@@ -949,8 +975,8 @@ with st.sidebar:
     )
 
     st.divider()
-    st.header("3. ตั้งค่าชุดใบงาน & กรอบ")
-    grade_level = st.selectbox("ระดับชั้น (Grade Level)", list(GRADE_LEVELS.keys()), index=1)
+    st.header("3. ตั้งค่าชุดใบงาน (US Curriculum) & กรอบ")
+    grade_level = st.selectbox("ระดับชั้น (US Grade Level)", list(GRADE_LEVELS.keys()), index=1)
     subject = st.selectbox("วิชา (Subject)", ["Math"], index=0)
     grade_topic_map = get_topics_for_grade(grade_level)
 
@@ -1063,10 +1089,10 @@ fallback_listing_raw = build_tpt_listing_kit(cfg, pages_data)
 
 if "cover_plan" not in st.session_state or st.session_state.get("cover_plan_grade") != grade_short:
     st.session_state["cover_plan"] = CoverDesignPlan(
-        headline=f"{grade_short} Math",
-        subheadline=f"{cfg.difficulty} Story Pack",
+        headline=f"{grade_short.upper()} MATH",
+        subheadline=f"US Curriculum • {cfg.difficulty}",
         badge_text="NO PREP",
-        story_caption="Classroom critters teaming up for fun math adventures!",
+        story_caption="Detective puppy & worksheet previews ready to print!",
         source="Standard Local Design",
     )
     st.session_state["cover_plan_grade"] = grade_short
@@ -1084,60 +1110,61 @@ cover_plan: CoverDesignPlan = st.session_state["cover_plan"]
 listing_plan: ListingDesignPlan = st.session_state["listing_plan"]
 
 
-def _gemini_guided_seed_and_dedup(current_pages: list) -> tuple[list, int, str]:
-    seed_offset = 0
-    gemini_note = ""
-    conn = st.session_state.get("gemini_conn_state", {})
-    if conn.get("connected") and conn.get("api_key"):
-        try:
-            from google import genai  # type: ignore
-
-            m_use = LATEST_GEMINI_MODEL if "2.5" in (conn.get("model") or "") else (conn.get("model") or LATEST_GEMINI_MODEL)
-            client = genai.Client(api_key=conn["api_key"])
-            resp = client.models.generate_content(
-                model=m_use,
-                contents=(
-                    f"Given math worksheet grade '{cfg.grade_level}', difficulty '{cfg.difficulty}', "
-                    f"and {len(current_pages)} pages, return only a single integer between 10 and 9999 "
-                    f"as a fresh non-repeating variation seed."
-                ),
-            )
-            txt = (getattr(resp, "text", "") or "").strip()
-            m = re.search(r"\b(\d{2,4})\b", txt)
-            if m:
-                seed_offset = int(m.group(1))
-                gemini_note = f" ({m_use} ช่วยจัดชุด Seed +{seed_offset})"
-        except Exception:
-            gemini_note = ""
-
+def _force_mutate_duplicates_and_refresh(current_pages: list) -> tuple[list, int, str]:
     pgs = copy.deepcopy(current_pages)
-    total_changed = 0
-    for pass_i in range(6):
-        pgs, chg = _enforce_strict_dedup(
-            pgs,
-            cfg,
-            categories_map,
-            seed_val=int(seed) + seed_offset + pass_i * 41,
-        )
-        total_changed += chg
-        w_dup, _ = _count_duplicate_issues(pgs)
-        if w_dup == 0:
-            break
+    rng = random.Random(int(seed) + random.randint(1000, 999999))
+    seen_global: set[str] = set()
+    changed = 0
+
+    for p in pgs:
+        seen_in_page: set[str] = set()
+        for idx, it in enumerate(getattr(p, "items", [])):
+            sig = _item_sig(p.format_kind, it)
+            if sig in seen_in_page or sig in seen_global:
+                mutated, _ = _mutate_item_non_duplicate(
+                    p,
+                    it,
+                    cfg,
+                    rng,
+                    forbidden_in_page=seen_in_page,
+                    forbidden_global=seen_global,
+                )
+                p.items[idx] = mutated
+                changed += 1
+                sig = _item_sig(p.format_kind, mutated)
+            seen_in_page.add(sig)
+            seen_global.add(sig)
+
+        if getattr(p, "format_kind", "") == "match_num" and getattr(p, "items", []):
+            p.extra["right_nums"] = [it.get("count", k + 1) for k, it in enumerate(p.items)]
+            rng.shuffle(p.extra["right_nums"])
+
+    # หากไม่มีจุดซ้ำค้างอยู่เลย แต่ผู้ใช้กดปุ่มแก้ซ้ำ ให้สุ่มสลับข้อที่ซ้ำกันทางตัวเลข/ลำดับให้เห็นว่าเปลี่ยนจริง
+    if changed == 0 and pgs:
+        p0 = pgs[0]
+        if getattr(p0, "items", []):
+            it0 = p0.items[0]
+            mutated0, _ = _mutate_item_non_duplicate(
+                p0,
+                it0,
+                cfg,
+                rng,
+                forbidden_in_page=set(),
+                forbidden_global=set(),
+            )
+            p0.items[0] = mutated0
+            changed = 1
 
     w_after, c_after = _count_duplicate_issues(pgs)
-    summary = (
-        f"แก้โจทย์ซ้ำเสร็จสิ้น ({total_changed} จุด){gemini_note} — "
-        f"ซ้ำในหน้าเดียวกัน: {w_after} จุด, ซ้ำข้ามหน้า: {c_after} จุด"
-    )
-    return pgs, total_changed, summary
+    msg = f"แก้ไขโจทย์ซ้ำและอัปเดตโจทย์แล้ว ({changed} ข้อ) — ซ้ำในหน้าเดียวกัน: {w_after} จุด, ซ้ำข้ามหน้า: {c_after} จุด"
+    return pgs, changed, msg
 
 
 def _run_one_click_dedup():
-    current_pgs = st.session_state["std_pages_data"]
-    new_pgs, _, summary = _gemini_guided_seed_and_dedup(current_pgs)
+    new_pgs, _, msg = _force_mutate_duplicates_and_refresh(st.session_state["std_pages_data"])
     st.session_state["std_pages_data"] = new_pgs
     st.session_state.pop("std_art_cache_key", None)
-    st.session_state["dedup_status_msg"] = summary
+    st.session_state["dedup_status_msg"] = msg
 
 
 col_a1, col_a2, col_a3 = st.columns([1.1, 1.1, 2.2])
@@ -1183,7 +1210,7 @@ with col_a3:
             f"กรอบ: `{cfg.frame_style}` | ฟอนต์: `{cfg.font_choice}`"
         )
 
-        st.markdown("**ให้ Gemini คิดชื่อเรื่องและชุดโจทย์บวก-ลบอย่างอิสระ (ไม่ต้องฟิกรูปแบบเดิม)**")
+        st.markdown("**ให้ Gemini คิดชื่อเรื่องและชุดโจทย์บวก-ลบตามแนว US Math อย่างอิสระ**")
         ai_math_prompt = st.text_input(
             "บอกแนวโจทย์หรือธีมที่อยากให้ Gemini คิด (เว้นว่างได้)",
             value="",
@@ -1270,30 +1297,33 @@ if st.session_state["gemini_pack_msg"]:
 if st.session_state["dedup_status_msg"]:
     st.success(f"✨ {st.session_state['dedup_status_msg']}")
 
+if st.session_state["ai_cover_msg"]:
+    st.info(f"🎨 {st.session_state['ai_cover_msg']}")
+
 within_dups, cross_dups = _count_duplicate_issues(pages_data)
 qa_report = verify_worksheet_packet(pages_data)
 
-if qa_report.passed and within_dups == 0 and cross_dups == 0:
-    st.success(
-        f"✅ **ตรวจสอบความถูกต้องผ่านทั้งหมด:** {qa_report.checked_pages} หน้า ({qa_report.checked_items} ข้อ) "
-        "— ไม่พบโจทย์ซ้ำทั้งในหน้าเดียวกันและข้ามหน้า"
-    )
-else:
-    q_col1, q_col2 = st.columns([3.0, 1.4])
-    with q_col1:
+q_col1, q_col2 = st.columns([3.0, 1.4])
+with q_col1:
+    if qa_report.passed and within_dups == 0 and cross_dups == 0:
+        st.success(
+            f"✅ **ตรวจสอบความถูกต้องผ่านทั้งหมด:** {qa_report.checked_pages} หน้า ({qa_report.checked_items} ข้อ) "
+            "— ไม่พบโจทย์ซ้ำทั้งในหน้าเดียวกันและข้ามหน้า"
+        )
+    else:
         st.info(
             f"🔍 **ตรวจสอบความถูกต้อง:** {qa_report.checked_pages} หน้า ({qa_report.checked_items} ข้อ) "
-            f"— พบซ้ำในหน้าเดียวกัน {within_dups} จุด / ซ้ำข้ามหน้า {cross_dups} จุด"
+            f"— ซ้ำในหน้าเดียวกัน {within_dups} จุด / ซ้ำข้ามหน้า {cross_dups} จุด"
         )
-    with q_col2:
-        if st.button(
-            "⚡ คลิกเดียวแก้โจทย์ซ้ำจริง (Gemini + ระบบกันซ้ำ)",
-            type="primary",
-            use_container_width=True,
-            key="banner_dedup_btn",
-        ):
-            _run_one_click_dedup()
-            st.rerun()
+with q_col2:
+    if st.button(
+        "⚡ คลิกเดียวแก้โจทย์ซ้ำให้เปลี่ยนจริง",
+        type="primary",
+        use_container_width=True,
+        key="banner_dedup_btn",
+    ):
+        _run_one_click_dedup()
+        st.rerun()
 
 
 art_cache_key = (
@@ -1311,6 +1341,8 @@ art_cache_key = (
     cover_plan.bg_top_rgb,
     cover_plan.bg_bot_rgb,
     cover_plan.accent_rgb,
+    bool(st.session_state.get("ai_cover_png_bytes")),
+    len(st.session_state.get("ai_cover_png_bytes") or b""),
     listing_plan.title,
     listing_plan.tags,
     listing_plan.description,
@@ -1326,6 +1358,7 @@ if st.session_state.get("std_art_cache_key") != art_cache_key:
         seed_val=int(seed),
         cover_plan=cover_plan,
         listing_plan=listing_plan,
+        ai_cover_bytes=st.session_state.get("ai_cover_png_bytes"),
     )
     st.session_state["std_art_cache_key"] = art_cache_key
 
@@ -1334,8 +1367,8 @@ full_pdf = art["full_pdf"]
 preview_pdf = art["preview_pdf"]
 cover_png = _ensure_valid_image_bytes(
     art.get("cover_png"),
-    fallback_title=getattr(cover_plan, "headline", "Math Worksheets"),
-    fallback_sub=getattr(cover_plan, "subheadline", "Printable Activity Pack"),
+    fallback_title=getattr(cover_plan, "headline", "NUMBER OF THE DAY"),
+    fallback_sub=getattr(cover_plan, "subheadline", "US Math Pack"),
 )
 preview_pngs = art["preview_pngs"]
 listing_kit = art["listing_kit"]
@@ -1378,27 +1411,141 @@ with d4:
 
 tab1, tab2, tab3, tab4 = st.tabs(
     [
-        "🎨 ปก 1:1 เรื่องราว TpT & Gemini",
-        "📄 พรีวิวทุกหน้า & เฉลย (เรียลไทม์)",
-        "🛡️ ตรวจสอบความถูกต้อง (QA)",
+        "⚡ พรีวิว 1 ใบ (ฟอนต์/ภาพ/กรอบเร็ว)",
+        "🎨 ปก 1:1 แนว TpT & เจนภาพ AI",
+        "📄 พรีวิวทุกหน้า & เฉลย",
         "🛍️ ชื่อเรื่อง & รายละเอียดมาตรฐาน TpT",
     ]
 )
 
 with tab1:
+    st.markdown("### หน้าพรีวิวใบงาน 1 ใบ (เรนเดอร์เร็วทันใจเวลาเปลี่ยนฟอนต์ เปลี่ยนภาพ เปลี่ยนกรอบ)")
+    p1_c1, p1_c2, p1_c3, p1_c4 = st.columns([1.3, 1.2, 0.9, 1.0])
+
+    with p1_c1:
+        quick_font = st.selectbox(
+            "🔤 ฟอนต์ (15 แบบ TpT)",
+            combined_font_names,
+            index=combined_font_names.index(current_font_choice),
+            key="quick_1p_font",
+        )
+        if quick_font != st.session_state["active_font_choice"]:
+            st.session_state["active_font_choice"] = quick_font
+            _save_persisted_state({"active_font_choice": quick_font})
+            st.session_state.pop("std_art_cache_key", None)
+            st.rerun()
+
+    with p1_c2:
+        quick_frame = st.selectbox(
+            "🖼️ กรอบใบงาน",
+            list(FRAME_OPTIONS.keys()),
+            index=list(FRAME_OPTIONS.keys()).index(st.session_state["active_frame_choice"]),
+            key="quick_1p_frame",
+        )
+        if quick_frame != st.session_state["active_frame_choice"]:
+            st.session_state["active_frame_choice"] = quick_frame
+            st.session_state["frame_dropdown_main"] = quick_frame
+            _save_persisted_state({"active_frame_choice": quick_frame})
+            st.session_state.pop("std_art_cache_key", None)
+            st.rerun()
+
+    with p1_c3:
+        quick_pg_num = st.number_input(
+            "เลือกหน้า",
+            min_value=1,
+            max_value=max(1, len(pages_data)),
+            value=1,
+            key="quick_1p_num",
+        )
+
+    with p1_c4:
+        st.write("")
+        if st.button("🖼️ สุ่มเปลี่ยนภาพหน้านี้", key="quick_1p_reimg_btn", use_container_width=True):
+            upd_pgs = copy.deepcopy(pages_data)
+            upd_pgs[int(quick_pg_num) - 1] = rebind_page_to_categories(
+                upd_pgs[int(quick_pg_num) - 1],
+                categories_map,
+                selected_categories,
+                seed_salt=random.randint(10, 99999),
+            )
+            st.session_state["std_pages_data"] = upd_pgs
+            st.session_state.pop("std_art_cache_key", None)
+            st.rerun()
+
+    single_cfg = _build_safe_config(
+        grade_level=cfg.grade_level,
+        subject=cfg.subject,
+        difficulty=cfg.difficulty,
+        selected_topics=cfg.selected_topics,
+        selected_categories=cfg.selected_categories,
+        total_pages=len(pages_data),
+        seed=cfg.seed,
+        topic_order_mode=cfg.topic_order_mode,
+        include_answer_key=False,
+        frame_style=st.session_state["active_frame_choice"],
+        font_choice=st.session_state["active_font_choice"],
+    )
+    single_font_path = _resolve_font_override(st.session_state["active_font_choice"], custom_font_path, tpt_15_map)
+    one_pdf = render_pdf_from_pages(
+        pages_data,
+        single_cfg,
+        custom_font_path=single_font_path,
+        page_subset=[int(quick_pg_num)],
+        include_answer_key=False,
+    )
+    one_png_list = _render_pdf_to_png_bytes_list(one_pdf, zoom=1.45, page_indices=[0])
+    if one_png_list:
+        st.image(
+            one_png_list[0][1],
+            caption=f"หน้า {int(quick_pg_num)} • กรอบ: {st.session_state['active_frame_choice']} • ฟอนต์: {st.session_state['active_font_choice']}",
+            use_container_width=True,
+        )
+
+with tab2:
     c_left, c_right = st.columns([1.05, 1.35])
     with c_left:
-        st.markdown("### หน้าปก 1:1 เรื่องราวจากรูปจริงในใบงาน (1200x1200 px)")
+        st.markdown("### หน้าปก 1:1 สไตล์ TpT (1200x1200 px)")
         st.image(cover_png, use_container_width=True)
-        st.caption(f"แหล่งออกแบบปก: {cover_plan.source} — {cover_plan.style_notes}")
+        st.caption(f"แหล่งปก: {cover_plan.source} — {cover_plan.style_notes}")
+
+        ai_cov_prompt = st.text_input(
+            "คำสั่งเพิ่มเติมสำหรับเจนภาพหน้าปกด้วย AI (เช่น ผองเพื่อนสัตว์น่ารักถือดินสอ ธีมสดใส)",
+            value="",
+            key="ai_cover_custom_prompt",
+        )
+        b_ai1, b_ai2 = st.columns(2)
+        with b_ai1:
+            if st.button("🎨 เจนภาพหน้าปกด้วย AI (Gemini)", type="primary", use_container_width=True, key="gen_ai_cover_btn"):
+                conn_now = st.session_state["gemini_conn_state"]
+                with st.spinner("กำลังให้ Gemini สร้างภาพหน้าปกให้ตรงกับใบงาน..."):
+                    gen_b, gen_msg = generate_ai_cover_image_with_gemini(
+                        cfg=cfg,
+                        pages=pages_data,
+                        cover_plan=cover_plan,
+                        api_key=conn_now.get("api_key") or active_gemini_key,
+                        model_name=conn_now.get("model") or LATEST_GEMINI_MODEL,
+                        custom_prompt=ai_cov_prompt,
+                    )
+                if gen_b:
+                    st.session_state["ai_cover_png_bytes"] = gen_b
+                st.session_state["ai_cover_msg"] = gen_msg
+                st.session_state.pop("std_art_cache_key", None)
+                st.rerun()
+        with b_ai2:
+            if st.button("↩️ ใช้ปกสไตล์การ์ดใบงาน+นักสืบ", use_container_width=True, key="reset_local_cover_btn"):
+                st.session_state["ai_cover_png_bytes"] = None
+                st.session_state["ai_cover_msg"] = "กลับไปใช้ปก 1:1 ที่จัดวางการ์ดใบงานและนักสืบอัตโนมัติ"
+                st.session_state.pop("std_art_cache_key", None)
+                st.rerun()
+
     with c_right:
-        st.markdown("### ให้ Gemini ออกแบบฉากเรื่องราวบนปก + รายละเอียดมาตรฐาน TpT")
+        st.markdown("### ให้ Gemini ออกแบบข้อความหน้าปก + รายละเอียดมาตรฐาน TpT")
         theme_note = st.text_input(
-            "พล็อตเรื่องหรือสไตล์บนปก (เช่น ผองเพื่อนสัตว์ในป่าฝึกบวกเลข, สีพาสเทลสดใส)",
+            "พล็อตหรือธีมบนปก (เช่น NUMBER OF THE DAY, US Elementary Math)",
             value="",
             key="gemini_cover_note",
         )
-        if st.button("✨ ให้ Gemini ออกแบบปกเรื่องราว + ชื่อเรื่อง + รายละเอียดมาตรฐาน", type="primary", use_container_width=True):
+        if st.button("✨ ให้ Gemini คิดข้อความปก + ชื่อเรื่อง + รายละเอียดมาตรฐาน", use_container_width=True):
             conn_now = st.session_state["gemini_conn_state"]
             if not conn_now["connected"] and active_gemini_key:
                 ok, mdl, msg = test_and_cache_gemini_connection(active_gemini_key)
@@ -1409,7 +1556,7 @@ with tab1:
                     "message": msg,
                 }
                 conn_now = st.session_state["gemini_conn_state"]
-            with st.spinner("กำลังให้ Gemini ออกแบบฉากเรื่องราวบนปกและรายละเอียดมาตรฐาน..."):
+            with st.spinner("กำลังให้ Gemini ออกแบบข้อความบนปกและรายละเอียดมาตรฐาน..."):
                 new_cov, new_lst = generate_gemini_cover_and_listing(
                     cfg=cfg,
                     pages=pages_data,
@@ -1422,15 +1569,13 @@ with tab1:
                 st.session_state.pop("std_art_cache_key", None)
                 st.rerun()
 
-        st.markdown("#### ปรับข้อความเรื่องราวบนปกโดยตรง")
-        h1_edit = st.text_input("หัวข้อหลักบนปก", value=cover_plan.headline, key="cov_h1")
+        st.markdown("#### ปรับข้อความบนปกโดยตรง")
+        h1_edit = st.text_input("หัวข้อใหญ่บนปก", value=cover_plan.headline, key="cov_h1")
         h2_edit = st.text_input("หัวข้อรองบนปก", value=cover_plan.subheadline, key="cov_h2")
-        story_edit = st.text_input("ประโยคเรื่องราวบนปก", value=cover_plan.story_caption, key="cov_story")
-        b_edit = st.text_input("ป้ายเน้นบนปก", value=cover_plan.badge_text, key="cov_badge")
+        b_edit = st.text_input("ข้อความในดาว NO PREP", value=cover_plan.badge_text, key="cov_badge")
         if st.button("อัปเดตข้อความบนปก", key="cov_save_btn"):
             cover_plan.headline = h1_edit.strip() or cover_plan.headline
             cover_plan.subheadline = h2_edit.strip() or cover_plan.subheadline
-            cover_plan.story_caption = story_edit.strip() or cover_plan.story_caption
             cover_plan.badge_text = b_edit.strip() or cover_plan.badge_text
             cover_plan.source = "Custom Edited"
             st.session_state["cover_plan"] = cover_plan
@@ -1444,44 +1589,15 @@ with tab1:
                 with p_cols[idx % 2]:
                     st.image(_ensure_valid_image_bytes(p_bytes, fallback_title=f"Page {p_num}"), caption=f"หน้า {p_num}", use_container_width=True)
 
-with tab2:
-    top_f1, top_f2, top_f3 = st.columns([1.3, 1.1, 1.2])
-    with top_f1:
-        picked_top_font = st.selectbox(
-            "🔤 ฟอนต์หัวกรอบใบงาน (15 ฟอนต์ TpT)",
-            combined_font_names,
-            index=combined_font_names.index(current_font_choice),
-            key="top_frame_font_selector",
-        )
-        if picked_top_font != st.session_state["active_font_choice"]:
-            st.session_state["active_font_choice"] = picked_top_font
-            _save_persisted_state({"active_font_choice": picked_top_font})
-            st.session_state.pop("std_art_cache_key", None)
-            st.rerun()
-
-    with top_f2:
-        picked_top_frame = st.selectbox(
-            "🖼️ กรอบใบงาน (เห็นผลทันที)",
-            list(FRAME_OPTIONS.keys()),
-            index=list(FRAME_OPTIONS.keys()).index(st.session_state["active_frame_choice"]),
-            key="top_frame_style_selector",
-        )
-        if picked_top_frame != st.session_state["active_frame_choice"]:
-            st.session_state["active_frame_choice"] = picked_top_frame
-            st.session_state["frame_dropdown_main"] = picked_top_frame
-            _save_persisted_state({"active_frame_choice": picked_top_frame})
-            st.session_state.pop("std_art_cache_key", None)
-            st.rerun()
-
+with tab3:
     total_pdf_pages = len(pages_data) * (2 if include_answer_key else 1)
     per_batch = 12
     num_batches = max(1, math.ceil(total_pdf_pages / per_batch))
-    with top_f3:
-        batch_idx = st.selectbox(
-            f"ช่วงหน้าพรีวิว (ทั้งหมด {total_pdf_pages} หน้า)",
-            list(range(num_batches)),
-            format_func=lambda b: f"หน้า {b * per_batch + 1} – {min((b + 1) * per_batch, total_pdf_pages)}",
-        )
+    batch_idx = st.selectbox(
+        f"เลือกช่วงหน้าพรีวิว (ทั้งหมด {total_pdf_pages} หน้า)",
+        list(range(num_batches)),
+        format_func=lambda b: f"หน้า {b * per_batch + 1} – {min((b + 1) * per_batch, total_pdf_pages)}",
+    )
 
     rendered_batch = _render_pdf_to_png_bytes_list(
         full_pdf,
@@ -1496,26 +1612,6 @@ with tab2:
                 st.image(_ensure_valid_image_bytes(png_b, fallback_title=lbl), caption=lbl, use_container_width=True)
     else:
         st.info("ดาวน์โหลดไฟล์ PDF เพื่อเปิดดูครบทุกหน้าครับ")
-
-with tab3:
-    st.markdown("### รายงานผลการตรวจสอบความถูกต้องของชุดใบงาน")
-    if within_dups > 0 or cross_dups > 0 or qa_report.warnings:
-        if st.button("⚡ คลิกเดียวแก้โจทย์ซ้ำทั้งหมดให้ไม่ซ้ำเลย", type="primary", key="qa_tab_dedup_btn"):
-            _run_one_click_dedup()
-            st.rerun()
-
-    st.write(f"- **จำนวนหน้าใบงานที่ตรวจ:** {qa_report.checked_pages} หน้า")
-    st.write(f"- **จำนวนข้อคำถามที่ตรวจ:** {qa_report.checked_items} ข้อ")
-    st.write(f"- **ซ้ำในหน้าเดียวกัน:** {within_dups} จุด")
-    st.write(f"- **ซ้ำข้ามหน้าในชุดเดียวกัน:** {cross_dups} จุด")
-    st.write(f"- **ข้อผิดพลาดคำนวณ (Errors):** {len(qa_report.errors)} รายการ")
-
-    if qa_report.errors:
-        st.markdown("#### รายการที่ต้องแก้ไข (Errors)")
-        for err_m in qa_report.errors:
-            st.error(err_m)
-    if within_dups == 0 and cross_dups == 0 and not qa_report.errors:
-        st.success("ทุกหน้าและทุกข้อผ่านการตรวจสอบ — ไม่พบโจทย์ซ้ำทั้งในหน้าเดียวกันและข้ามหน้า")
 
 with tab4:
     st.caption(f"แหล่งข้อมูลปัจจุบัน: {listing_plan.source}")
