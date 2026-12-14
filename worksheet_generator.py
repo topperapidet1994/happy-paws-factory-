@@ -606,7 +606,6 @@ def build_creative_page_items(
     num_items: int = 10,
     used_sigs: set[str] | None = None,
 ) -> tuple[list[dict], dict]:
-    """สร้างโจทย์และเฉลยแบบสุ่มสำหรับรูปแบบสร้างสรรค์ใหม่ (number_maze, number_pyramid, true_false_math, number_only_dense)"""
     rng = random.Random(int(seed))
     safe_max = max(5, int(max_n))
     seen_set = used_sigs if used_sigs is not None else set()
@@ -744,7 +743,6 @@ def build_creative_page_items(
             items.append(it)
 
     else:
-        # number_only_dense: โจทย์ตัวเลขล้วนจำนวนมาก ไม่มีรูปภาพ
         dense_count = max(int(num_items), 20)
         for idx_d in range(1, dense_count + 1):
             it: dict = {}
@@ -3225,3 +3223,4 @@ def build_zip_bundle(
             f"TITLE:\n{listing_kit['title']}\n\nTAGS:\n{listing_kit['tags']}\n\nDESCRIPTION:\n{listing_kit['description']}\n",
         )
     return zbuf.getvalue()
+    
