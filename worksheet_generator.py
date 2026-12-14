@@ -587,12 +587,17 @@ def _build_seq5_item(
             direction = "inc"
 
         span = 4 * step
-        max_start = max(low + span + 2, high)
+        if span > (high - low):
+            step = 1
+            span = min(4, max(1, high - low))
+
         if direction == "inc":
+            max_start = max(low, high - span)
             start_v = rng.randint(low, max_start)
             seq_vals = [start_v + i * step for i in range(5)]
         else:
-            start_v = rng.randint(low + span, max(low + span + 4, high))
+            min_start = min(high, low + span)
+            start_v = rng.randint(min_start, high)
             seq_vals = [start_v - i * step for i in range(5)]
 
         b_idx_1, b_idx_2 = rng.choice(blank_patterns)
@@ -924,13 +929,10 @@ def generate_single_page_data(
         labels = ["A", "B", "C"]
         for i in range(rows):
             a, b, c_dist = srcs[3 * i], srcs[3 * i + 1], srcs[3 * i + 2]
-            ptype = rng.randrange(3) if grade_tag not in ("Pre-K", "Kindergarten") else rng.randrange(2)
-            if ptype == 0:
+            if i % 2 == 0:
                 seq, correct = [a, b, a, b], a
-            elif ptype == 1:
-                seq, correct = [a, a, b, a], a
             else:
-                seq, correct = [a, b, b, a], b
+                seq, correct = [a, a, b, b], b
             choices = [a, b, c_dist]
             rng.shuffle(choices)
             c_idx = choices.index(correct)
@@ -1165,13 +1167,10 @@ def rebind_page_to_categories(
         labels = ["A", "B", "C"]
         for idx, it in enumerate(updated.items):
             a, b, c_dist = srcs[3 * idx], srcs[3 * idx + 1], srcs[3 * idx + 2]
-            ptype = rng.randrange(3)
-            if ptype == 0:
+            if idx % 2 == 0:
                 seq, correct = [a, b, a, b], a
-            elif ptype == 1:
-                seq, correct = [a, a, b, a], a
             else:
-                seq, correct = [a, b, b, a], b
+                seq, correct = [a, a, b, b], b
             choices = [a, b, c_dist]
             rng.shuffle(choices)
             c_idx = choices.index(correct)
