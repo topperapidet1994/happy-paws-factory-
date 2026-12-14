@@ -1,3 +1,4 @@
+import base64
 import copy
 import inspect
 import io
@@ -114,14 +115,6 @@ FRAME_OPTIONS = _wg(
     },
 )
 WorksheetConfig = _wg("WorksheetConfig", _FallbackConfig)
-
-DEFAULT_LOGO_CANDIDATES = [
-    Path("31154102.jpg"),
-    Path("assets/31154102.jpg"),
-    Path("assets/happy_paws_logo.png"),
-    Path("assets/logo.png"),
-    Path("logo.png"),
-]
 
 
 def _generate_fresh_seed() -> int:
@@ -423,10 +416,24 @@ PERSISTENT_CAT_ROOT = Path(tempfile.gettempdir()) / "happy_paws_persistent_categ
 PERSISTENT_CAT_ROOT.mkdir(parents=True, exist_ok=True)
 PERSISTENT_CAT_META_FILE = PERSISTENT_CAT_ROOT / "categories_meta.json"
 
+PERSISTENT_LOGO_DIR = Path(tempfile.gettempdir()) / "happy_paws_persistent_logo"
+PERSISTENT_LOGO_DIR.mkdir(parents=True, exist_ok=True)
+PERSISTENT_LOGO_FILE = PERSISTENT_LOGO_DIR / "active_logo.png"
+
 FONT_CACHE_DIR = Path(tempfile.gettempdir()) / "happy_paws_tpt_fonts"
 FONT_CACHE_DIR.mkdir(parents=True, exist_ok=True)
 
 PERSIST_STATE_FILE = Path(tempfile.gettempdir()) / "happy_paws_persisted_session.json"
+
+DEFAULT_LOGO_CANDIDATES = [
+    Path("31154102_2.jpg"),
+    Path("31154102.jpg"),
+    Path("assets/31154102_2.jpg"),
+    Path("assets/31154102.jpg"),
+    Path("assets/happy_paws_logo.png"),
+    Path("assets/logo.png"),
+    Path("logo.png"),
+]
 
 TPT_15_FONTS: list[tuple[str, str]] = [
     ("✨ Fredoka (TpT Cute Rounded)", "Fredoka:wght@700"),
@@ -465,6 +472,68 @@ def _save_persisted_state(updates: dict):
         PERSIST_STATE_FILE.write_text(json.dumps(cur, ensure_ascii=False, indent=2), encoding="utf-8")
     except Exception:
         pass
+
+
+def _save_persistent_logo_bytes(raw_bytes: bytes) -> bool:
+    try:
+        with Image.open(io.BytesIO(raw_bytes)) as im:
+            im.verify()
+        PERSISTENT_LOGO_DIR.mkdir(parents=True, exist_ok=True)
+        PERSISTENT_LOGO_FILE.write_bytes(bytes(raw_bytes))
+        _save_persisted_state({
+            "logo_removed": False,
+            "logo_b64": base64.b64encode(bytes(raw_bytes)).decode("ascii"),
+        })
+        return True
+    except Exception:
+        return False
+
+
+def _clear_persistent_logo():
+    try:
+        if PERSISTENT_LOGO_FILE.exists():
+            PERSISTENT_LOGO_FILE.unlink()
+    except Exception:
+        pass
+    _save_persisted_state({
+        "logo_removed": True,
+        "logo_b64": "",
+    })
+
+
+def _load_persistent_logo_bytes() -> bytes | None:
+    persisted = _load_persisted_state()
+    if persisted.get("logo_removed") is True:
+        return None
+
+    try:
+        if PERSISTENT_LOGO_FILE.exists() and PERSISTENT_LOGO_FILE.stat().st_size > 100:
+            return PERSISTENT_LOGO_FILE.read_bytes()
+    except Exception:
+        pass
+
+    b64_str = str(persisted.get("logo_b64") or "").strip()
+    if b64_str:
+        try:
+            decoded = base64.b64decode(b64_str.encode("ascii"))
+            if len(decoded) > 100:
+                PERSISTENT_LOGO_DIR.mkdir(parents=True, exist_ok=True)
+                PERSISTENT_LOGO_FILE.write_bytes(decoded)
+                return decoded
+        except Exception:
+            pass
+
+    for cand in DEFAULT_LOGO_CANDIDATES:
+        try:
+            if cand.exists() and cand.is_file():
+                data = cand.read_bytes()
+                if len(data) > 100:
+                    _save_persistent_logo_bytes(data)
+                    return data
+        except Exception:
+            continue
+
+    return None
 
 
 def _load_persistent_categories_meta() -> dict[str, str]:
@@ -569,33 +638,18 @@ def _draw_outlined_text(
     draw.text((x, y), text, font=font, fill=fill)
 
 
-def _resolve_logo_bytes(logo_bytes: bytes | None = None) -> bytes | None:
-    if isinstance(logo_bytes, (bytes, bytearray)) and len(logo_bytes) > 100:
-        return bytes(logo_bytes)
-    for cand in DEFAULT_LOGO_CANDIDATES:
-        try:
-            if cand.exists() and cand.is_file():
-                data = cand.read_bytes()
-                if len(data) > 100:
-                    return data
-        except Exception:
-            continue
-    return None
-
-
 def _paste_circular_logo(
     canvas: Image.Image,
     logo_bytes: bytes | None,
     cx: int,
     cy: int,
-    diameter: int = 94,
+    diameter: int = 98,
     border_rgb: tuple[int, int, int] = (20, 46, 96),
 ) -> bool:
-    raw = _resolve_logo_bytes(logo_bytes)
-    if not raw:
+    if not isinstance(logo_bytes, (bytes, bytearray)) or len(logo_bytes) <= 100:
         return False
     try:
-        with Image.open(io.BytesIO(raw)) as im:
+        with Image.open(io.BytesIO(bytes(logo_bytes))) as im:
             rgba = im.convert("RGBA")
         iw, ih = rgba.size
         side = min(iw, ih)
@@ -642,7 +696,7 @@ def _render_bold_tpt_cover_png(
     size_px: int = 1200,
     logo_bytes: bytes | None = None,
 ) -> bytes:
-    """เรนเดอร์ปก 1:1 แยกหัวข้อบนไม่ให้ทับกัน + 3 ใบงาน + แถบชื่อร้าน Happy Paws Learning และโลโก้ด้านล่าง"""
+    """เรนเดอร์ปก 1:1 แยกหัวข้อบนไม่ให้ทับกัน + 3 ใบงาน + ชื่อร้านซ้ายและโลโก้มุมล่างขวาให้สมดุล"""
     w = h = int(size_px)
     canvas = Image.new("RGBA", (w, h), (222, 245, 255, 255))
     draw = ImageDraw.Draw(canvas)
@@ -673,7 +727,7 @@ def _render_bold_tpt_cover_png(
     font_h2 = _load_bold_font(font_path, h2_size)
     font_noprep = _load_bold_font(font_path, 38)
     font_pages = _load_bold_font(font_path, 42)
-    font_brand = _load_bold_font(font_path, 44)
+    font_brand = _load_bold_font(font_path, 48)
 
     headline_txt = str(getattr(cover_plan, "headline", "KINDERGARTEN MATH") or "KINDERGARTEN MATH").upper()
     sub_txt = str(getattr(cover_plan, "subheadline", "US Curriculum • Medium") or "US Curriculum • Medium")
@@ -744,26 +798,34 @@ def _render_bold_tpt_cover_png(
         fill=(255, 255, 255, 255),
     )
 
-    footer_y0 = 1028
-    footer_y1 = 1144
+    # แถบด้านล่าง: ชื่อร้านฝั่งซ้าย + โลโก้วงกลมมุมล่างขวาให้สมดุล
+    footer_y0 = 1024
+    footer_y1 = 1146
     draw.rounded_rectangle(
         [70, footer_y0, w - 70, footer_y1],
-        radius=24,
-        fill=(255, 250, 235, 245),
+        radius=26,
+        fill=(255, 252, 240, 248),
         outline=(20, 46, 96, 255),
         width=5,
     )
 
-    logo_cx = 136
+    logo_diam = 98
+    logo_cx = (w - 70) - 66
     logo_cy = (footer_y0 + footer_y1) // 2
-    has_logo = _paste_circular_logo(canvas, logo_bytes, cx=logo_cx, cy=logo_cy, diameter=94)
+    has_logo = _paste_circular_logo(canvas, logo_bytes, cx=logo_cx, cy=logo_cy, diameter=logo_diam)
 
-    text_start_x = 204 if has_logo else 104
+    right_limit_x = (logo_cx - logo_diam // 2 - 22) if has_logo else (w - 100)
+    while getattr(font_brand, "size", 48) > 28:
+        bb = draw.textbbox((0, 0), brand_txt, font=font_brand)
+        if (bb[2] - bb[0]) <= (right_limit_x - 104):
+            break
+        font_brand = _load_bold_font(font_path, int(getattr(font_brand, "size", 48) * 0.92))
+
     bb = draw.textbbox((0, 0), brand_txt, font=font_brand)
     brand_y = footer_y0 + ((footer_y1 - footer_y0) - (bb[3] - bb[1])) // 2 - 3
     _draw_outlined_text(
         draw,
-        (text_start_x, brand_y),
+        (104, brand_y),
         brand_txt,
         font=font_brand,
         fill=(20, 46, 96, 255),
@@ -772,9 +834,9 @@ def _render_bold_tpt_cover_png(
     )
 
     letter_ratio = 8.5 / 11.0
-    back_h = max(560, min(615, (footer_y0 - 22) - (bar_y1 + 42)))
+    back_h = max(560, min(610, (footer_y0 - 22) - (bar_y1 + 40)))
     back_w = int(back_h * letter_ratio)
-    back_y0 = bar_y1 + 38
+    back_y0 = bar_y1 + 36
     back_y1 = back_y0 + back_h
 
     back_slots = [
@@ -882,6 +944,7 @@ def _generate_real_ai_cover_image(
 
     pages_now = st.session_state.get("std_pages_data") or []
     pages_cnt = len(pages_now) if pages_now else int(getattr(cfg, "total_pages", 25))
+    effective_logo = logo_bytes if logo_bytes is not None else mascot_img_bytes
 
     rendered_png = _render_bold_tpt_cover_png(
         cover_plan=local_plan,
@@ -891,9 +954,9 @@ def _generate_real_ai_cover_image(
         headline_scale=float(st.session_state.get("cover_headline_scale", 1.15)),
         subheadline_scale=float(st.session_state.get("cover_subheadline_scale", 1.1)),
         size_px=1200,
-        logo_bytes=logo_bytes or mascot_img_bytes,
+        logo_bytes=effective_logo,
     )
-    return rendered_png, f"สร้างภาพปก 1:1 สำเร็จ (แยกหัวข้อไม่ทับกัน • Happy Paws Learning + โลโก้ • {pages_cnt} PAGES)"
+    return rendered_png, f"สร้างภาพปก 1:1 สำเร็จ (Happy Paws Learning + โลโก้มุมล่างขวา • {pages_cnt} PAGES)"
 
 
 def _ensure_valid_image_bytes(
@@ -1427,13 +1490,15 @@ if "gemini_pack_msg" not in st.session_state:
     st.session_state["gemini_pack_msg"] = ""
 if "cat_manage_msg" not in st.session_state:
     st.session_state["cat_manage_msg"] = ""
+if "logo_manage_msg" not in st.session_state:
+    st.session_state["logo_manage_msg"] = ""
 
-active_logo_bytes = _resolve_logo_bytes()
+active_logo_bytes = _load_persistent_logo_bytes()
 
 st.markdown("## 🐾 Happy Paws Learning — Worksheet Studio")
 st.caption(
     '8.5" x 11" US Letter • เปิดหน้าหรือเปลี่ยนเรื่อง/ตั้งค่าเมื่อไร โจทย์และภาพสุ่มเปลี่ยนใหม่เสมอไม่ซ้ำของเก่า • '
-    "หน้าปกแสดงใบงานใหญ่ 3 ภาพเรียงไม่ทับกัน + แถบชื่อร้าน Happy Paws Learning พร้อมโลโก้ด้านล่าง"
+    "หน้าปกแสดงใบงานใหญ่ 3 ภาพเรียงไม่ทับกัน + Happy Paws Learning ซ้ายและโลโก้มุมล่างขวา"
 )
 
 initial_key_input = st.session_state["gemini_conn_state"]["api_key"] or secret_gemini_key
@@ -2028,6 +2093,40 @@ if selected_section == section_labels[0]:
         st.markdown("### หน้าปก 1:1 สไตล์ TpT (1200x1200 px)")
         st.image(cover_png, use_container_width=True)
         st.caption(f"แหล่งปก: {cover_plan.source} | จำนวนหน้า: {len(pages_data)} PAGES")
+
+        st.markdown("#### โลโก้ร้านมุมล่างขวา (บันทึกถาวรจนกว่าจะกดลบ)")
+        logo_upload = st.file_uploader(
+            "อัปโหลดโลโก้ร้าน (PNG / JPG / WEBP)",
+            type=["png", "jpg", "jpeg", "webp"],
+            accept_multiple_files=False,
+            key="persistent_logo_uploader",
+        )
+        if logo_upload is not None:
+            raw_up_logo = logo_upload.getvalue()
+            if _save_persistent_logo_bytes(raw_up_logo):
+                active_logo_bytes = raw_up_logo
+                st.session_state["ai_cover_png_bytes"] = None
+                st.session_state.pop("std_art_cache_key", None)
+                st.session_state["logo_manage_msg"] = "บันทึกโลโก้ถาวรแล้ว (จะอยู่ตลอดไปจนกว่าจะกดลบโลโก้)"
+                st.rerun()
+
+        b_lg1, b_lg2 = st.columns([1.3, 1.0])
+        with b_lg1:
+            if active_logo_bytes:
+                st.caption("✅ มีโลโก้ที่บันทึกไว้ใช้งานบนมุมล่างขวาแล้ว")
+            else:
+                st.caption("ℹ️ ยังไม่มีโลโก้ (แสดงชื่อร้าน Happy Paws Learning ฝั่งซ้าย)")
+        with b_lg2:
+            if active_logo_bytes and st.button("🗑️ ลบโลโก้ออก", key="remove_logo_btn", use_container_width=True):
+                _clear_persistent_logo()
+                active_logo_bytes = None
+                st.session_state["ai_cover_png_bytes"] = None
+                st.session_state.pop("std_art_cache_key", None)
+                st.session_state["logo_manage_msg"] = "ลบโลโก้ออกจากระบบแล้ว"
+                st.rerun()
+
+        if st.session_state["logo_manage_msg"]:
+            st.caption(st.session_state["logo_manage_msg"])
 
         st.markdown("#### 4. สร้างภาพหน้าปกโหมดฟรี (Free Tier)")
         ai_cov_prompt = st.text_input(
