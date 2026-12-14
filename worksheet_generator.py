@@ -34,9 +34,9 @@ GRADE_LEVELS = {
 }
 
 DIFFICULTY_PROFILES = {
-    "Easy": {"label": "Easy", "scale": 0.7, "rows_boost": -1},
-    "Medium": {"label": "Medium", "scale": 1.0, "rows_boost": 0},
-    "Challenge": {"label": "Challenge", "scale": 1.2, "rows_boost": 1},
+    "Easy": {"label": "Easy", "scale": 0.65, "rows_boost": -1},
+    "Medium": {"label": "Medium", "scale": 0.90, "rows_boost": 0},
+    "Challenge": {"label": "Challenge", "scale": 1.0, "rows_boost": 1},
 }
 
 FRAME_OPTIONS = {
@@ -129,48 +129,48 @@ class PageData:
 def _build_diverse_topics_for_grade(grade_tag: str) -> dict[str, tuple[str, str, str]]:
     if grade_tag == "Pre-K":
         specs = [
-            ("Counting & Cardinality", "Count the objects and match quantities to numbers.", "count_box"),
-            ("Comparing Numbers & Sets", "Compare groups and numbers using >, <, =, more, or fewer.", "compare_sym"),
-            ("Number Sequence (5 Numbers)", "Fill in the 2 missing boxes in each 5-number sequence.", "seq_5_fill2"),
-            ("Addition & Number Bonds", "Solve addition problems and complete number relationships.", "add_row"),
-            ("Subtraction & Taking Away", "Subtract and find how many remain.", "sub_row"),
-            ("Visual Repeating Patterns", "Look at the pattern and circle A, B, or C for what comes next.", "pattern_abc"),
+            ("Spot & Count Critters (1-5)", "Count the friendly pictures in each big card and write the number.", "prek_spot_count"),
+            ("More or Fewer Picture Sets", "Look at both picture sets and write the number with MORE or FEWER.", "prek_more_less"),
+            ("Neighbor Number Hop (1-5)", "Fill in the missing neighbor number in each short path.", "prek_neighbor_1_5"),
+            ("Add One More Picture (+1)", "Start with the group and add 1 more picture to find the total.", "prek_plus_one"),
+            ("Take One Away (-1)", "Start with the group, take 1 away, and write how many stay.", "prek_minus_one"),
+            ("Finish the AB Picture Pattern", "Look at the repeating pair and pick A or B for the next spot.", "prek_ab_copy"),
         ]
     elif grade_tag == "Kindergarten":
         specs = [
-            ("Counting & Cardinality", "Count objects and write how many are in each box.", "count_box"),
-            ("Comparing Numbers & Quantities", "Compare left and right groups and write >, <, or =.", "compare_sym"),
-            ("Number Order & Missing Numbers (5-Item)", "Fill in the 2 missing boxes in each 5-number sequence.", "seq_5_fill2"),
+            ("Count & Match Quantities (1-10)", "Count the objects on the left and draw a line to the matching number.", "match_num"),
+            ("Compare Sets with >, <, =", "Compare left and right picture groups and write >, <, or =.", "compare_sym"),
+            ("5-Number Sequence (Fill 2)", "Fill in the 2 missing boxes in each 5-number sequence.", "seq_5_fill2"),
             ("Addition Within 10", "Solve each addition problem and write the sum.", "add_row"),
             ("Subtraction Within 10", "Solve each subtraction problem and write what remains.", "sub_row"),
             ("Pattern Sequences (A, B, C)", "Look at the pattern and circle A, B, or C for what comes next.", "pattern_abc"),
         ]
     elif grade_tag == "Grade 1":
         specs = [
-            ("Counting & Grouping to 20", "Count objects, match quantities, and compare numbers.", "count_box"),
-            ("Comparing Numbers & Expressions", "Compare values using >, <, =, greater, and less.", "compare_sym"),
-            ("Number Sequences & Before/After (5-Item)", "Complete the 2 missing boxes in each 5-number sequence.", "seq_5_fill2"),
-            ("Addition Facts & Missing Addends", "Solve addition problems, doubles, and missing addends.", "add_row"),
-            ("Subtraction & Missing Numbers", "Solve subtraction problems and find missing numbers.", "sub_row"),
-            ("Patterns & Number Rules", "Follow the pattern and circle A, B, or C.", "pattern_abc"),
+            ("Group & Count Sets to 20", "Count the grouped objects and record the total in the box.", "g1_tenframe_count"),
+            ("Compare Two Sums (>, <, =)", "Find both sides and write >, <, or = in the middle box.", "g1_expr_compare"),
+            ("Missing Addend Detective", "Find the missing number needed to complete each addition sentence.", "missing_add_part"),
+            ("Doubles & Twin Sums", "Solve each double addition fact quickly and accurately.", "double_add"),
+            ("Missing Number Subtraction", "Find the missing number that makes each subtraction true.", "missing_sub_part"),
+            ("Number Rule & Step Chains", "Follow the step rule along the chain and fill the missing box.", "g1_rule_chain"),
         ]
     elif grade_tag == "Grade 2":
         specs = [
-            ("Counting, Place Value & Sets", "Count sets, match numbers, and compare values.", "count_box"),
-            ("Comparing Numbers & Sums", "Compare values using >, <, =, greater, and less.", "compare_sym"),
-            ("Skip Counting & Number Patterns (5-Item)", "Fill in the 2 missing boxes in each 5-number sequence.", "seq_5_fill2"),
-            ("Addition Within 50", "Solve addition problems, three-number sums, and missing addends.", "add_row"),
-            ("Subtraction & Two-Step Mix", "Solve subtraction and mixed add/subtract problems.", "sub_row"),
-            ("Visual & Number Patterns", "Look at the sequence and circle A, B, or C.", "pattern_abc"),
+            ("Tens & Ones Place Value", "Break each two-digit number into Tens and Ones.", "g2_place_value"),
+            ("Three-Number Addition Sprint", "Add all three numbers together and write the total.", "triple_add"),
+            ("Two-Step Add & Subtract", "Add the first two numbers, subtract the third, and write the result.", "add_sub_mix"),
+            ("Skip-Counting Number Tracks", "Complete the missing step in each skip-counting track.", "g2_skip_grid"),
+            ("Balanced Equations (=)", "Find the missing number so both sides equal the same value.", "g2_balance_eq"),
+            ("Growing & Shrinking Patterns", "Spot how the pattern changes and write the next number.", "g2_grow_pattern"),
         ]
     else:
         specs = [
-            ("Counting, Arrays & Multiples", "Count sets, match values, and compare quantities.", "count_box"),
-            ("Comparing Numbers & Expressions", "Compare numbers and expressions using >, <, =.", "compare_sym"),
-            ("Number Sequences & Skip Counting (5-Item)", "Complete the 2 missing boxes in each 5-number sequence.", "seq_5_fill2"),
-            ("Multi-Term Addition", "Solve addition problems, three-term sums, and missing addends.", "add_row"),
-            ("Subtraction & Mixed Operations", "Solve subtraction and mixed operations accurately.", "sub_row"),
-            ("Pattern Recognition (A, B, C)", "Follow the visual pattern and circle A, B, or C.", "pattern_abc"),
+            ("Multi-Term Addition to 100", "Add the numbers carefully and write the exact sum.", "g3_multi_add"),
+            ("Two-Digit Subtraction to 100", "Subtract the smaller number from the larger and write the difference.", "g3_high_sub"),
+            ("Mystery Box Equations", "Solve for the missing number in each equation.", "g3_mystery_box"),
+            ("Step-Jump Sequences to 100", "Identify the jump size and fill in the missing number.", "g3_jump_seq"),
+            ("Three-Step Mixed Operations", "Solve step by step from left to right.", "g3_triple_op"),
+            ("Expression Duel (>, <, =)", "Evaluate both expressions and compare using >, <, or =.", "g3_duel_cmp"),
         ]
 
     prefix = grade_tag.lower().replace(" ", "_").replace("-", "_")
@@ -411,7 +411,10 @@ def _number_range(cfg: WorksheetConfig, grade_tag: str) -> tuple[int, int]:
     g = GRADE_LEVELS.get(cfg.grade_level, GRADE_LEVELS["Kindergarten (Ages 5-6)"])
     d = DIFFICULTY_PROFILES.get(cfg.difficulty, DIFFICULTY_PROFILES["Medium"])
     low = g["min_n"]
-    high = max(low + 3, min(g["max_n"], int(round(g["max_n"] * d["scale"]))))
+    high = max(low + 2, min(g["max_n"], int(round(g["max_n"] * d["scale"]))))
+    if grade_tag == "Pre-K":
+        low = 1
+        high = 3 if cfg.difficulty == "Easy" else (4 if cfg.difficulty == "Medium" else 5)
     return low, high
 
 
@@ -427,7 +430,7 @@ def _row_count_for_grade_and_diff(
     jitter = rng.choice([-1, 0, 0]) if rng is not None else 0
     base = default_even if (variant_index % 2 == 0) else default_odd
     if grade_tag == "Pre-K":
-        base = min(4, base)
+        base = min(3, base)
     return max(3, min(5, base + boost + jitter))
 
 
@@ -437,34 +440,46 @@ def _clean_label(raw: str) -> str:
 
 def _resolve_custom_topic_subkinds(custom_text: str, grade_tag: str) -> list[tuple[str, str, str]]:
     t = (custom_text or "").strip().lower()
-    if any(k in t for k in ("count", "นับ", "number", "เลข", "sequence", "ลำดับ", "before", "after", "skip", "ข้าม")):
-        return [
-            ("seq_5_fill2", f"{custom_text.strip()} — 5-Number Sequence", "Fill in the 2 missing boxes in each 5-number sequence."),
-            ("count_box", f"{custom_text.strip()} — Count & Write", "Count the objects in each box and write the number."),
-            ("match_num", f"{custom_text.strip()} — Match Quantities", "Count the objects on the left and match to the number."),
-            ("compare_sym", f"{custom_text.strip()} — Compare (>, <, =)", "Compare both sides and write >, <, or =."),
-        ]
-    if any(k in t for k in ("sub", "ลบ", "take", "minus", "diff")):
-        return [
-            ("sub_row", f"{custom_text.strip()} — Subtraction", "Subtract the second number from the first and write what remains."),
-            ("missing_sub_part", f"{custom_text.strip()} — Missing Number", "Write the missing number to complete the subtraction."),
-            ("seq_5_fill2", f"{custom_text.strip()} — Countdown / Sequence (5-Item)", "Fill in the 2 missing boxes in each 5-number sequence."),
-            ("compare_sym", f"{custom_text.strip()} — Compare Values (>, <, =)", "Compare both sides and write >, <, or =."),
-        ]
-    if any(k in t for k in ("pattern", "แบบรูป", "shape", "รูปทรง", "logic", "ตรรกะ")):
-        return [
-            ("pattern_abc", f"{custom_text.strip()} — Visual Patterns (A/B/C)", "Look at the pattern and circle A, B, or C for what comes next."),
-            ("seq_5_fill2", f"{custom_text.strip()} — Number Sequences (5-Item)", "Fill in the 2 missing boxes in each 5-number sequence."),
-            ("count_box", f"{custom_text.strip()} — Group & Count", "Count the objects in each box and write the total."),
-            ("compare_sym", f"{custom_text.strip()} — Compare Groups (>, <, =)", "Compare both sides and write >, <, or =."),
-        ]
-    return [
-        ("add_row", f"{custom_text.strip()} — Addition Practice", "Solve each addition problem and write the sum."),
-        ("sub_row", f"{custom_text.strip()} — Subtraction Practice", "Solve each subtraction problem and write the answer."),
-        ("seq_5_fill2", f"{custom_text.strip()} — Number Sequences (5-Item)", "Fill in the 2 missing boxes in each 5-number sequence."),
-        ("compare_sym", f"{custom_text.strip()} — Compare Values (>, <, =)", "Compare both sides and write >, <, or =."),
-        ("count_box", f"{custom_text.strip()} — Count & Record", "Count the objects in each box and write the total."),
-    ]
+    if any(k in t for k in ("count", "นับ", "number", "เลข", "sequence", "ลำดับ", "skip", "ข้าม")):
+        if grade_tag == "Pre-K":
+            return [("prek_spot_count", f"{custom_text.strip()} — Count", "Count and write the number."), ("prek_neighbor_1_5", f"{custom_text.strip()} — Next Number", "Fill in the missing number.")]
+        if grade_tag == "Grade 1":
+            return [("g1_tenframe_count", f"{custom_text.strip()} — Group Count", "Count the grouped items."), ("g1_rule_chain", f"{custom_text.strip()} — Step Chain", "Follow the step rule.")]
+        if grade_tag in ("Grade 2", "Grade 3"):
+            return [("g2_skip_grid", f"{custom_text.strip()} — Skip Track", "Complete the sequence."), ("g2_grow_pattern", f"{custom_text.strip()} — Pattern Rule", "Find the next number.")]
+        return [("seq_5_fill2", f"{custom_text.strip()} — Sequence", "Fill in the 2 missing boxes."), ("match_num", f"{custom_text.strip()} — Match", "Match sets to numbers.")]
+    if any(k in t for k in ("sub", "ลบ", "take", "minus")):
+        if grade_tag == "Pre-K":
+            return [("prek_minus_one", f"{custom_text.strip()} — Take 1", "Take 1 away and write how many remain.")]
+        if grade_tag == "Grade 1":
+            return [("missing_sub_part", f"{custom_text.strip()} — Missing Subtrahend", "Write the missing number.")]
+        if grade_tag == "Grade 2":
+            return [("add_sub_mix", f"{custom_text.strip()} — Add & Subtract", "Solve step by step.")]
+        if grade_tag == "Grade 3":
+            return [("g3_high_sub", f"{custom_text.strip()} — Subtraction to 100", "Subtract carefully.")]
+        return [("sub_row", f"{custom_text.strip()} — Subtraction", "Subtract and write what remains.")]
+    if any(k in t for k in ("pattern", "แบบรูป", "shape", "รูปทรง")):
+        if grade_tag == "Pre-K":
+            return [("prek_ab_copy", f"{custom_text.strip()} — AB Pattern", "Choose A or B.")]
+        if grade_tag in ("Grade 2", "Grade 3"):
+            return [("g2_grow_pattern", f"{custom_text.strip()} — Number Pattern", "Find the next number.")]
+        return [("pattern_abc", f"{custom_text.strip()} — A/B/C Pattern", "Circle A, B, or C.")]
+    if grade_tag == "Pre-K":
+        return [("prek_plus_one", f"{custom_text.strip()} — Add 1", "Add 1 more and write the total.")]
+    if grade_tag == "Grade 1":
+        return [("missing_add_part", f"{custom_text.strip()} — Missing Addend", "Write the missing number."), ("double_add", f"{custom_text.strip()} — Doubles", "Add the twin numbers.")]
+    if grade_tag == "Grade 2":
+        return [("triple_add", f"{custom_text.strip()} — 3-Number Sum", "Add all three numbers."), ("g2_balance_eq", f"{custom_text.strip()} — Balance =", "Make both sides equal.")]
+    if grade_tag == "Grade 3":
+        return [("g3_multi_add", f"{custom_text.strip()} — Multi-Term Add", "Find the sum."), ("g3_mystery_box", f"{custom_text.strip()} — Mystery Box", "Solve for the missing value.")]
+    return [("add_row", f"{custom_text.strip()} — Addition", "Solve and write the sum.")]
+
+
+def _grade_name_from_tag(grade_tag: str) -> str:
+    for k, v in GRADE_LEVELS.items():
+        if v["grade_tag"] == grade_tag:
+            return k
+    return "Kindergarten (Ages 5-6)"
 
 
 def _subformats_for_single_topic(
@@ -477,52 +492,10 @@ def _subformats_for_single_topic(
 ) -> list[tuple[str, str, str]]:
     if topic_key == "CUSTOM_TOPIC" and custom_topic.strip():
         return _resolve_custom_topic_subkinds(custom_topic, grade_tag)
-
-    if base_kind == "count_box":
-        return [
-            ("count_box", "Counting & Cardinality (Picture Boxes)", "Count the objects in each box and write the number."),
-            ("match_num", "Counting & Matching Quantities", "Count the objects on the left and match to the number."),
-            ("seq_5_fill2", "Counting On Sequences (5 Numbers)", "Fill in the 2 missing boxes in each 5-number sequence."),
-            ("pick_max", "Counting & Comparing (Greater Group)", "Count both groups and write the greater number."),
-            ("pick_min", "Counting & Comparing (Fewer Group)", "Count both groups and write the smaller number."),
-        ]
-    if base_kind in ("compare_sym", "pick_max", "pick_min"):
-        return [
-            ("compare_sym", "Comparing Quantities & Numbers (>, <, =)", "Compare both sides and write >, <, or =."),
-            ("pick_max", "Which Group Has More? (Greater Number)", "Compare both sides and write the greater number."),
-            ("pick_min", "Which Group Has Fewer? (Smaller Number)", "Compare both sides and write the smaller number."),
-            ("seq_5_fill2", "Number Order Sequences (5 Numbers)", "Fill in the 2 missing boxes in each 5-number sequence."),
-        ]
-    if base_kind in ("seq_5_fill2", "missing_before", "missing_after", "skip_count_2", "skip_count_5", "skip_count_10"):
-        return [
-            ("seq_5_fill2", "Number Sequences & Missing Numbers (5-Item)", "Fill in the 2 missing boxes in each 5-number sequence."),
-            ("count_box", "Counting Sets to Build Number Sense", "Count the objects in each box and write the number."),
-            ("compare_sym", "Compare Numbers & Sets (>, <, =)", "Compare both sides and write >, <, or =."),
-        ]
-    if base_kind in ("add_row", "double_add", "triple_add", "missing_add_part"):
-        opts = [
-            ("add_row", "Addition Facts & Sums", "Solve each addition problem and write the sum."),
-            ("missing_add_part", "Missing Addend Equations", "Write the missing number to complete the addition."),
-            ("seq_5_fill2", "Number Sequence Practice (5 Numbers)", "Fill in the 2 missing boxes in each 5-number sequence."),
-        ]
-        if grade_tag in ("Grade 1", "Grade 2", "Grade 3"):
-            opts.insert(1, ("triple_add", "Three-Number Addition", "Add all three numbers together and write the total."))
-        return opts
-    if base_kind in ("sub_row", "missing_sub_part", "add_sub_mix"):
-        opts = [
-            ("sub_row", "Subtraction Facts & Differences", "Subtract the second number from the first and write what remains."),
-            ("missing_sub_part", "Missing Number Subtraction", "Write the missing number to complete the subtraction."),
-            ("seq_5_fill2", "Countdown & Number Sequences (5-Item)", "Fill in the 2 missing boxes in each 5-number sequence."),
-        ]
-        if grade_tag in ("Grade 2", "Grade 3"):
-            opts.insert(1, ("add_sub_mix", "Two-Step Add & Subtract", "Add the first two numbers, subtract the third, and write the answer."))
-        return opts
-    return [
-        ("pattern_abc", "Repeating & Growing Patterns (A, B, C)", "Look at the pattern and circle A, B, or C for what comes next."),
-        ("seq_5_fill2", "Number Pattern Sequences (5 Numbers)", "Fill in the 2 missing boxes in each 5-number sequence."),
-        ("count_box", "Count & Group Objects", "Count the objects in each box and write the number."),
-        ("compare_sym", "Compare Quantities (>, <, =)", "Compare both sides and write >, <, or =."),
-    ]
+    g_map = GRADE_TOPICS.get(_grade_name_from_tag(grade_tag), GRADE_TOPICS["Kindergarten (Ages 5-6)"])
+    all_specs = list(g_map.values())
+    rotated = all_specs[variant_index % len(all_specs):] + all_specs[:variant_index % len(all_specs)]
+    return [(kind, title.split(". ", 1)[-1], inst) for title, inst, kind in rotated]
 
 
 def _item_signature(item: dict) -> str:
@@ -571,26 +544,17 @@ def _build_seq5_item(
     if grade_tag == "Grade 3":
         modes.append(("inc", 10))
 
-    blank_patterns = [
-        (0, 1),
-        (3, 4),
-        (1, 3),
-        (2, 4),
-        (0, 3),
-    ]
-
+    blank_patterns = [(0, 1), (3, 4), (1, 3), (2, 4), (0, 3)]
     candidate: dict = {}
-    for _ in range(80):
+    for _ in range(120):
         direction, step = rng.choice(modes)
         if difficulty == "Easy":
             step = 1
             direction = "inc"
-
         span = 4 * step
         if span > (high - low):
             step = 1
             span = min(4, max(1, high - low))
-
         if direction == "inc":
             max_start = max(low, high - span)
             start_v = rng.randint(low, max_start)
@@ -603,7 +567,6 @@ def _build_seq5_item(
         b_idx_1, b_idx_2 = rng.choice(blank_patterns)
         blanks = sorted({b_idx_1, b_idx_2})
         missing_ans = [str(seq_vals[b]) for b in blanks]
-
         candidate = {
             "idx": idx,
             "kind": "seq_5_fill2",
@@ -617,7 +580,6 @@ def _build_seq5_item(
         if sig not in used_set:
             used_set.add(sig)
             return candidate
-
     return candidate
 
 
@@ -637,9 +599,9 @@ def _build_expr_item(
 
     cap_hi = max(5, high)
     used_set = used_sigs if used_sigs is not None else set()
-
     candidate: dict = {}
-    for _ in range(80):
+
+    for _ in range(120):
         if kind == "missing_add_part":
             total_v = rng.randint(max(3, low + 2), cap_hi)
             part_a = rng.randint(1, max(1, total_v - 1))
@@ -653,18 +615,103 @@ def _build_expr_item(
             tokens = [("txt", f"{hi_v} -"), ("box", "blank"), ("txt", f"= {rem_v}")]
             ans = str(sub_v)
         elif kind == "triple_add":
-            a_t = rng.randint(1, max(2, cap_hi // 2))
-            b_t = rng.randint(1, max(2, cap_hi // 2))
-            c_t = rng.randint(1, max(2, cap_hi // 2))
+            part_cap = max(2, cap_hi // 3)
+            a_t = rng.randint(1, part_cap)
+            b_t = rng.randint(1, part_cap)
+            c_t = rng.randint(1, max(1, cap_hi - a_t - b_t))
             tokens = [("txt", f"{a_t} + {b_t} + {c_t} ="), ("box", "ans")]
             ans = str(a_t + b_t + c_t)
         elif kind == "add_sub_mix":
             a_m = rng.randint(1, max(2, cap_hi // 2))
-            b_m = rng.randint(1, max(2, cap_hi // 2))
+            b_m = rng.randint(1, max(2, cap_hi - a_m))
             hi_mix = a_m + b_m
             sub_part = rng.randint(1, max(1, hi_mix - 1))
             tokens = [("txt", f"{a_m} + {b_m} - {sub_part} ="), ("box", "ans")]
             ans = str(hi_mix - sub_part)
+        elif kind == "g1_expr_compare":
+            l1 = rng.randint(1, max(2, cap_hi // 2))
+            l2 = rng.randint(1, max(2, cap_hi - l1))
+            r1 = rng.randint(1, max(2, cap_hi // 2))
+            r2 = rng.randint(1, max(2, cap_hi - r1))
+            lv = l1 + l2
+            rv = r1 + r2
+            tokens = [("txt", f"{l1}+{l2}"), ("box", "cmp"), ("txt", f"{r1}+{r2}")]
+            ans = _cmp_symbol(lv, rv)
+        elif kind == "g1_rule_chain":
+            step_r = 2 if idx % 2 == 0 else 5
+            if step_r * 3 > cap_hi:
+                step_r = 1
+            st = rng.randint(low, max(low, cap_hi - step_r * 3))
+            v1, v2, v3, v4 = st, st + step_r, st + 2 * step_r, st + 3 * step_r
+            tokens = [("txt", f"+{step_r}:  {v1} -> {v2} -> {v3} ->"), ("box", "ans")]
+            ans = str(v4)
+        elif kind == "g2_place_value":
+            num_pv = rng.randint(max(10, low), cap_hi)
+            tens_v = num_pv // 10
+            ones_v = num_pv % 10
+            if idx % 2 == 0:
+                tokens = [("txt", f"{num_pv} = {tens_v} tens +"), ("box", "ans"), ("txt", "ones")]
+                ans = str(ones_v)
+            else:
+                tokens = [("txt", f"{tens_v} tens + {ones_v} ones ="), ("box", "ans")]
+                ans = str(num_pv)
+        elif kind == "g2_skip_grid":
+            step_s = rng.choice([2, 5, 10])
+            if step_s * 4 > cap_hi:
+                step_s = 2
+            st_s = rng.randint(low, max(low, cap_hi - step_s * 3))
+            seq_s = [st_s + k * step_s for k in range(4)]
+            tokens = [("txt", f"{seq_s[0]}, {seq_s[1]}, {seq_s[2]},"), ("box", "ans")]
+            ans = str(seq_s[3])
+        elif kind == "g2_balance_eq":
+            target_b = rng.randint(max(6, low + 4), cap_hi)
+            l_a = rng.randint(1, target_b - 1)
+            l_b = target_b - l_a
+            r_a = rng.randint(1, target_b - 1)
+            r_b = target_b - r_a
+            tokens = [("txt", f"{l_a} + {l_b} = {r_a} +"), ("box", "ans")]
+            ans = str(r_b)
+        elif kind == "g2_grow_pattern":
+            step_g = rng.randint(2, 6)
+            st_g = rng.randint(low, max(low, cap_hi - step_g * 3))
+            p_vals = [st_g + k * step_g for k in range(4)]
+            tokens = [("txt", f"{p_vals[0]}, {p_vals[1]}, {p_vals[2]},"), ("box", "ans")]
+            ans = str(p_vals[3])
+        elif kind == "g3_multi_add":
+            a3 = rng.randint(max(5, low), max(10, cap_hi // 2))
+            b3 = rng.randint(max(5, low), max(10, cap_hi - a3))
+            tokens = [("txt", f"{a3} + {b3} ="), ("box", "ans")]
+            ans = str(a3 + b3)
+        elif kind == "g3_high_sub":
+            hi3 = rng.randint(max(12, low + 6), cap_hi)
+            lo3 = rng.randint(max(3, low), hi3 - 1)
+            tokens = [("txt", f"{hi3} - {lo3} ="), ("box", "ans")]
+            ans = str(hi3 - lo3)
+        elif kind == "g3_mystery_box":
+            m_tot = rng.randint(max(12, low + 6), cap_hi)
+            m_a = rng.randint(max(3, low), m_tot - 2)
+            m_b = m_tot - m_a
+            tokens = [("txt", "?"), ("txt", f"+ {m_a} = {m_tot}  ( ? ="), ("box", "ans"), ("txt", ")")]
+            ans = str(m_b)
+        elif kind == "g3_jump_seq":
+            jump = rng.choice([5, 10])
+            st_j = rng.randint(low, max(low, cap_hi - jump * 3))
+            j_vals = [st_j + k * jump for k in range(4)]
+            tokens = [("txt", f"{j_vals[0]}, {j_vals[1]},"), ("box", "ans"), ("txt", f", {j_vals[3]}")]
+            ans = str(j_vals[2])
+        elif kind == "g3_triple_op":
+            t1 = rng.randint(max(5, low), max(15, cap_hi // 2))
+            t2 = rng.randint(2, max(4, cap_hi - t1))
+            t3 = rng.randint(1, max(1, t1 + t2 - 1))
+            tokens = [("txt", f"{t1} + {t2} - {t3} ="), ("box", "ans")]
+            ans = str(t1 + t2 - t3)
+        elif kind == "g3_duel_cmp":
+            d1 = rng.randint(max(5, low), max(15, cap_hi // 2))
+            d2 = rng.randint(2, max(4, cap_hi - d1))
+            d3 = rng.randint(max(5, low), max(15, cap_hi // 2))
+            d4 = rng.randint(2, max(4, cap_hi - d3))
+            tokens = [("txt", f"{d1}+{d2}"), ("box", "cmp"), ("txt", f"{d3}+{d4}")]
+            ans = _cmp_symbol(d1 + d2, d3 + d4)
         else:
             sum_target = rng.randint(max(2, low + 1), cap_hi)
             a_v = rng.randint(1, max(1, sum_target - 1))
@@ -696,6 +743,7 @@ def generate_single_page_data(
     variant_index: int = 0,
     single_topic_mode: bool = False,
     page_seen: set[str] | None = None,
+    global_seen: set[str] | None = None,
 ) -> PageData:
     grade_tag = GRADE_LEVELS.get(cfg.grade_level, GRADE_LEVELS["Kindergarten (Ages 5-6)"])["grade_tag"]
     low, high = _number_range(cfg, grade_tag)
@@ -703,6 +751,14 @@ def generate_single_page_data(
     badge = pick_unique_sources(1, rng, pool)[0]
     layout_id = rng.randint(0, 9999)
     local_seen: set[str] = page_seen if page_seen is not None else set()
+    all_seen: set[str] = global_seen if global_seen is not None else set()
+
+    def _is_dup(sig: str) -> bool:
+        return (sig in local_seen) or (sig in all_seen)
+
+    def _mark_seen(sig: str):
+        local_seen.add(sig)
+        all_seen.add(sig)
 
     if topic == "CUSTOM_TOPIC" and cfg.custom_topic.strip():
         clean_custom = _sanitize_text(cfg.custom_topic.strip())
@@ -747,10 +803,13 @@ def generate_single_page_data(
         srcs = pick_unique_sources(rows, rng, pool)
         for i in range(rows):
             item = _build_seq5_item(i + 1, srcs[i], low, high, grade_tag, cfg.difficulty, rng, used_sigs=local_seen)
+            all_seen.add(_item_signature(item))
             page.items.append(item)
 
-    elif kind == "count_box":
-        if cfg.difficulty == "Easy" or grade_tag == "Pre-K":
+    elif kind in ("count_box", "prek_spot_count", "g1_tenframe_count"):
+        if grade_tag == "Pre-K":
+            grid_shapes = [(1, 3), (2, 2)]
+        elif cfg.difficulty == "Easy":
             grid_shapes = [(2, 2), (1, 4)]
         elif cfg.difficulty == "Challenge" or grade_tag in ("Grade 2", "Grade 3"):
             grid_shapes = [(2, 3), (3, 3)]
@@ -764,16 +823,15 @@ def generate_single_page_data(
         used_counts: set[int] = set()
         for i in range(n):
             cnt = rng.randint(low, high)
-            for _ in range(60):
-                cand_cnt = rng.randint(low, max(high, low + n + 2))
-                if cand_cnt not in used_counts:
-                    cand_item = {"idx": i + 1, "kind": "count_box", "src": srcs[i], "count": cand_cnt, "answer": str(cand_cnt)}
-                    if _item_signature(cand_item) not in local_seen:
-                        cnt = cand_cnt
-                        break
+            for _ in range(100):
+                cand_cnt = rng.randint(low, high)
+                cand_item = {"idx": i + 1, "kind": kind, "src": srcs[i], "count": cand_cnt, "answer": str(cand_cnt)}
+                if cand_cnt not in used_counts and not _is_dup(_item_signature(cand_item)):
+                    cnt = cand_cnt
+                    break
             used_counts.add(cnt)
-            item = {"idx": i + 1, "kind": "count_box", "src": srcs[i], "count": cnt, "answer": str(cnt)}
-            local_seen.add(_item_signature(item))
+            item = {"idx": i + 1, "kind": kind, "src": srcs[i], "count": cnt, "answer": str(cnt)}
+            _mark_seen(_item_signature(item))
             page.items.append(item)
 
     elif kind == "compare_sym":
@@ -781,7 +839,7 @@ def generate_single_page_data(
         srcs = pick_unique_sources(rows * 2, rng, pool)
         for i in range(rows):
             ln, rn = rng.randint(low, high), rng.randint(low, high)
-            for _ in range(60):
+            for _ in range(100):
                 a_t = rng.randint(low, high)
                 b_t = a_t if (i % 3 == 0) else rng.randint(low, high)
                 sym_t = _cmp_symbol(a_t, b_t)
@@ -794,7 +852,7 @@ def generate_single_page_data(
                     "right_n": b_t,
                     "answer": sym_t,
                 }
-                if _item_signature(cand) not in local_seen:
+                if not _is_dup(_item_signature(cand)):
                     ln, rn = a_t, b_t
                     break
             sym = _cmp_symbol(ln, rn)
@@ -807,20 +865,16 @@ def generate_single_page_data(
                 "right_n": rn,
                 "answer": sym,
             }
-            local_seen.add(_item_signature(item))
+            _mark_seen(_item_signature(item))
             page.items.append(item)
 
     elif kind == "match_num":
         rows = _row_count_for_grade_and_diff(cfg, grade_tag, default_even=4, default_odd=4, variant_index=variant_index, rng=rng)
         srcs = pick_unique_sources(rows, rng, pool)
-        pool_nums = list(range(low, max(high, low + rows + 3) + 1))
+        pool_nums = list(range(low, max(high, low + rows - 1) + 1))
         true_nums = rng.sample(pool_nums, min(rows, len(pool_nums)))
         while len(true_nums) < rows:
-            cand_n = rng.randint(low, high)
-            if cand_n not in true_nums:
-                true_nums.append(cand_n)
-            else:
-                true_nums.append(max(true_nums) + 1)
+            true_nums.append(rng.randint(low, high))
         right_nums = list(true_nums)
         while len(right_nums) > 1 and right_nums == true_nums:
             rng.shuffle(right_nums)
@@ -833,42 +887,120 @@ def generate_single_page_data(
                 "count": true_nums[i],
                 "answer": str(true_nums[i]),
             }
-            local_seen.add(_item_signature(item))
+            _mark_seen(_item_signature(item))
             page.items.append(item)
 
-    elif kind in ("pick_max", "pick_min"):
-        rows = _row_count_for_grade_and_diff(cfg, grade_tag, default_even=4, default_odd=4, variant_index=variant_index, rng=rng)
+    elif kind in ("pick_max", "pick_min", "prek_more_less"):
+        rows = _row_count_for_grade_and_diff(cfg, grade_tag, default_even=3 if grade_tag == "Pre-K" else 4, default_odd=3 if grade_tag == "Pre-K" else 4, variant_index=variant_index, rng=rng)
         srcs = pick_unique_sources(rows * 2, rng, pool)
+        ask_max = (kind == "pick_max") or (kind == "prek_more_less" and (variant_index + page_num) % 2 == 0)
         for i in range(rows):
-            a, b = 1, 2
-            for _ in range(60):
-                t_pair = rng.sample(range(low, max(high, low + 4) + 1), 2)
-                ans_t = str(max(t_pair[0], t_pair[1]) if kind == "pick_max" else min(t_pair[0], t_pair[1]))
+            a, b = low, min(high, low + 1)
+            for _ in range(100):
+                if (high - low + 1) >= 2:
+                    t_pair = rng.sample(range(low, high + 1), 2)
+                else:
+                    t_pair = [low, low]
+                ans_t = str(max(t_pair[0], t_pair[1]) if ask_max else min(t_pair[0], t_pair[1]))
                 cand = {
                     "idx": i + 1,
                     "kind": kind,
-                    "ask_max": kind == "pick_max",
+                    "ask_max": ask_max,
                     "left_src": srcs[2 * i],
                     "right_src": srcs[2 * i + 1],
                     "left_n": t_pair[0],
                     "right_n": t_pair[1],
                     "answer": ans_t,
                 }
-                if _item_signature(cand) not in local_seen:
+                if not _is_dup(_item_signature(cand)):
                     a, b = t_pair[0], t_pair[1]
                     break
-            ans = max(a, b) if kind == "pick_max" else min(a, b)
+            ans = max(a, b) if ask_max else min(a, b)
             item = {
                 "idx": i + 1,
                 "kind": kind,
-                "ask_max": kind == "pick_max",
+                "ask_max": ask_max,
                 "left_src": srcs[2 * i],
                 "right_src": srcs[2 * i + 1],
                 "left_n": a,
                 "right_n": b,
                 "answer": str(ans),
             }
-            local_seen.add(_item_signature(item))
+            _mark_seen(_item_signature(item))
+            page.items.append(item)
+
+    elif kind in ("prek_plus_one", "prek_minus_one"):
+        rows = 3 if cfg.difficulty == "Easy" else 4
+        srcs = pick_unique_sources(rows, rng, pool)
+        for i in range(rows):
+            item: dict = {}
+            for _ in range(100):
+                if kind == "prek_plus_one":
+                    base_n = rng.randint(1, max(1, high - 1))
+                    item = {
+                        "idx": i + 1,
+                        "kind": kind,
+                        "src": srcs[i],
+                        "op_sym": "+",
+                        "left_n": base_n,
+                        "right_n": 1,
+                        "answer": str(base_n + 1),
+                    }
+                else:
+                    base_n = rng.randint(2, max(2, high))
+                    item = {
+                        "idx": i + 1,
+                        "kind": kind,
+                        "src": srcs[i],
+                        "op_sym": "-",
+                        "left_n": base_n,
+                        "right_n": 1,
+                        "answer": str(base_n - 1),
+                    }
+                if not _is_dup(_item_signature(item)):
+                    break
+            _mark_seen(_item_signature(item))
+            page.items.append(item)
+
+    elif kind == "prek_neighbor_1_5":
+        rows = 4
+        srcs = pick_unique_sources(rows, rng, pool)
+        for i in range(rows):
+            item: dict = {}
+            for _ in range(100):
+                st_n = rng.randint(1, max(1, high - 2))
+                vals3 = [st_n, st_n + 1, st_n + 2]
+                blank_pos = rng.choice([0, 1, 2])
+                item = {
+                    "idx": i + 1,
+                    "kind": kind,
+                    "src": srcs[i],
+                    "seq_vals": vals3,
+                    "blank_idx": blank_pos,
+                    "answer": str(vals3[blank_pos]),
+                }
+                if not _is_dup(_item_signature(item)):
+                    break
+            _mark_seen(_item_signature(item))
+            page.items.append(item)
+
+    elif kind == "prek_ab_copy":
+        rows = 4
+        srcs = pick_unique_sources(rows * 2, rng, pool)
+        for i in range(rows):
+            a, b = srcs[2 * i], srcs[2 * i + 1]
+            correct = a if i % 2 == 0 else b
+            choices = [a, b] if i % 2 == 0 else [b, a]
+            c_idx = choices.index(correct)
+            item = {
+                "idx": i + 1,
+                "kind": "prek_ab_copy",
+                "seq": [a, b, a, b],
+                "choices": choices,
+                "correct_idx": c_idx,
+                "answer": f"{['A', 'B'][c_idx]} ({_clean_label(correct[0])[:8]})",
+            }
+            _mark_seen(_item_signature(item))
             page.items.append(item)
 
     elif kind in ("add_row", "sub_row", "double_add"):
@@ -880,7 +1012,7 @@ def generate_single_page_data(
 
         for i in range(num_q):
             item: dict = {}
-            for _ in range(80):
+            for _ in range(120):
                 if kind == "sub_row":
                     total = rng.randint(max(3, low + 1), max(4, max_sum))
                     take = rng.randint(1, max(1, total - 1))
@@ -918,9 +1050,9 @@ def generate_single_page_data(
                         "right_n": b,
                         "answer": str(sum_v),
                     }
-                if _item_signature(item) not in local_seen:
+                if not _is_dup(_item_signature(item)):
                     break
-            local_seen.add(_item_signature(item))
+            _mark_seen(_item_signature(item))
             page.items.append(item)
 
     elif kind == "pattern_abc":
@@ -944,7 +1076,7 @@ def generate_single_page_data(
                 "correct_idx": c_idx,
                 "answer": f"{labels[c_idx]} ({_clean_label(correct[0])[:8]})",
             }
-            local_seen.add(_item_signature(item))
+            _mark_seen(_item_signature(item))
             page.items.append(item)
 
     else:
@@ -962,7 +1094,7 @@ def generate_single_page_data(
                 rng,
                 used_sigs=local_seen,
             )
-            local_seen.add(_item_signature(item))
+            all_seen.add(_item_signature(item))
             page.items.append(item)
 
     return page
@@ -985,10 +1117,20 @@ def _regenerate_single_item_distinct(
         src = new_item.get("src") or pick_unique_sources(1, rng, pool)[0]
         return _build_seq5_item(idx, src, low, high, grade_tag, cfg.difficulty, rng, used_sigs=forbidden_sigs)
 
-    if kind in ("add_row", "sub_row", "double_add"):
-        op_s = new_item.get("op_sym", "-" if kind == "sub_row" else "+")
-        for _ in range(100):
-            if op_s == "-":
+    if kind in ("add_row", "sub_row", "double_add", "prek_plus_one", "prek_minus_one"):
+        op_s = new_item.get("op_sym", "-" if kind in ("sub_row", "prek_minus_one") else "+")
+        for _ in range(120):
+            if kind == "prek_plus_one":
+                base_n = rng.randint(1, max(1, high - 1))
+                new_item["left_n"] = base_n
+                new_item["right_n"] = 1
+                new_item["answer"] = str(base_n + 1)
+            elif kind == "prek_minus_one":
+                base_n = rng.randint(2, max(2, high))
+                new_item["left_n"] = base_n
+                new_item["right_n"] = 1
+                new_item["answer"] = str(base_n - 1)
+            elif op_s == "-":
                 hi_n = rng.randint(max(3, low + 1), max(4, high))
                 lo_n = rng.randint(1, max(1, hi_n - 1))
                 new_item["left_n"] = hi_n
@@ -1011,26 +1153,27 @@ def _regenerate_single_item_distinct(
                 return new_item
         return new_item
 
-    if kind in ("compare_sym", "pick_max", "pick_min"):
-        for _ in range(100):
+    if kind in ("compare_sym", "pick_max", "pick_min", "prek_more_less"):
+        for _ in range(120):
             a_new = rng.randint(low, high)
             b_new = rng.randint(low, high)
-            if kind != "compare_sym" and a_new == b_new:
-                b_new = a_new + 1 if a_new < high else max(1, a_new - 1)
+            if kind != "compare_sym" and a_new == b_new and (high - low) >= 1:
+                b_new = a_new + 1 if a_new < high else max(low, a_new - 1)
             new_item["left_n"] = a_new
             new_item["right_n"] = b_new
             if kind == "compare_sym":
                 new_item["answer"] = _cmp_symbol(a_new, b_new)
-            elif kind == "pick_max":
-                new_item["answer"] = str(max(a_new, b_new))
+            elif kind in ("pick_max", "prek_more_less"):
+                ask_max = new_item.get("ask_max", kind == "pick_max")
+                new_item["answer"] = str(max(a_new, b_new) if ask_max else min(a_new, b_new))
             else:
                 new_item["answer"] = str(min(a_new, b_new))
             if _item_signature(new_item) not in forbidden_sigs:
                 return new_item
         return new_item
 
-    if kind in ("count_box", "match_num"):
-        for _ in range(100):
+    if kind in ("count_box", "match_num", "prek_spot_count", "g1_tenframe_count"):
+        for _ in range(120):
             c_new = rng.randint(low, high)
             new_item["count"] = c_new
             new_item["answer"] = str(c_new)
@@ -1050,6 +1193,7 @@ def deduplicate_packet_items(
 ) -> list[PageData]:
     work_rng = rng if rng is not None else random.Random(cfg.seed + 777)
     pool = get_pool_for_categories(categories_map, cfg.selected_categories)
+    packet_seen: set[str] = set()
 
     for p in pages:
         p.title = _sanitize_text(p.title)
@@ -1061,12 +1205,14 @@ def deduplicate_packet_items(
                 rn = int(item.get("right_n", 1))
                 item["answer"] = _cmp_symbol(ln, rn)
             sig = _item_signature(item)
-            if sig in page_seen:
+            if sig in page_seen or sig in packet_seen:
                 kind = item.get("kind", p.format_kind)
-                fresh = _regenerate_single_item_distinct(item, kind, idx + 1, cfg, pool, work_rng, page_seen)
+                forbidden = page_seen | packet_seen
+                fresh = _regenerate_single_item_distinct(item, kind, idx + 1, cfg, pool, work_rng, forbidden)
                 p.items[idx] = fresh
                 sig = _item_signature(fresh)
             page_seen.add(sig)
+            packet_seen.add(sig)
 
         if p.format_kind == "match_num" and p.items:
             r_nums = [it.get("count", 1) for it in p.items]
@@ -1120,6 +1266,7 @@ def generate_packet_data(cfg: WorksheetConfig, categories_map: dict[str, list[Pa
             topic_counts[t_pick] = v_pick + 1
         rng.shuffle(topic_seq)
 
+    global_seen: set[str] = set()
     pages = [
         generate_single_page_data(
             p_idx + 1,
@@ -1130,6 +1277,7 @@ def generate_packet_data(cfg: WorksheetConfig, categories_map: dict[str, list[Pa
             variant_index=topic_seq[p_idx][1],
             single_topic_mode=single_topic_mode,
             page_seen=set(),
+            global_seen=global_seen,
         )
         for p_idx in range(total_pages)
     ]
@@ -1148,7 +1296,7 @@ def rebind_page_to_categories(
     updated.badge_src = pick_unique_sources(1, rng, pool)[0]
     kind = updated.format_kind
 
-    if kind in ("count_box", "match_num", "seq_5_fill2"):
+    if kind in ("count_box", "match_num", "seq_5_fill2", "prek_spot_count", "g1_tenframe_count", "prek_plus_one", "prek_minus_one", "prek_neighbor_1_5"):
         srcs = pick_unique_sources(len(updated.items), rng, pool)
         for idx, it in enumerate(updated.items):
             it["src"] = srcs[idx]
@@ -1157,11 +1305,22 @@ def rebind_page_to_categories(
         for idx, it in enumerate(updated.items):
             it["left_src"] = srcs[idx]
             it["right_src"] = srcs[idx]
-    elif kind in ("compare_sym", "pick_max", "pick_min", "add_row", "double_add"):
+    elif kind in ("compare_sym", "pick_max", "pick_min", "prek_more_less", "add_row", "double_add"):
         srcs = pick_unique_sources(len(updated.items) * 2, rng, pool)
         for idx, it in enumerate(updated.items):
             it["left_src"] = srcs[2 * idx]
             it["right_src"] = srcs[2 * idx + 1]
+    elif kind == "prek_ab_copy":
+        srcs = pick_unique_sources(len(updated.items) * 2, rng, pool)
+        for idx, it in enumerate(updated.items):
+            a, b = srcs[2 * idx], srcs[2 * idx + 1]
+            correct = a if idx % 2 == 0 else b
+            choices = [a, b] if idx % 2 == 0 else [b, a]
+            c_idx = choices.index(correct)
+            it["seq"] = [a, b, a, b]
+            it["choices"] = choices
+            it["correct_idx"] = c_idx
+            it["answer"] = f"{['A', 'B'][c_idx]} ({_clean_label(correct[0])[:8]})"
     elif kind == "pattern_abc":
         srcs = pick_unique_sources(len(updated.items) * 3, rng, pool)
         labels = ["A", "B", "C"]
@@ -1216,6 +1375,12 @@ def apply_real_patch_to_pages(
             return updated, f"แก้สำเร็จแล้ว — เปลี่ยนคำสั่งหน้า {page_num} เรียบร้อยแล้ว"
 
     if action_type == "สุ่มหน้านี้ใหม่ทั้งหมด (Regenerate Page)":
+        packet_other_sigs = {
+            _item_signature(o_it)
+            for p_i, p_obj in enumerate(updated)
+            if p_i != (page_num - 1)
+            for o_it in p_obj.items
+        }
         new_p = generate_single_page_data(
             page_num,
             target_page.topic,
@@ -1225,6 +1390,7 @@ def apply_real_patch_to_pages(
             variant_index=rng.randint(1, 500),
             single_topic_mode=(len(updated) > 1 and all(x.topic == target_page.topic for x in updated)),
             page_seen=set(),
+            global_seen=packet_other_sigs,
         )
         updated[page_num - 1] = new_p
         return updated, f"แก้สำเร็จแล้ว — สร้างโจทย์ใหม่หน้า {page_num} เรียบร้อยแล้ว"
@@ -1297,21 +1463,22 @@ def apply_real_patch_to_pages(
                 item["left_src"] = new_srcs[0]
             if "right_src" in item:
                 item["right_src"] = new_srcs[1]
-        if kind == "pattern_abc":
+        if kind in ("pattern_abc", "prek_ab_copy"):
             a, b, c_dist = new_srcs[0], new_srcs[1], new_srcs[2]
             item["seq"] = [a, b, a, b]
-            choices = [a, b, c_dist]
+            choices = [a, b] if kind == "prek_ab_copy" else [a, b, c_dist]
             rng.shuffle(choices)
             c_idx = choices.index(a)
             item["choices"] = choices
             item["correct_idx"] = c_idx
-            item["answer"] = f"{['A', 'B', 'C'][c_idx]} ({_clean_label(a[0])[:8]})"
+            labels = ["A", "B"] if kind == "prek_ab_copy" else ["A", "B", "C"]
+            item["answer"] = f"{labels[c_idx]} ({_clean_label(a[0])[:8]})"
         return updated, f"แก้สำเร็จแล้ว — เปลี่ยนรูปภาพหน้า {page_num} ข้อ {item_num} เรียบร้อยแล้ว"
 
     a_val = max(1, min(100, int(num_a or 1)))
     b_val = max(1, min(100, int(num_b or 1)))
 
-    if kind in ("count_box", "match_num"):
+    if kind in ("count_box", "match_num", "prek_spot_count", "g1_tenframe_count"):
         item["count"] = a_val
         item["answer"] = str(a_val)
         if kind == "match_num":
@@ -1327,7 +1494,7 @@ def apply_real_patch_to_pages(
         item["answer"] = _cmp_symbol(a_val, b_val)
         return updated, f"แก้สำเร็จแล้ว — แก้ข้อเปรียบเทียบหน้า {page_num} ข้อ {item_num} เป็น {a_val} กับ {b_val} ({item['answer']}) แล้ว"
 
-    if kind in ("pick_max", "pick_min"):
+    if kind in ("pick_max", "pick_min", "prek_more_less"):
         if a_val == b_val:
             b_val = a_val + 1 if a_val < 100 else a_val - 1
         item["left_n"] = a_val
@@ -1336,8 +1503,8 @@ def apply_real_patch_to_pages(
         item["answer"] = str(max(a_val, b_val) if ask_max else min(a_val, b_val))
         return updated, f"แก้สำเร็จแล้ว — แก้หน้า {page_num} ข้อ {item_num} เป็น {a_val} กับ {b_val} (คำตอบ {item['answer']}) แล้ว"
 
-    if kind in ("add_row", "sub_row", "double_add"):
-        op_s = item.get("op_sym", "-" if kind == "sub_row" else "+")
+    if kind in ("add_row", "sub_row", "double_add", "prek_plus_one", "prek_minus_one"):
+        op_s = item.get("op_sym", "-" if kind in ("sub_row", "prek_minus_one") else "+")
         if op_s == "-":
             if a_val <= b_val:
                 a_val = b_val + 1
@@ -1704,7 +1871,112 @@ def render_page_items(
     tint = colors.HexColor(page.tint_hex)
     kind = page.format_kind
 
-    if kind == "seq_5_fill2":
+    if kind == "prek_neighbor_1_5":
+        rows = max(1, len(page.items))
+        gap = 8.0
+        rh = (h - gap * (rows - 1)) / rows
+        for idx, item in enumerate(page.items):
+            ry = top_y - (idx + 1) * rh - idx * gap
+            c.saveState()
+            c.setStrokeColor(accent)
+            c.setFillColor(colors.white if idx % 2 == 0 else tint)
+            c.setLineWidth(1.4)
+            c.roundRect(x, ry, w, rh, radius=10, stroke=1, fill=1)
+            c.setFillColor(accent)
+            c.setFont("Helvetica-Bold", 12.0)
+            c.drawString(x + 12, ry + rh - 18, f"{item['idx']}.")
+            icon_sz = min(44.0, rh * 0.50)
+            draw_animal_image(c, item.get("src") or page.badge_src, x + 32, ry + (rh - icon_sz) / 2.0, icon_sz, icon_sz, max_dim=icon_sz)
+            vals3 = item.get("seq_vals", [1, 2, 3])
+            blank_pos = int(item.get("blank_idx", 1))
+            box_w, box_h = 64.0, min(44.0, rh * 0.56)
+            step_w = 96.0
+            start_x = x + (w - (3 * box_w + 2 * (step_w - box_w))) / 2.0 + 20.0
+            mid_y = ry + rh / 2.0
+            for pos in range(3):
+                sx = start_x + pos * step_w
+                if pos == blank_pos:
+                    draw_answer_box(c, sx, mid_y - box_h / 2.0, box_w, box_h, accent, "", overlay_answer=str(vals3[pos]) if is_answer_overlay else None, font_size_override=18.0)
+                else:
+                    c.setFillColor(colors.HexColor("#0F172A"))
+                    c.setFont("Helvetica-Bold", 22.0)
+                    c.drawCentredString(sx + box_w / 2.0, mid_y - 7.0, str(vals3[pos]))
+                if pos < 2:
+                    c.setFillColor(accent)
+                    c.setFont("Helvetica-Bold", 14.0)
+                    c.drawCentredString(sx + box_w + (step_w - box_w) / 2.0, mid_y - 5.0, "->")
+            c.restoreState()
+
+    elif kind in ("prek_plus_one", "prek_minus_one"):
+        rows = max(1, len(page.items))
+        gap = 8.0
+        rh = (h - gap * (rows - 1)) / rows
+        for idx, item in enumerate(page.items):
+            ry = top_y - (idx + 1) * rh - idx * gap
+            c.saveState()
+            c.setStrokeColor(accent)
+            c.setFillColor(colors.white if idx % 2 == 0 else tint)
+            c.setLineWidth(1.4)
+            c.roundRect(x, ry, w, rh, radius=10, stroke=1, fill=1)
+            c.setFillColor(accent)
+            c.setFont("Helvetica-Bold", 12.0)
+            c.drawString(x + 12, ry + rh - 18, f"{item['idx']}.")
+            ln = int(item.get("left_n", 1))
+            op_s = item.get("op_sym", "+")
+            cluster_w = w * 0.44
+            draw_animal_cluster(c, item.get("src") or page.badge_src, x + 30, ry + 8, cluster_w, max(24.0, rh - 16), ln, jitter_seed=page.layout_id + idx)
+            eq_x = x + 36 + cluster_w
+            mid_y = ry + rh / 2.0
+            c.setFillColor(colors.HexColor("#0F172A"))
+            c.setFont("Helvetica-Bold", 20.0)
+            eq_txt = f"{ln} {op_s} 1 ="
+            c.drawString(eq_x, mid_y - 6.0, eq_txt)
+            eq_w = c.stringWidth(eq_txt, "Helvetica-Bold", 20.0)
+            draw_answer_box(c, eq_x + eq_w + 12.0, mid_y - 21.0, 62.0, 42.0, accent, "", overlay_answer=str(item.get("answer", "")) if is_answer_overlay else None, font_size_override=18.0)
+            c.restoreState()
+
+    elif kind == "prek_ab_copy":
+        rows = max(1, len(page.items))
+        gap = 7.0
+        rh = (h - gap * (rows - 1)) / rows
+        for idx, item in enumerate(page.items):
+            ry = top_y - (idx + 1) * rh - idx * gap
+            c.saveState()
+            c.setStrokeColor(accent)
+            c.setFillColor(colors.white if idx % 2 == 0 else tint)
+            c.setLineWidth(1.3)
+            c.roundRect(x, ry, w, rh, radius=9, stroke=1, fill=1)
+            panel_w = w * 0.28
+            panel_x = x + w - panel_w - 8
+            c.setFillColor(tint)
+            c.roundRect(panel_x, ry + 6, panel_w, rh - 12, radius=7, stroke=1, fill=1)
+            c.setFillColor(accent)
+            c.setFont("Helvetica-Bold", 8.5)
+            c.drawCentredString(panel_x + panel_w / 2.0, ry + rh - 15, "Pick A or B:")
+            seq = item.get("seq", [])
+            seq_w = max(30.0, panel_x - 16 - (x + 10))
+            slot_w = max(18.0, (seq_w - 8 * max(1, len(seq) - 1)) / max(1, len(seq)))
+            for s_idx, src in enumerate(seq):
+                draw_animal_image(c, src, x + 10 + s_idx * (slot_w + 8), ry + 8, slot_w, max(20.0, rh - 16), max_dim=min(slot_w, rh - 16, 62.0))
+            choices = item.get("choices", [])
+            c_idx_ans = item.get("correct_idx", 0)
+            ch_w = max(20.0, (panel_w - 18) / 2.0)
+            ch_h = max(24.0, rh - 26)
+            for c_i, c_src in enumerate(choices[:2]):
+                cx = panel_x + 6 + c_i * (ch_w + 6)
+                cy = ry + 7
+                is_right = is_answer_overlay and (c_i == c_idx_ans)
+                c.setStrokeColor(colors.HexColor("#DC2626") if is_right else accent)
+                c.setFillColor(colors.HexColor("#FEF2F2") if is_right else colors.white)
+                c.setLineWidth(2.2 if is_right else 1.2)
+                c.roundRect(cx, cy, ch_w, ch_h, radius=6, stroke=1, fill=1)
+                c.setFillColor(colors.HexColor("#DC2626") if is_right else accent)
+                c.setFont("Helvetica-Bold", 9.0)
+                c.drawString(cx + 4, cy + ch_h - 11, ["A", "B"][c_i])
+                draw_animal_image(c, c_src, cx + 4, cy + 4, max(12.0, ch_w - 8), max(14.0, ch_h - 15), max_dim=min(ch_w - 8, ch_h - 15, 50.0))
+            c.restoreState()
+
+    elif kind == "seq_5_fill2":
         rows = max(1, len(page.items))
         gap = 7.0
         rh = (h - gap * max(0, rows - 1)) / rows
@@ -1721,15 +1993,7 @@ def render_page_items(
             c.drawString(x + 10, ry + rh - 15, f"{item['idx']}.")
 
             icon_sz = min(34.0, max(22.0, rh * 0.44))
-            draw_animal_image(
-                c,
-                item.get("src") or page.badge_src,
-                x + 26.0,
-                ry + (rh - icon_sz) / 2.0,
-                icon_sz,
-                icon_sz,
-                max_dim=icon_sz,
-            )
+            draw_animal_image(c, item.get("src") or page.badge_src, x + 26.0, ry + (rh - icon_sz) / 2.0, icon_sz, icon_sz, max_dim=icon_sz)
 
             seq_vals = item.get("seq_vals", [1, 2, 3, 4, 5])
             blanks = set(item.get("blank_indices", [1, 3]))
@@ -1746,17 +2010,7 @@ def render_page_items(
                 sx = start_x + pos * (box_w + slot_gap)
                 val_str = str(seq_vals[pos])
                 if pos in blanks:
-                    draw_answer_box(
-                        c,
-                        sx,
-                        mid_y - box_h / 2.0,
-                        box_w,
-                        box_h,
-                        accent,
-                        "",
-                        overlay_answer=val_str if is_answer_overlay else None,
-                        font_size_override=15.0 if box_w >= 46.0 else 12.5,
-                    )
+                    draw_answer_box(c, sx, mid_y - box_h / 2.0, box_w, box_h, accent, "", overlay_answer=val_str if is_answer_overlay else None, font_size_override=15.0 if box_w >= 46.0 else 12.5)
                 else:
                     c.setFillColor(colors.HexColor("#0F172A"))
                     f_sz = 18.0 if len(val_str) <= 2 else 14.5
@@ -1767,10 +2021,9 @@ def render_page_items(
                     c.setFillColor(colors.HexColor("#64748B"))
                     c.setFont("Helvetica-Bold", 12.0)
                     c.drawCentredString(sx + box_w + slot_gap / 2.0, mid_y - 4.0, ",")
-
             c.restoreState()
 
-    elif kind == "count_box":
+    elif kind in ("count_box", "prek_spot_count", "g1_tenframe_count"):
         rows = page.extra.get("rows", 2)
         cols = page.extra.get("cols", 3)
         box_flip = page.extra.get("box_flip", False)
@@ -1792,7 +2045,7 @@ def render_page_items(
             c.drawString(cx + 8, cy + ch - 14, f"{item['idx']}.")
 
             bw = min(68.0, cw * 0.46)
-            bh = min(26.0, max(19.0, ch * 0.16))
+            bh = min(28.0 if kind == "prek_spot_count" else 26.0, max(19.0, ch * 0.16))
             bx = cx + (cw - bw) / 2.0
             ans_reserve = bh + 12.0
             if box_flip and (idx % 2 == 1):
@@ -1807,16 +2060,7 @@ def render_page_items(
                 img_bot = cy + 5.0 + ans_reserve
 
             img_h = max(18.0, img_top - img_bot)
-            draw_animal_cluster(
-                c,
-                item["src"],
-                cx + 6,
-                img_bot,
-                cw - 12,
-                img_h,
-                item["count"],
-                jitter_seed=page.layout_id + idx,
-            )
+            draw_animal_cluster(c, item["src"], cx + 6, img_bot, cw - 12, img_h, item["count"], jitter_seed=page.layout_id + idx)
             c.restoreState()
 
     elif kind == "compare_sym":
@@ -1895,7 +2139,7 @@ def render_page_items(
                 c.circle(rx - 13, ry + rh / 2.0, 4.0, stroke=1, fill=1)
             c.restoreState()
 
-    elif kind in ("pick_max", "pick_min"):
+    elif kind in ("pick_max", "pick_min", "prek_more_less"):
         rows = max(1, len(page.items))
         gap = 6.5
         rh = (h - gap * max(0, rows - 1)) / rows
@@ -1916,16 +2160,7 @@ def render_page_items(
             ans_bh = min(26.0, max(18.0, img_h * 0.42))
             ans_bx = x + w - ans_bw - 10.0
             ans_by = img_bot + (img_h - ans_bh) / 2.0
-            draw_answer_box(
-                c,
-                ans_bx,
-                ans_by,
-                ans_bw,
-                ans_bh,
-                accent,
-                "Answer",
-                overlay_answer=item["answer"] if is_answer_overlay else None,
-            )
+            draw_answer_box(c, ans_bx, ans_by, ans_bw, ans_bh, accent, "Answer", overlay_answer=item["answer"] if is_answer_overlay else None)
 
             groups_w = max(44.0, (ans_bx - 14.0) - (x + 10.0))
             half_w = max(18.0, (groups_w - 14.0) / 2.0)
@@ -1937,9 +2172,9 @@ def render_page_items(
             c.setFillColor(accent)
             c.setFont("Helvetica-Bold", 8.5)
             prompt_txt = (
-                f"{item['idx']}. Write GREATER number ({item['left_n']} or {item['right_n']}):"
+                f"{item['idx']}. Write MORE / GREATER ({item['left_n']} or {item['right_n']}):"
                 if ask_max
-                else f"{item['idx']}. Write LESS number ({item['left_n']} or {item['right_n']}):"
+                else f"{item['idx']}. Write FEWER / LESS ({item['left_n']} or {item['right_n']}):"
             )
             c.drawString(x + 10.0, ry + 5.0, prompt_txt)
             c.restoreState()
@@ -1988,17 +2223,7 @@ def render_page_items(
 
             bx = start_x + eq_w + 10.0
             by = mid_y - box_h / 2.0
-            draw_answer_box(
-                c,
-                bx,
-                by,
-                box_w,
-                box_h,
-                accent,
-                "",
-                overlay_answer=ans_str if is_answer_overlay else None,
-                font_size_override=16.5,
-            )
+            draw_answer_box(c, bx, by, box_w, box_h, accent, "", overlay_answer=ans_str if is_answer_overlay else None, font_size_override=16.5)
             c.restoreState()
 
     elif kind == "pattern_abc":
@@ -2075,7 +2300,7 @@ def render_page_items(
             c.setFont("Helvetica-Bold", 11.0)
             c.drawString(cx + 9, cy + ch - 14, f"{item['idx']}.")
 
-            txt_font_sz = 18.0
+            txt_font_sz = 17.5
             box_w = 50.0
             box_h = min(36.0, max(26.0, ch * 0.52))
 
@@ -2090,7 +2315,7 @@ def render_page_items(
                 for t_type, t_val in tokens
             )
             if total_tok_w > avail_w:
-                txt_font_sz = 15.0
+                txt_font_sz = 14.5
                 box_w = 44.0
                 total_tok_w = sum(
                     (c.stringWidth(_sanitize_text(t_val), "Helvetica-Bold", txt_font_sz) + 5.0)
@@ -2111,17 +2336,7 @@ def render_page_items(
                     cur_x += c.stringWidth(clean_t, "Helvetica-Bold", txt_font_sz) + 6.0
                 else:
                     by = mid_y - box_h / 2.0
-                    draw_answer_box(
-                        c,
-                        cur_x,
-                        by,
-                        box_w,
-                        box_h,
-                        accent,
-                        "",
-                        overlay_answer=ans_str if is_answer_overlay else None,
-                        font_size_override=16.0,
-                    )
+                    draw_answer_box(c, cur_x, by, box_w, box_h, accent, "", overlay_answer=ans_str if is_answer_overlay else None, font_size_override=15.5)
                     cur_x += box_w + 6.0
 
             c.restoreState()
@@ -2141,7 +2356,7 @@ def render_pdf_from_pages(
     page_w, page_h = letter
     buf = io.BytesIO()
     c = canvas.Canvas(buf, pagesize=letter)
-    c.setTitle(f"US Math Worksheets - {cfg.grade_level}")
+    c.setTitle(f"Math Worksheets - {cfg.grade_level}")
 
     allowed = set(page_subset) if page_subset else None
     total_count = len(pages)
@@ -2394,27 +2609,27 @@ def build_tpt_listing_kit(cfg: WorksheetConfig, pages: list[PageData]) -> dict[s
             topic_names.append(clean_t)
     topics_bullet = "\n".join(f"• {t}" for t in topic_names[:15])
     if len(topic_names) > 15:
-        topics_bullet += f"\n• ...and {len(topic_names) - 15} more US math skills"
+        topics_bullet += f"\n• ...and {len(topic_names) - 15} more math activities"
 
     title = (
         f"{grade_tag} Math No Prep Printable Worksheets | {len(pages)} Pages {cfg.difficulty} "
-        f"(US Standards + Answer Key)"
+        f"(Answer Key Included)"
     )[:100]
 
     tags = ", ".join([
         "no prep printable",
         f"{grade_tag.lower()} math",
         f"{grade_tag.lower()} worksheets",
-        "common core math",
         "printable worksheets",
         "morning work",
         "math centers",
         "homeschool math",
         "answer key included",
+        "elementary math",
         cfg.difficulty.lower(),
     ])
 
-    description = f"""Save time with these No Prep Printable {grade_tag} US Math Worksheets ({len(pages)} worksheet pages, {cfg.difficulty} level) plus a full Answer Key overlaid directly on matching worksheet pages, formatted on standard 8.5" x 11" pages!
+    description = f"""Save time with these No Prep Printable {grade_tag} Math Worksheets ({len(pages)} worksheet pages, {cfg.difficulty} level) plus a full Answer Key overlaid directly on matching worksheet pages, formatted on standard 8.5" x 11" pages!
 
 WHAT IS INCLUDED ({len(pages)} WORKSHEET PAGES + ANSWER KEY):
 {topics_bullet}
@@ -2422,8 +2637,8 @@ WHAT IS INCLUDED ({len(pages)} WORKSHEET PAGES + ANSWER KEY):
 
 KEY FEATURES:
 • No prep printable — just print and go on 8.5" x 11" US Letter paper
-• Aligned with US elementary math topics and varied layouts
-• Selectable frames and fonts with instant 1-page preview
+• Distinct activities and layouts tailored to {grade_tag} learners
+• Selectable frames and fonts with instant preview
 • Ideal for morning work, math centers, small groups, homework, and sub plans"""
 
     return {"title": title, "tags": tags, "description": description}
