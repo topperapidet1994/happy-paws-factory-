@@ -1,4 +1,5 @@
 import inspect
+import io
 import json
 import math
 import os
@@ -8,6 +9,7 @@ import urllib.request
 from pathlib import Path
 
 import streamlit as st
+from PIL import Image, ImageDraw, ImageFont
 
 from gemini_studio_qa import (
     CoverDesignPlan,
@@ -65,6 +67,31 @@ TPT_10_FONTS: list[tuple[str, str]] = [
     ("✨ Chewy (TpT Bold Cartoon)", "Chewy"),
     ("✨ Gloria Hallelujah (TpT Classroom)", "Gloria+Hallelujah"),
 ]
+
+
+def _safe_png_bytes(raw_bytes, title: str = "Happy Paws Learning", size_px: int = 1200) -> bytes:
+    if isinstance(raw_bytes, (bytes, bytearray)) and len(raw_bytes) > 100:
+        try:
+            with Image.open(io.BytesIO(raw_bytes)) as im:
+                im.verify()
+            return bytes(raw_bytes)
+        except Exception:
+            pass
+    img = Image.new("RGB", (size_px, size_px), color=(239, 246, 255))
+    draw = ImageDraw.Draw(img)
+    m = int(size_px * 0.06)
+    draw.rounded_rectangle([m, m, size_px - m, size_px - m], radius=48, fill=(255, 255, 255), outline=(30, 58, 138), width=10)
+    try:
+        f_lg = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", size=68)
+        f_md = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", size=40)
+    except Exception:
+        f_lg = ImageFont.load_default()
+        f_md = ImageFont.load_default()
+    draw.text((m + 56, m + 70), "HAPPY PAWS LEARNING", fill=(30, 58, 138), font=f_md)
+    draw.text((m + 56, m + 135), (title or "Math Worksheets")[:42], fill=(15, 23, 42), font=f_lg)
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
 
 
 def _download_tpt_font_ttf(label: str, css_family: str) -> Path | None:
@@ -133,7 +160,11 @@ def _prepare_tpt_10_fonts_cached() -> dict[str, str]:
     return ready
 
 
-def _resolve_font_override(font_choice: str, custom_font_path: Path | None, tpt_ready_map: dict[str, str]) -> Path | None:
+def _resolve_font_override(
+    font_choice: str,
+    custom_font_path: Path | None,
+    tpt_ready_map: dict[str, str],
+) -> Path | None:
     if custom_font_path and Path(custom_font_path).exists():
         return Path(custom_font_path)
     if font_choice in tpt_ready_map and Path(tpt_ready_map[font_choice]).exists():
@@ -215,7 +246,7 @@ def _render_pdf_to_png_bytes_list(
     for idx in indices:
         if 0 <= idx < total:
             pix = doc[idx].get_pixmap(matrix=mat, alpha=False)
-            out.append((idx + 1, pix.tobytes("png")))
+            out.append((idx + 1, _safe_png_bytes(pix.tobytes("png"), title=f"Page {idx + 1}")))
     doc.close()
     return out
 
@@ -270,7 +301,7 @@ def _build_standard_artifacts(
         include_answer_key=False,
     )
     cover_first_3 = _render_pdf_to_png_bytes_list(ws_only_pdf, zoom=1.0, page_indices=[0, 1, 2])
-    cover_png = render_square_cover_png(
+    raw_cover = render_square_cover_png(
         cfg,
         pages_data,
         [b for _, b in cover_first_3],
@@ -278,13 +309,14 @@ def _build_standard_artifacts(
         size_px=1200,
         cover_plan=cover_plan,
     )
+    cover_png = _safe_png_bytes(raw_cover, title=getattr(cover_plan, "headline", "Math Worksheets"))
     preview_pngs: list[tuple[int, bytes]] = []
     if fitz:
         doc_full = fitz.open(stream=ws_only_pdf, filetype="pdf")
         for p_num in preview_page_nums:
             if 1 <= p_num <= len(doc_full):
                 pix = doc_full[p_num - 1].get_pixmap(matrix=fitz.Matrix(1.3, 1.3), alpha=False)
-                preview_pngs.append((p_num, pix.tobytes("png")))
+                preview_pngs.append((p_num, _safe_png_bytes(pix.tobytes("png"), title=f"Page {p_num}")))
         doc_full.close()
     listing_dict = {
         "title": listing_plan.title,
@@ -752,7 +784,7 @@ if st.session_state.get("std_art_cache_key") != art_cache_key:
 art = st.session_state["std_artifacts"]
 full_pdf = art["full_pdf"]
 preview_pdf = art["preview_pdf"]
-cover_png = art["cover_png"]
+cover_png = _safe_png_bytes(art.get("cover_png"), title=getattr(cover_plan, "headline", "Math Worksheets"))
 preview_pngs = art["preview_pngs"]
 listing_kit = art["listing_kit"]
 zip_bytes = art["zip_bytes"]
@@ -854,7 +886,7 @@ with tab1:
             p_cols = st.columns(2)
             for idx, (p_num, p_bytes) in enumerate(preview_pngs):
                 with p_cols[idx % 2]:
-                    st.image(p_bytes, caption=f"หน้า {p_num}", use_container_width=True)
+                    st.image(_safe_png_bytes(p_bytes, title=f"Page {p_num}"), caption=f"หน้า {p_num}", use_container_width=True)
 
 with tab2:
     # ดรอบดาวน์ฟอนต์ 10 แบบ อยู่บนหัวกรอบพรีวิวโดยตรง
@@ -891,7 +923,7 @@ with tab2:
         for col_i, (pdf_pg_num, png_b) in enumerate(rendered_batch):
             lbl = f"ใบงาน หน้า {pdf_pg_num}" if pdf_pg_num <= len(pages_data) else f"เฉลย หน้า {pdf_pg_num - len(pages_data)}"
             with view_cols[col_i % 3]:
-                st.image(png_b, caption=lbl, use_container_width=True)
+                st.image(_safe_png_bytes(png_b, title=lbl), caption=lbl, use_container_width=True)
     else:
         st.info("ดาวน์โหลดไฟล์ PDF เพื่อเปิดดูครบทุกหน้าครับ")
 
