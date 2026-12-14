@@ -340,17 +340,30 @@ def register_display_font(
 
 def _load_pil_font(size: int, bold: bool = False):
     candidates = [
+        Path("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf") if bold else Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
+        Path("/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf") if bold else Path("/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf"),
         APP_DIR / "fonts" / "KGPrimaryPenmanship.ttf",
         SDCARD_DIR / "fonts" / "KGPrimaryPenmanship.ttf",
-        Path("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf") if bold else Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
     ]
     for fp in candidates:
         if fp.exists():
             try:
-                return ImageFont.truetype(str(fp), size=size)
+                return ImageFont.truetype(str(fp), size=max(18, int(size)))
             except Exception:
                 continue
     return ImageFont.load_default()
+
+
+def _fit_font_to_width(text: str, max_width: int, start_size: int, bold: bool = True):
+    sz = start_size
+    while sz >= 28:
+        f = _load_pil_font(sz, bold=bold)
+        bbox = f.getbbox(text)
+        tw = bbox[2] - bbox[0]
+        if tw <= max_width:
+            return f
+        sz -= 4
+    return _load_pil_font(28, bold=bold)
 
 
 def scan_categorized_images(
@@ -1976,18 +1989,6 @@ def _draw_outlined_text(
     draw.text((x, y), text, font=font, fill=fill)
 
 
-def _fit_font_to_width(text: str, max_width: int, start_size: int, bold: bool = True):
-    sz = start_size
-    while sz >= 20:
-        f = _load_pil_font(sz, bold=bold)
-        bbox = f.getbbox(text)
-        tw = bbox[2] - bbox[0]
-        if tw <= max_width:
-            return f
-        sz -= 4
-    return _load_pil_font(20, bold=bold)
-
-
 def _draw_starburst_polygon(draw: ImageDraw.ImageDraw, cx: int, cy: int, outer_r: int, inner_r: int, points: int, fill, outline, width: int = 5):
     pts: list[tuple[int, int]] = []
     for k in range(points * 2):
@@ -2047,28 +2048,22 @@ def _draw_detective_mascot(draw: ImageDraw.ImageDraw, cx: int, cy: int, scale_px
     ink = (30, 35, 42)
     lens_col = (186, 235, 255)
 
-    # ลำตัวเสื้อโค้ท
     draw.rounded_rectangle([cx - int(r * 0.72), cy + int(r * 0.45), cx + int(r * 0.72), cy + int(r * 1.65)], radius=24, fill=coat, outline=ink, width=4)
     draw.polygon([(cx - 18, cy + int(r * 0.45)), (cx + 18, cy + int(r * 0.45)), (cx, cy + int(r * 1.15))], fill=cream, outline=ink)
 
-    # หูตกสองข้าง
     draw.ellipse([cx - int(r * 1.15), cy - int(r * 0.35), cx - int(r * 0.55), cy + int(r * 0.55)], fill=fur_dark, outline=ink, width=4)
     draw.ellipse([cx + int(r * 0.55), cy - int(r * 0.35), cx + int(r * 1.15), cy + int(r * 0.55)], fill=fur_dark, outline=ink, width=4)
 
-    # หัวลูกหมา
     draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=fur, outline=ink, width=4)
     draw.ellipse([cx - int(r * 0.42), cy - int(r * 0.1), cx + int(r * 0.42), cy + int(r * 0.65)], fill=cream, outline=ink, width=3)
 
-    # ตาและจมูก
     draw.ellipse([cx - int(r * 0.45), cy - int(r * 0.35), cx - int(r * 0.15), cy - int(r * 0.05)], fill=ink)
     draw.ellipse([cx + int(r * 0.15), cy - int(r * 0.35), cx + int(r * 0.45), cy - int(r * 0.05)], fill=ink)
     draw.ellipse([cx - 10, cy + 4, cx + 10, cy + 20], fill=ink)
 
-    # หมวกนักสืบ
     draw.pieslice([cx - int(r * 0.95), cy - int(r * 1.45), cx + int(r * 0.95), cy - int(r * 0.35)], start=180, end=360, fill=coat, outline=ink, width=4)
     draw.ellipse([cx - int(r * 1.12), cy - int(r * 0.98), cx + int(r * 1.12), cy - int(r * 0.72)], fill=coat, outline=ink, width=3)
 
-    # แว่นขยาย
     mx, my, mr = cx - int(r * 0.85), cy + int(r * 0.85), int(r * 0.45)
     draw.line([(mx + int(mr * 0.7), my + int(mr * 0.7)), (mx + int(mr * 1.55), my + int(mr * 1.55))], fill=ink, width=9)
     draw.ellipse([mx - mr, my - mr, mx + mr, my + mr], fill=lens_col, outline=ink, width=5)
@@ -2085,7 +2080,6 @@ def render_square_cover_png(
     """สร้างหน้าปก 1:1 ตามสไตล์ภาพตัวอย่าง: หัวข้อใหญ่ขอบขาวมีมิติ, ดาว NO PREP, การ์ดใบงานซ้อนกัน, ป้ายจำนวนหน้า และตัวละครนักสืบ"""
     bg_top = getattr(cover_plan, "bg_top_rgb", None) or (228, 247, 255)
     bg_bot = getattr(cover_plan, "bg_bot_rgb", None) or (208, 239, 255)
-    accent_rgb = getattr(cover_plan, "accent_rgb", None) or (14, 138, 134)
 
     cover = Image.new("RGB", (size_px, size_px), bg_top)
     draw = ImageDraw.Draw(cover)
@@ -2095,14 +2089,12 @@ def render_square_cover_png(
         col = tuple(max(0, min(255, int(bg_top[i] * (1 - t) + bg_bot[i] * t))) for i in range(3))
         draw.line([(0, y), (size_px, y)], fill=col)
 
-    # จุดตกแต่งพื้นหลังรอบปก
     dot_col = (180, 224, 246)
     for dx, dy, dr in [(95, 310, 8), (1105, 290, 9), (1125, 650, 7), (75, 760, 8), (620, 1130, 7)]:
         draw.ellipse([dx - dr, dy - dr, dx + dr, dy + dr], fill=dot_col)
 
-    # หัวข้อใหญ่ด้านบนแนวเดียวกับภาพที่ส่งมา
     grade_short = GRADE_LEVELS.get(cfg.grade_level, {}).get("grade_tag", cfg.grade_level)
-    raw_head = (getattr(cover_plan, "headline", "") or f"{grade_short.upper()} MATH").strip()
+    raw_head = (getattr(cover_plan, "headline", "") or f"{grade_short.upper()} MATH").strip().upper()
     parts = [p.strip() for p in raw_head.split() if p.strip()]
     if len(parts) >= 3:
         top_left_txt = " ".join(parts[:-1])
@@ -2112,23 +2104,23 @@ def render_square_cover_png(
     else:
         top_left_txt, top_right_txt = raw_head, "PACK"
 
-    font_big_title = _fit_font_to_width(top_left_txt, max_width=640, start_size=92, bold=True)
-    font_right_title = _fit_font_to_width(top_right_txt, max_width=420, start_size=96, bold=True)
-    _draw_outlined_text(draw, (42, 24), top_left_txt, font_big_title, (46, 158, 110), (255, 255, 255), width=6)
-    _draw_outlined_text(draw, (735, 34), top_right_txt, font_right_title, (56, 166, 116), (255, 255, 255), width=6)
+    font_big_title = _fit_font_to_width(top_left_txt, max_width=680, start_size=118, bold=True)
+    font_right_title = _fit_font_to_width(top_right_txt, max_width=430, start_size=118, bold=True)
+    draw.text((47, 30), top_left_txt, font=font_big_title, fill=(20, 83, 45))
+    draw.text((740, 40), top_right_txt, font=font_right_title, fill=(20, 83, 45))
+    _draw_outlined_text(draw, (42, 24), top_left_txt, font_big_title, (22, 163, 74), (255, 255, 255), width=8)
+    _draw_outlined_text(draw, (735, 34), top_right_txt, font_right_title, (22, 163, 74), (255, 255, 255), width=8)
 
-    # ดาวแฉก NO PREP มุมขวาบน
     _draw_starburst_polygon(draw, cx=1050, cy=215, outer_r=118, inner_r=86, points=14, fill=(138, 226, 232), outline=(45, 130, 148), width=4)
     badge_txt = (getattr(cover_plan, "badge_text", "") or "NO PREP").strip()
     b_words = badge_txt.split()
-    f_badge_1 = _fit_font_to_width(b_words[0] if b_words else "NO", max_width=135, start_size=34, bold=True)
-    f_badge_2 = _fit_font_to_width(" ".join(b_words[1:]) if len(b_words) > 1 else "PREP", max_width=135, start_size=34, bold=True)
+    f_badge_1 = _fit_font_to_width(b_words[0] if b_words else "NO", max_width=135, start_size=40, bold=True)
+    f_badge_2 = _fit_font_to_width(" ".join(b_words[1:]) if len(b_words) > 1 else "PREP", max_width=135, start_size=40, bold=True)
     w1 = f_badge_1.getbbox(b_words[0] if b_words else "NO")[2]
     w2 = f_badge_2.getbbox(" ".join(b_words[1:]) if len(b_words) > 1 else "PREP")[2]
     draw.text((1050 - w1 // 2, 174), b_words[0] if b_words else "NO", fill=(22, 78, 99), font=f_badge_1)
     draw.text((1050 - w2 // 2, 214), " ".join(b_words[1:]) if len(b_words) > 1 else "PREP", fill=(22, 78, 99), font=f_badge_2)
 
-    # การ์ดพรีวิวใบงานซ้อนกันหลายใบเหมือนภาพตัวอย่าง
     ws_only_count = len(pages)
     avail_ws_pngs = worksheet_png_pages[:ws_only_count] if ws_only_count > 0 else worksheet_png_pages
     card_specs = [
@@ -2151,30 +2143,27 @@ def render_square_cover_png(
             except Exception:
                 pass
 
-    # ดาวจำนวนหน้าใบงาน (เช่น 30 PRINTABLE PAGES)
     _draw_starburst_polygon(draw, cx=845, cy=935, outer_r=112, inner_r=82, points=14, fill=(134, 239, 172), outline=(22, 163, 74), width=4)
     pg_num_str = str(len(pages))
-    f_pg_big = _fit_font_to_width(pg_num_str, max_width=130, start_size=46, bold=True)
-    f_pg_sub = _load_pil_font(18, bold=True)
+    f_pg_big = _fit_font_to_width(pg_num_str, max_width=130, start_size=52, bold=True)
+    f_pg_sub = _load_pil_font(20, bold=True)
     wn = f_pg_big.getbbox(pg_num_str)[2]
     draw.text((845 - wn // 2, 886), pg_num_str, fill=(21, 128, 61), font=f_pg_big)
-    draw.text((845 - 48, 938), "PRINTABLE", fill=(21, 128, 61), font=f_pg_sub)
-    draw.text((845 - 26, 958), "PAGES", fill=(21, 128, 61), font=f_pg_sub)
+    draw.text((845 - 50, 938), "PRINTABLE", fill=(21, 128, 61), font=f_pg_sub)
+    draw.text((845 - 28, 958), "PAGES", fill=(21, 128, 61), font=f_pg_sub)
 
-    # ตัวละครนักสืบมุมขวาล่าง
     _draw_detective_mascot(draw, cx=1055, cy=945, scale_px=235)
 
-    # ป้ายแบรนด์ Happy Paws Learning ด้านล่างซ้าย-กลาง
     brand_box = [42, 1085, 825, 1168]
     draw.rounded_rectangle(brand_box, radius=24, fill=(254, 249, 195), outline=(202, 138, 4), width=5)
-    f_brand = _fit_font_to_width("Happy paws learning", max_width=730, start_size=54, bold=True)
-    _draw_outlined_text(draw, (68, 1094), "Happy paws learning", f_brand, (56, 166, 116), (255, 255, 255), width=3)
+    f_brand = _fit_font_to_width("Happy paws learning", max_width=730, start_size=70, bold=True)
+    draw.text((72, 1098), "Happy paws learning", font=f_brand, fill=(20, 83, 45))
+    _draw_outlined_text(draw, (68, 1094), "Happy paws learning", f_brand, (22, 163, 74), (255, 255, 255), width=5)
 
-    # ป้ายชื่อร้านย่อยมุมขวาล่าง
     mini_tag = [845, 1106, 1162, 1158]
     draw.rounded_rectangle(mini_tag, radius=14, fill=(254, 240, 138), outline=(180, 83, 9), width=3)
-    f_mini = _load_pil_font(17, bold=True)
-    draw.text((862, 1122), "HAPPY PAWS LEARNING", fill=(120, 53, 15), font=f_mini)
+    f_mini = _load_pil_font(18, bold=True)
+    draw.text((860, 1121), "HAPPY PAWS LEARNING", fill=(120, 53, 15), font=f_mini)
 
     _ = _collect_real_worksheet_images(pages, categories_map, cfg)
     out_buf = io.BytesIO()
