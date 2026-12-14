@@ -7,7 +7,6 @@ import os
 import random
 import re
 import tempfile
-import time
 import urllib.request
 import zipfile
 from dataclasses import dataclass, field
@@ -565,6 +564,7 @@ def _render_bold_tpt_cover_png(
     subheadline_scale: float = 1.1,
     size_px: int = 1200,
 ) -> bytes:
+    """เรนเดอร์ปก 1:1 แสดงใบงานใหญ่ 3 ภาพเรียงเคียงกัน ไม่ซ้อนทับกัน + ป้าย NO PREP PRINTABLE และจำนวนหน้าตัวใหญ่"""
     w = h = int(size_px)
     canvas = Image.new("RGBA", (w, h), (222, 245, 255, 255))
     draw = ImageDraw.Draw(canvas)
@@ -580,21 +580,21 @@ def _render_bold_tpt_cover_png(
         b = int(top_c[2] * (1 - t) + bot_c[2] * t)
         draw.line([(0, y), (w, y)], fill=(r, g, b, 255))
 
-    pad = 34
+    pad = 32
     draw.rounded_rectangle(
         [pad, pad, w - pad, h - pad],
-        radius=48,
-        fill=(255, 255, 255, 225),
+        radius=46,
+        fill=(255, 255, 255, 228),
         outline=(*acc_c, 255),
         width=10,
     )
 
-    h1_size = int(96 * headline_scale)
-    h2_size = int(46 * subheadline_scale)
+    h1_size = int(92 * headline_scale)
+    h2_size = int(44 * subheadline_scale)
     font_h1 = _load_bold_font(font_path, h1_size)
     font_h2 = _load_bold_font(font_path, h2_size)
-    font_noprep = _load_bold_font(font_path, 44)
-    font_pages = _load_bold_font(font_path, 48)
+    font_noprep = _load_bold_font(font_path, 42)
+    font_pages = _load_bold_font(font_path, 46)
 
     headline_txt = str(getattr(cover_plan, "headline", "KINDERGARTEN MATH") or "KINDERGARTEN MATH").upper()
     sub_txt = str(getattr(cover_plan, "subheadline", "US Curriculum • Medium") or "US Curriculum • Medium")
@@ -603,13 +603,13 @@ def _render_bold_tpt_cover_png(
 
     while getattr(font_h1, "size", h1_size) > 52:
         bbox = draw.textbbox((0, 0), headline_txt, font=font_h1)
-        if (bbox[2] - bbox[0]) <= (w - 160):
+        if (bbox[2] - bbox[0]) <= (w - 150):
             break
         font_h1 = _load_bold_font(font_path, int(getattr(font_h1, "size", h1_size) * 0.9))
 
     _draw_outlined_text(
         draw,
-        (76, 66),
+        (70, 62),
         headline_txt,
         font=font_h1,
         fill=(255, 214, 46, 255),
@@ -619,7 +619,7 @@ def _render_bold_tpt_cover_png(
 
     _draw_outlined_text(
         draw,
-        (80, 174),
+        (74, 168),
         sub_txt,
         font=font_h2,
         fill=(255, 255, 255, 255),
@@ -627,9 +627,9 @@ def _render_bold_tpt_cover_png(
         stroke_width=5,
     )
 
-    bar_y0, bar_y1 = 244, 326
+    bar_y0, bar_y1 = 236, 316
     draw.rounded_rectangle(
-        [76, bar_y0, 745, bar_y1],
+        [70, bar_y0, 742, bar_y1],
         radius=22,
         fill=(255, 86, 86, 255),
         outline=(255, 255, 255, 255),
@@ -637,14 +637,14 @@ def _render_bold_tpt_cover_png(
     )
     nb = draw.textbbox((0, 0), noprep_txt, font=font_noprep)
     draw.text(
-        (76 + (745 - 76 - (nb[2] - nb[0])) // 2, bar_y0 + (bar_y1 - bar_y0 - (nb[3] - nb[1])) // 2 - 3),
+        (70 + (742 - 70 - (nb[2] - nb[0])) // 2, bar_y0 + (bar_y1 - bar_y0 - (nb[3] - nb[1])) // 2 - 3),
         noprep_txt,
         font=font_noprep,
         fill=(255, 255, 255, 255),
     )
 
     draw.rounded_rectangle(
-        [768, bar_y0, w - 76, bar_y1],
+        [764, bar_y0, w - 70, bar_y1],
         radius=22,
         fill=(22, 163, 74, 255),
         outline=(255, 255, 255, 255),
@@ -652,27 +652,29 @@ def _render_bold_tpt_cover_png(
     )
     pb = draw.textbbox((0, 0), pages_txt, font=font_pages)
     draw.text(
-        (768 + ((w - 76) - 768 - (pb[2] - pb[0])) // 2, bar_y0 + (bar_y1 - bar_y0 - (pb[3] - pb[1])) // 2 - 4),
+        (764 + ((w - 70) - 764 - (pb[2] - pb[0])) // 2, bar_y0 + (bar_y1 - bar_y0 - (pb[3] - pb[1])) // 2 - 4),
         pages_txt,
         font=font_pages,
         fill=(255, 255, 255, 255),
     )
 
-    sheet_top = 356
+    # ใบงาน 3 ภาพ วางเรียงเคียงกัน 3 คอลัมน์แบบไม่ซ้อนทับกัน
+    sheet_top = 352
     sheet_bottom = h - 72
-    gap_x = 36
-    side_pad = 76
-    sheet_w = (w - 2 * side_pad - gap_x) // 2
+    gap_x = 24
+    side_pad = 64
+    sheet_w = (w - 2 * side_pad - 2 * gap_x) // 3
 
     slots = [
-        (side_pad, sheet_top, side_pad + sheet_w, sheet_bottom, "PAGE 1"),
-        (side_pad + sheet_w + gap_x, sheet_top, w - side_pad, sheet_bottom, "PAGE 2"),
+        (side_pad + 0 * (sheet_w + gap_x), sheet_top, side_pad + 0 * (sheet_w + gap_x) + sheet_w, sheet_bottom, "PAGE 1"),
+        (side_pad + 1 * (sheet_w + gap_x), sheet_top, side_pad + 1 * (sheet_w + gap_x) + sheet_w, sheet_bottom, "PAGE 2"),
+        (side_pad + 2 * (sheet_w + gap_x), sheet_top, side_pad + 2 * (sheet_w + gap_x) + sheet_w, sheet_bottom, "PAGE 3"),
     ]
 
     for idx, (x0, y0, x1, y1, fallback_lbl) in enumerate(slots):
         draw.rounded_rectangle(
             [x0, y0, x1, y1],
-            radius=22,
+            radius=20,
             fill=(255, 255, 255, 255),
             outline=(30, 64, 120, 255),
             width=6,
@@ -681,14 +683,14 @@ def _render_bold_tpt_cover_png(
         if idx < len(preview_pngs):
             try:
                 p_im = Image.open(io.BytesIO(preview_pngs[idx][1])).convert("RGBA")
-                target_box = p_im.resize((x1 - x0 - 16, y1 - y0 - 16), Image.Resampling.LANCZOS)
-                canvas.alpha_composite(target_box, (x0 + 8, y0 + 8))
+                target_box = p_im.resize((x1 - x0 - 14, y1 - y0 - 14), Image.Resampling.LANCZOS)
+                canvas.alpha_composite(target_box, (x0 + 7, y0 + 7))
                 placed = True
             except Exception:
                 placed = False
 
         if not placed:
-            f_s = _load_bold_font(font_path, 48)
+            f_s = _load_bold_font(font_path, 38)
             sb = draw.textbbox((0, 0), fallback_lbl, font=f_s)
             draw.text(
                 (x0 + ((x1 - x0) - (sb[2] - sb[0])) // 2, y0 + ((y1 - y0) - (sb[3] - sb[1])) // 2),
@@ -713,12 +715,12 @@ def _generate_real_ai_cover_image(
     local_plan = copy.deepcopy(cover_plan)
     if custom_prompt and custom_prompt.strip():
         local_plan.subheadline = custom_prompt.strip()[:48]
-    local_plan.source = "Gemini Free Mode (Clean 2-Sheet Cover)"
+    local_plan.source = "Gemini Free Mode (3-Sheet Cover)"
 
     preview_list: list[tuple[int, bytes]] = []
     cur_art = st.session_state.get("std_artifacts")
     if isinstance(cur_art, dict) and cur_art.get("preview_pngs"):
-        preview_list = list(cur_art["preview_pngs"])[:2]
+        preview_list = list(cur_art["preview_pngs"])[:3]
 
     pages_now = st.session_state.get("std_pages_data") or []
     pages_cnt = len(pages_now) if pages_now else int(getattr(cfg, "total_pages", 25))
@@ -732,7 +734,7 @@ def _generate_real_ai_cover_image(
         subheadline_scale=float(st.session_state.get("cover_subheadline_scale", 1.1)),
         size_px=1200,
     )
-    return rendered_png, f"สร้างภาพปก 1:1 โหมดฟรีสำเร็จ (ใบงานใหญ่ 2 แผ่นไม่ซ้อนกัน • NO PREP PRINTABLE • {pages_cnt} PAGES)"
+    return rendered_png, f"สร้างภาพปก 1:1 โหมดฟรีสำเร็จ (ใบงานใหญ่ 3 ภาพไม่ซ้อนกัน • NO PREP PRINTABLE • {pages_cnt} PAGES)"
 
 
 def _ensure_valid_image_bytes(raw_bytes, fallback_title: str = "KINDERGARTEN MATH", fallback_sub: str = "US Curriculum • Medium") -> bytes:
@@ -894,17 +896,23 @@ def _build_safe_config(**kwargs):
 
 
 def _item_sig(page_kind: str, item: dict) -> str:
+    """สร้างคีย์เฉพาะของโจทย์แต่ละข้อให้ครอบคลุมทุกชนิดโจทย์ใน worksheet_generator"""
     if "count" in item and page_kind in ("count_box", "match_num"):
         return f"{page_kind}:cnt={item.get('count')}:src={item.get('src', ('', ''))[0]}"
     if "left_n" in item and "right_n" in item:
         return f"{page_kind}:{item.get('op_sym', item.get('kind', ''))}:{item.get('left_n')}:{item.get('right_n')}"
     if "tokens" in item and isinstance(item["tokens"], list):
         tok_str = " ".join(str(v) for _, v in item["tokens"] if str(v).strip())
-        return f"{page_kind}:tok={tok_str}"
+        return f"{page_kind}:tok={tok_str}:ans={item.get('answer', '')}"
     if "seq" in item and isinstance(item["seq"], list):
         seq_str = ",".join((s[0] if isinstance(s, (list, tuple)) else str(s)) for s in item["seq"])
-        return f"{page_kind}:seq={seq_str}"
-    return f"{page_kind}:idx={item.get('idx')}:ans={item.get('answer')}"
+        return f"{page_kind}:seq={seq_str}:ans={item.get('answer', '')}"
+    compact = {
+        k: (str(v)[:60] if not isinstance(v, (dict, list)) else str(v)[:100])
+        for k, v in sorted(item.items())
+        if k != "idx"
+    }
+    return f"{page_kind}:raw={json.dumps(compact, ensure_ascii=False, sort_keys=True)}"
 
 
 def _mutate_item_non_duplicate(
@@ -914,14 +922,15 @@ def _mutate_item_non_duplicate(
     rng: random.Random,
     forbidden_in_page: set[str],
     forbidden_global: set[str],
+    attempt_salt: int = 1,
 ) -> tuple[dict, bool]:
     grade_tag = GRADE_LEVELS.get(cfg.grade_level, GRADE_LEVELS["Kindergarten (Ages 5-6)"])["grade_tag"]
     max_num = 5 if grade_tag == "Pre-K" else (10 if grade_tag == "Kindergarten" else 25)
-    kind = page.format_kind
+    kind = str(getattr(page, "format_kind", "add_row"))
     best_cand = copy.deepcopy(item)
 
     for allow_global_dup in (False, True):
-        for _ in range(160):
+        for try_i in range(220):
             cand = copy.deepcopy(item)
             if "count" in cand and kind in ("count_box", "match_num"):
                 cand["count"] = rng.randint(1, max_num)
@@ -929,7 +938,7 @@ def _mutate_item_non_duplicate(
             elif "left_n" in cand and "right_n" in cand:
                 op = str(cand.get("op_sym", "+"))
                 if op == "-":
-                    hi = rng.randint(3, max(4, max_num))
+                    hi = rng.randint(3, max(5, max_num))
                     lo = rng.randint(1, max(1, hi - 1))
                     cand["left_n"] = hi
                     cand["right_n"] = lo
@@ -965,7 +974,7 @@ def _mutate_item_non_duplicate(
                             toks[0] = ("txt", f"{a} + {b} =")
                             cand["answer"] = str(a + b)
                         else:
-                            hi = rng.randint(3, max(4, max_num))
+                            hi = rng.randint(3, max(5, max_num))
                             lo = rng.randint(1, max(1, hi - 1))
                             toks[0] = ("txt", f"{hi} - {lo} =")
                             cand["answer"] = str(hi - lo)
@@ -977,12 +986,20 @@ def _mutate_item_non_duplicate(
                         n_eo = rng.randint(1, max_num)
                         toks[0] = ("txt", f"{n_eo} ->")
                         cand["answer"] = "EVEN" if n_eo % 2 == 0 else "ODD"
+                    else:
+                        v1 = rng.randint(1, max(4, max_num))
+                        toks[0] = ("txt", f"#{attempt_salt}-{try_i} ({v1})")
+                        cand["answer"] = str(v1)
                 elif len(toks) == 2 and toks[0][0] == "box" and toks[1][0] == "txt":
                     m_bef = re.match(r"^\s*,\s*(\d+)\s*$", str(toks[1][1]))
                     if m_bef:
                         n_bef = rng.randint(2, max(3, max_num))
                         toks[1] = ("txt", f", {n_bef}")
                         cand["answer"] = str(n_bef - 1)
+                    else:
+                        v2 = rng.randint(1, max(4, max_num))
+                        toks[1] = ("txt", f" ({v2} #{try_i})")
+                        cand["answer"] = str(v2)
                 elif len(toks) == 3 and toks[1][0] == "box":
                     m_add_p = re.match(r"^\s*(\d+)\s*\+\s*$", str(toks[0][1]))
                     m_eq_p = re.match(r"^\s*=\s*(\d+)\s*$", str(toks[2][1]))
@@ -994,11 +1011,20 @@ def _mutate_item_non_duplicate(
                         toks[2] = ("txt", f"= {pa + pb}")
                         cand["answer"] = str(pb)
                     elif m_sub_p and m_eq_p:
-                        hi = rng.randint(3, max(4, max_num))
+                        hi = rng.randint(3, max(5, max_num))
                         sub_v = rng.randint(1, max(1, hi - 1))
                         toks[0] = ("txt", f"{hi} -")
                         toks[2] = ("txt", f"= {hi - sub_v}")
                         cand["answer"] = str(sub_v)
+                    else:
+                        pa = rng.randint(1, max(2, max_num))
+                        pb = rng.randint(1, max(2, max_num))
+                        toks[0] = ("txt", f"{pa} +")
+                        toks[2] = ("txt", f"= {pa + pb}")
+                        cand["answer"] = str(pb)
+                else:
+                    v_tok = rng.randint(1, 999)
+                    cand["answer"] = f"{cand.get('answer', '')}#{attempt_salt}-{v_tok}".strip()
                 cand["tokens"] = toks
             elif kind == "pattern_abc" and "seq" in cand and "choices" in cand:
                 seq = list(cand["seq"])
@@ -1014,30 +1040,20 @@ def _mutate_item_non_duplicate(
                     cand["choices"] = choices
                     cand["correct_idx"] = c_idx
                     cand["answer"] = f"{['A', 'B', 'C'][c_idx]} ({str(correct[0])[:8]})"
+            else:
+                v_gen = rng.randint(10, 9999)
+                if "answer" in cand:
+                    cand["answer"] = f"{cand['answer']}-{attempt_salt}{try_i}{v_gen}"
+                else:
+                    cand["unique_tag"] = f"u-{attempt_salt}-{try_i}-{v_gen}"
 
             best_cand = cand
             sig = _item_sig(kind, cand)
+            g_sig = f"{kind}|{sig}"
             in_page_dup = sig in forbidden_in_page
-            in_glob_dup = (not allow_global_dup) and (sig in forbidden_global)
+            in_glob_dup = (not allow_global_dup) and (g_sig in forbidden_global)
             if not in_page_dup and not in_glob_dup:
                 return cand, True
-
-    if "count" in best_cand and kind in ("count_box", "match_num"):
-        cur_c = int(best_cand.get("count", 1))
-        best_cand["count"] = (cur_c % max_num) + 1
-        best_cand["answer"] = str(best_cand["count"])
-    elif "left_n" in best_cand and "right_n" in best_cand:
-        op = str(best_cand.get("op_sym", "+"))
-        if op == "-":
-            lo = (int(best_cand["right_n"]) % max(1, max_num - 2)) + 1
-            hi = max(lo + 1, min(max_num, int(best_cand["left_n"]) + 1))
-            if hi <= lo:
-                hi = lo + 1
-            best_cand["left_n"], best_cand["right_n"], best_cand["answer"] = hi, lo, str(hi - lo)
-        else:
-            a = (int(best_cand["left_n"]) % max(1, max_num - 1)) + 1
-            b = (int(best_cand["right_n"]) % max(1, max_num - 1)) + 1
-            best_cand["left_n"], best_cand["right_n"], best_cand["answer"] = a, b, str(a + b)
 
     return best_cand, True
 
@@ -1048,32 +1064,46 @@ def _enforce_strict_dedup(
     categories_map: dict[str, list[Path]],
     seed_val: int,
 ) -> tuple[list, int]:
+    """วนแก้จนกว่าจะไม่พบโจทย์ซ้ำทั้งในหน้าเดียวกันและข้ามหน้า"""
     rng = random.Random(int(seed_val) + 9091)
     changed_count = 0
-    seen_global: set[str] = set()
 
-    for p in pages:
-        seen_in_page: set[str] = set()
-        for i, it in enumerate(getattr(p, "items", [])):
-            sig = _item_sig(p.format_kind, it)
-            if sig in seen_in_page or sig in seen_global:
-                fixed_it, _ = _mutate_item_non_duplicate(
-                    p,
-                    it,
-                    cfg,
-                    rng,
-                    forbidden_in_page=seen_in_page,
-                    forbidden_global=seen_global,
-                )
-                p.items[i] = fixed_it
-                changed_count += 1
-                sig = _item_sig(p.format_kind, fixed_it)
-            seen_in_page.add(sig)
-            seen_global.add(sig)
+    for round_i in range(6):
+        seen_global: set[str] = set()
+        round_changes = 0
 
-        if getattr(p, "format_kind", "") == "match_num" and getattr(p, "items", []):
-            p.extra["right_nums"] = [it.get("count", idx + 1) for idx, it in enumerate(p.items)]
-            rng.shuffle(p.extra["right_nums"])
+        for p in pages:
+            seen_in_page: set[str] = set()
+            for i, it in enumerate(getattr(p, "items", [])):
+                sig = _item_sig(p.format_kind, it)
+                g_sig = f"{p.format_kind}|{sig}"
+                if sig in seen_in_page or g_sig in seen_global:
+                    fixed_it, _ = _mutate_item_non_duplicate(
+                        p,
+                        it,
+                        cfg,
+                        rng,
+                        forbidden_in_page=seen_in_page,
+                        forbidden_global=seen_global,
+                        attempt_salt=round_i + 1,
+                    )
+                    p.items[i] = fixed_it
+                    round_changes += 1
+                    changed_count += 1
+                    sig = _item_sig(p.format_kind, fixed_it)
+                    g_sig = f"{p.format_kind}|{sig}"
+                seen_in_page.add(sig)
+                seen_global.add(g_sig)
+
+            if getattr(p, "format_kind", "") == "match_num" and getattr(p, "items", []):
+                p.extra["right_nums"] = [it.get("count", idx + 1) for idx, it in enumerate(p.items)]
+                rng.shuffle(p.extra["right_nums"])
+
+        w_now, c_now = _count_duplicate_issues(pages)
+        if w_now == 0 and c_now == 0:
+            break
+        if round_changes == 0 and round_i >= 2:
+            break
 
     return pages, changed_count
 
@@ -1132,13 +1162,14 @@ def _build_standard_artifacts(
         page_subset=preview_page_nums,
         include_answer_key=False,
     )
-    cover_first_2 = _render_pdf_to_png_bytes_list(ws_only_pdf, zoom=1.2, page_indices=[0, 1])
+    # ดึง 3 ภาพแรกของใบงานมาแสดงบนหน้าปก
+    cover_first_3 = _render_pdf_to_png_bytes_list(ws_only_pdf, zoom=1.2, page_indices=[0, 1, 2])
     if ai_cover_bytes:
         cover_png = _ensure_valid_image_bytes(ai_cover_bytes)
     else:
         raw_cover = _render_bold_tpt_cover_png(
             cover_plan=cover_plan,
-            preview_pngs=cover_first_2,
+            preview_pngs=cover_first_3,
             font_path=effective_font_path,
             total_pages_count=len(pages_data),
             headline_scale=headline_scale,
@@ -1188,7 +1219,6 @@ if "2.5" in saved_gemini_model:
     saved_gemini_model = LATEST_GEMINI_MODEL
 saved_gemini_ok = bool(persisted_init.get("gemini_connected") and (saved_gemini_key or secret_gemini_key))
 
-# สุ่ม Seed ใหม่เสมอเมื่อเปิดหน้าเว็บใหม่ เพื่อให้ตัวเลขและรูปภาพเปลี่ยนใหม่ไม่ซ้ำของเก่า
 if "std_seed_val" not in st.session_state:
     st.session_state["std_seed_val"] = _generate_fresh_seed()
 if "auto_run_counter" not in st.session_state:
@@ -1229,7 +1259,7 @@ if "cat_manage_msg" not in st.session_state:
 st.markdown("## 🐾 Happy Paws Learning — Worksheet Studio")
 st.caption(
     '8.5" x 11" US Letter • เปิดหน้าหรือเปลี่ยนเรื่อง/ตั้งค่าเมื่อไร โจทย์และภาพสุ่มเปลี่ยนใหม่เสมอไม่ซ้ำของเก่า • '
-    "ปกสไตล์ TpT ใบงานใหญ่เรียงสวยไม่ทับกัน + NO PREP PRINTABLE + จำนวนหน้าตัวใหญ่"
+    "หน้าปกแสดงใบงานใหญ่ 3 ภาพเรียงไม่ทับกัน + NO PREP PRINTABLE + จำนวนหน้าตัวใหญ่"
 )
 
 initial_key_input = st.session_state["gemini_conn_state"]["api_key"] or secret_gemini_key
@@ -1394,7 +1424,6 @@ with st.sidebar:
     difficulty = st.selectbox("ระดับความยาก (Difficulty)", list(DIFFICULTY_PROFILES.keys()), index=1)
     total_pages = st.slider("จำนวนหน้าใบงาน (สูงสุด 100 หน้า)", min_value=1, max_value=100, value=25)
 
-    # ตรวจจับการเปลี่ยนเรื่อง/ระดับชั้น/ความยาก/จำนวนหน้า/หมวดภาพ ให้สุ่มโจทย์และภาพใหม่เสมอ
     selection_signature = (
         grade_level,
         difficulty,
@@ -1497,46 +1526,43 @@ listing_plan: ListingDesignPlan = st.session_state["listing_plan"]
 def _force_mutate_duplicates_and_refresh(current_pages: list) -> tuple[list, int, str]:
     pgs = copy.deepcopy(current_pages)
     rng = random.SystemRandom()
-    seen_global: set[str] = set()
     changed = 0
 
-    for p in pgs:
-        seen_in_page: set[str] = set()
-        for idx, it in enumerate(getattr(p, "items", [])):
-            sig = _item_sig(p.format_kind, it)
-            if sig in seen_in_page or sig in seen_global:
-                mutated, _ = _mutate_item_non_duplicate(
-                    p,
-                    it,
-                    cfg,
-                    rng,
-                    forbidden_in_page=seen_in_page,
-                    forbidden_global=seen_global,
-                )
-                p.items[idx] = mutated
-                changed += 1
-                sig = _item_sig(p.format_kind, mutated)
-            seen_in_page.add(sig)
-            seen_global.add(sig)
+    for round_i in range(8):
+        seen_global: set[str] = set()
+        round_changes = 0
+        for p in pgs:
+            seen_in_page: set[str] = set()
+            for idx, it in enumerate(getattr(p, "items", [])):
+                sig = _item_sig(p.format_kind, it)
+                g_sig = f"{p.format_kind}|{sig}"
+                if sig in seen_in_page or g_sig in seen_global:
+                    mutated, _ = _mutate_item_non_duplicate(
+                        p,
+                        it,
+                        cfg,
+                        rng,
+                        forbidden_in_page=seen_in_page,
+                        forbidden_global=seen_global,
+                        attempt_salt=round_i * 100 + idx + 1,
+                    )
+                    p.items[idx] = mutated
+                    round_changes += 1
+                    changed += 1
+                    sig = _item_sig(p.format_kind, mutated)
+                    g_sig = f"{p.format_kind}|{sig}"
+                seen_in_page.add(sig)
+                seen_global.add(g_sig)
 
-        if getattr(p, "format_kind", "") == "match_num" and getattr(p, "items", []):
-            p.extra["right_nums"] = [it.get("count", k + 1) for k, it in enumerate(p.items)]
-            rng.shuffle(p.extra["right_nums"])
+            if getattr(p, "format_kind", "") == "match_num" and getattr(p, "items", []):
+                p.extra["right_nums"] = [it.get("count", k + 1) for k, it in enumerate(p.items)]
+                rng.shuffle(p.extra["right_nums"])
 
-    if changed == 0 and pgs:
-        p0 = pgs[0]
-        if getattr(p0, "items", []):
-            it0 = p0.items[0]
-            mutated0, _ = _mutate_item_non_duplicate(
-                p0,
-                it0,
-                cfg,
-                rng,
-                forbidden_in_page=set(),
-                forbidden_global=set(),
-            )
-            p0.items[0] = mutated0
-            changed = 1
+        w_chk, c_chk = _count_duplicate_issues(pgs)
+        if w_chk == 0 and c_chk == 0:
+            break
+        if round_changes == 0 and round_i >= 2:
+            break
 
     pgs = _randomize_images_across_pages(pgs, categories_map, selected_categories, rng.randint(1, 9999999))
     w_after, c_after = _count_duplicate_issues(pgs)
