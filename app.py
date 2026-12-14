@@ -16,6 +16,12 @@ from pathlib import Path
 import streamlit as st
 from PIL import Image, ImageDraw, ImageFont
 
+st.set_page_config(
+    page_title="Happy Paws Learning — Worksheet Studio",
+    page_icon="🐾",
+    layout="wide",
+)
+
 import worksheet_generator as wg
 from gemini_studio_qa import (
     LATEST_GEMINI_MODEL,
@@ -237,6 +243,7 @@ def _fallback_generate_packet_data(cfg, categories_map):
         used_sigs = set()
         for q_i in range(1, 11):
             chosen_src = rng.choice(pool_imgs) if pool_imgs else ("cat", None)
+            it = {"idx": q_i, "src": chosen_src, "op_sym": "+", "left_n": 1, "right_n": 1, "answer": "2"}
             for _ in range(80):
                 if f_kind == "sub_row":
                     hi = rng.randint(3, max(4, max_n))
@@ -249,10 +256,8 @@ def _fallback_generate_packet_data(cfg, categories_map):
                 sig = f"{f_kind}:{it.get('op_sym')}:{it.get('left_n')}:{it.get('right_n')}"
                 if sig not in used_sigs:
                     used_sigs.add(sig)
-                    items.append(it)
                     break
-            else:
-                items.append(it)
+            items.append(it)
 
         pages_out.append(
             _FallbackPage(
@@ -381,12 +386,28 @@ get_topics_for_grade = _wg("get_topics_for_grade", _fallback_get_topics_for_grad
 discover_available_fonts = _wg("discover_available_fonts", _fallback_discover_fonts)
 scan_categorized_images = _wg("scan_categorized_images", _fallback_scan_images)
 rebind_page_to_categories = _wg("rebind_page_to_categories", _fallback_rebind)
-apply_real_patch_to_pages = _wg("apply_real_patch_to_pages", _fallback_patch)
+_wg_apply_real_patch = _wg("apply_real_patch_to_pages", _fallback_patch)
 build_tpt_listing_kit = _wg("build_tpt_listing_kit", _fallback_listing_kit)
 build_zip_bundle = _wg("build_zip_bundle", _fallback_zip)
 _wg_generate_packet_data = _wg("generate_packet_data")
 _wg_render_pdf_from_pages = _wg("render_pdf_from_pages")
 select_4_preview_pages = _wg("select_4_preview_pages", lambda pages: [1, 2, 3, 4][: len(pages)])
+
+
+def apply_real_patch_to_pages(pages, p_target, i_target, act_choice, txt_in, n1_in, n2_in, cfg, categories_map):
+    if callable(_wg_apply_real_patch):
+        try:
+            return _wg_apply_real_patch(
+                pages, p_target, i_target, act_choice, txt_in, n1_in, n2_in, cfg, categories_map
+            )
+        except TypeError:
+            try:
+                return _wg_apply_real_patch(pages, p_target, i_target, act_choice, txt_in, n1_in, n2_in)
+            except Exception:
+                pass
+        except Exception:
+            pass
+    return _fallback_patch(pages, p_target, i_target, act_choice, txt_in, n1_in, n2_in, cfg, categories_map)
 
 
 def _randomize_images_across_pages(pages_list, categories_map, selected_categories, seed_salt: int):
@@ -479,12 +500,6 @@ def render_pdf_from_pages(pages, cfg, custom_font_path=None, page_subset=None, i
         include_answer_key=include_answer_key,
     )
 
-
-st.set_page_config(
-    page_title="Happy Paws Learning — Worksheet Studio",
-    page_icon="🐾",
-    layout="wide",
-)
 
 UPLOAD_TEMP_DIR = Path(tempfile.gettempdir()) / "happy_paws_uploads"
 UPLOAD_TEMP_DIR.mkdir(parents=True, exist_ok=True)
@@ -807,7 +822,7 @@ def _render_bold_tpt_cover_png(
 
     headline_txt = str(getattr(cover_plan, "headline", "KINDERGARTEN MATH") or "KINDERGARTEN MATH").upper()
     sub_txt = str(getattr(cover_plan, "subheadline", "US Curriculum • Medium") or "US Curriculum • Medium")
-    noprep_txt = "NO PREP PRINTABLE"
+    noprep_txt = str(getattr(cover_plan, "badge_text", "NO PREP PRINTABLE") or "NO PREP PRINTABLE").upper()
     pages_txt = f"{int(total_pages_count)} PAGES"
     brand_txt = "Happy Paws Learning"
 
@@ -1260,11 +1275,12 @@ def _mutate_item_non_duplicate(
     best_cand = copy.deepcopy(item)
 
     for allow_global_dup in (False, True):
-        for try_i in range(220):
+        for _ in range(220):
             cand = copy.deepcopy(item)
             if "count" in cand and kind in ("count_box", "match_num", "prek_spot_count", "g1_tenframe_count"):
-                cand["count"] = rng.randint(1, max_num)
-                cand["answer"] = str(cand["count"])
+                new_cnt = rng.randint(1, max_num)
+                cand["count"] = new_cnt
+                cand["answer"] = str(new_cnt)
             elif "left_n" in cand and "right_n" in cand:
                 op = str(cand.get("op_sym", "+"))
                 if op == "-":
@@ -1319,7 +1335,7 @@ def _mutate_item_non_duplicate(
                         cand["answer"] = "EVEN" if n_eo % 2 == 0 else "ODD"
                     else:
                         v1 = rng.randint(1, max(4, max_num))
-                        toks[0] = ("txt", f"#{attempt_salt}-{try_i} ({v1})")
+                        toks[0] = ("txt", f"{v1} =")
                         cand["answer"] = str(v1)
                 elif len(toks) == 2 and toks[0][0] == "box" and toks[1][0] == "txt":
                     m_bef = re.match(r"^\s*,\s*(\d+)\s*$", str(toks[1][1]))
@@ -1328,8 +1344,8 @@ def _mutate_item_non_duplicate(
                         toks[1] = ("txt", f", {n_bef}")
                         cand["answer"] = str(n_bef - 1)
                     else:
-                        v2 = rng.randint(1, max(4, max_num))
-                        toks[1] = ("txt", f" ({v2} #{try_i})")
+                        v2 = rng.randint(2, max(4, max_num))
+                        toks[1] = ("txt", f" = {v2}")
                         cand["answer"] = str(v2)
                 elif len(toks) == 3 and toks[1][0] == "box":
                     m_add_p = re.match(r"^\s*(\d+)\s*\+\s*$", str(toks[0][1]))
@@ -1353,9 +1369,6 @@ def _mutate_item_non_duplicate(
                         toks[0] = ("txt", f"{pa} +")
                         toks[2] = ("txt", f"= {pa + pb}")
                         cand["answer"] = str(pb)
-                else:
-                    v_tok = rng.randint(1, 999)
-                    cand["answer"] = f"{cand.get('answer', '')}#{attempt_salt}-{v_tok}".strip()
                 cand["tokens"] = toks
             elif kind in ("pattern_abc", "prek_ab_copy") and "seq" in cand and "choices" in cand:
                 seq = list(cand["seq"])
@@ -1372,12 +1385,6 @@ def _mutate_item_non_duplicate(
                     cand["correct_idx"] = c_idx
                     labels = ["A", "B"] if kind == "prek_ab_copy" else ["A", "B", "C"]
                     cand["answer"] = f"{labels[c_idx]} ({str(correct[0])[:8]})"
-            else:
-                v_gen = rng.randint(10, 9999)
-                if "answer" in cand:
-                    cand["answer"] = f"{cand['answer']}-{attempt_salt}{try_i}{v_gen}"
-                else:
-                    cand["unique_tag"] = f"u-{attempt_salt}-{try_i}-{v_gen}"
 
             best_cand = cand
             sig = _item_sig(kind, cand)
@@ -1760,6 +1767,7 @@ with st.sidebar:
             st.session_state["std_seed_val"] = _generate_fresh_seed()
             st.session_state["auto_run_counter"] += 1
             st.session_state.pop("std_art_cache_key", None)
+            st.rerun()
 
     uploaded_fonts = st.file_uploader(
         "อัปโหลดฟอนต์เพิ่มเติม (.ttf)",
@@ -2124,8 +2132,13 @@ with col_a4:
                 target_p.format_kind = "add_row"
                 target_p.title = ai_pack["title"]
                 target_p.instruction = ai_pack["instruction"]
-                pool_now = wg.get_pool_for_categories(categories_map, cfg.selected_categories)
-                srcs_now = wg.pick_unique_sources(len(ai_pack["problems"]), random.SystemRandom(), pool_now)
+                pool_fn = _wg("get_pool_for_categories")
+                pick_fn = _wg("pick_unique_sources")
+                if callable(pool_fn) and callable(pick_fn):
+                    pool_now = pool_fn(categories_map, cfg.selected_categories)
+                    srcs_now = pick_fn(len(ai_pack["problems"]), random.SystemRandom(), pool_now)
+                else:
+                    srcs_now = [("cat", None)] * len(ai_pack["problems"])
                 new_items = []
                 for idx_p, pr in enumerate(ai_pack["problems"], start=1):
                     new_items.append({
