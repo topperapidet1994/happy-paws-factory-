@@ -17,8 +17,10 @@ from PIL import Image, ImageDraw, ImageFont
 
 import worksheet_generator as wg
 from gemini_studio_qa import (
+    LATEST_GEMINI_MODEL,
     CoverDesignPlan,
     ListingDesignPlan,
+    generate_creative_math_pack_with_gemini,
     generate_gemini_cover_and_listing,
     test_and_cache_gemini_connection,
     verify_worksheet_packet,
@@ -49,6 +51,8 @@ class _FallbackPage:
     format_kind: str = "add_row"
     layout_id: int = 0
     accent_hex: str = "#1E3A8A"
+    tint_hex: str = "#EFF6FF"
+    badge_src: tuple[str, str | None] = ("cat", None)
     items: list[dict] = field(default_factory=list)
     extra: dict = field(default_factory=dict)
 
@@ -67,8 +71,6 @@ class _FallbackConfig:
     include_answer_key: bool = True
     frame_style: str = "Auto (Varied)"
     font_choice: str = "Auto (Default)"
-    use_reference_layout: bool = False
-    follow_reference_palette: bool = False
 
 
 GRADE_LEVELS = _wg(
@@ -97,6 +99,11 @@ FRAME_OPTIONS = _wg(
         "Double Dashed Frame": 1,
         "Pill Frame": 2,
         "Top-Bottom Bar Frame": 3,
+        "Starburst Corner Frame": 4,
+        "Scallop Ribbon Frame": 5,
+        "Notebook Stitch Frame": 6,
+        "Polka Border Frame": 7,
+        "Dotted Pastel Frame": 8,
     },
 )
 WorksheetConfig = _wg("WorksheetConfig", _FallbackConfig)
@@ -112,11 +119,6 @@ def _fallback_get_topics_for_grade(grade_level: str) -> dict[str, tuple[str, str
     return {
         "t_add": ("Addition Practice", "Add the numbers and write the answer.", "add_row"),
         "t_sub": ("Subtraction Practice", "Subtract and write the answer.", "sub_row"),
-        "t_after": ("Number After Check", "Write the number that comes right after.", "num_after"),
-        "t_before": ("Number Before Check", "Write the number that comes right before.", "num_before"),
-        "t_compare": ("Comparing Numbers (>, <, =)", "Compare both sides and write >, <, or =.", "compare_sym"),
-        "t_greater": ("Greater Number Box", "Write the greater number.", "pick_max"),
-        "t_less": ("Less Number Box", "Write the smaller number.", "pick_min"),
     }
 
 
@@ -163,42 +165,17 @@ def _fallback_generate_packet_data(cfg, categories_map):
         t_title, t_inst, f_kind = topic_map.get(tk, ("Math Practice", "Solve each problem.", "add_row"))
         items = []
         used_sigs = set()
-        for q_i in range(1, 13):
+        for q_i in range(1, 11):
             for _ in range(50):
                 if f_kind == "sub_row":
-                    hi = rng.randint(2, max(3, max_n))
+                    hi = rng.randint(3, max(4, max_n))
                     lo = rng.randint(1, max(1, hi - 1))
-                    ans = str(hi - lo)
-                    it = {"idx": q_i, "tokens": [("txt", f"{hi} - {lo} ="), ("box", "")], "answer": ans}
-                elif f_kind == "num_after":
-                    base_n = rng.randint(1, max(2, max_n - 1))
-                    it = {"idx": q_i, "tokens": [("txt", f"{base_n},"), ("box", "")], "answer": str(base_n + 1)}
-                elif f_kind == "num_before":
-                    nxt_n = rng.randint(2, max(3, max_n))
-                    it = {"idx": q_i, "tokens": [("box", ""), ("txt", f", {nxt_n}")], "answer": str(nxt_n - 1)}
-                elif f_kind == "compare_sym":
-                    a = rng.randint(1, max(2, max_n))
-                    b = rng.randint(1, max(2, max_n))
-                    ans = ">" if a > b else ("<" if a < b else "=")
-                    it = {"idx": q_i, "left_n": a, "right_n": b, "op_sym": "cmp", "tokens": [("txt", f"{a}   [   ]   {b}")], "answer": ans}
-                elif f_kind == "pick_max":
-                    a = rng.randint(1, max(2, max_n))
-                    b = rng.randint(1, max(2, max_n))
-                    while b == a and max_n > 1:
-                        b = rng.randint(1, max_n)
-                    it = {"idx": q_i, "left_n": a, "right_n": b, "op_sym": "max", "tokens": [("txt", f"Greater of {a} or {b}:"), ("box", "")], "answer": str(max(a, b))}
-                elif f_kind == "pick_min":
-                    a = rng.randint(1, max(2, max_n))
-                    b = rng.randint(1, max(2, max_n))
-                    while b == a and max_n > 1:
-                        b = rng.randint(1, max_n)
-                    it = {"idx": q_i, "left_n": a, "right_n": b, "op_sym": "min", "tokens": [("txt", f"Less of {a} or {b}:"), ("box", "")], "answer": str(min(a, b))}
+                    it = {"idx": q_i, "op_sym": "-", "left_n": hi, "right_n": lo, "answer": str(hi - lo)}
                 else:
                     a = rng.randint(1, max(1, max_n - 1))
                     b = rng.randint(1, max(1, max_n - a))
-                    it = {"idx": q_i, "tokens": [("txt", f"{a} + {b} ="), ("box", "")], "answer": str(a + b)}
-
-                sig = f"{f_kind}:{it['answer']}:{' '.join(str(v) for _, v in it.get('tokens', []))}"
+                    it = {"idx": q_i, "op_sym": "+", "left_n": a, "right_n": b, "answer": str(a + b)}
+                sig = f"{f_kind}:{it.get('op_sym')}:{it.get('left_n')}:{it.get('right_n')}"
                 if sig not in used_sigs:
                     used_sigs.add(sig)
                     items.append(it)
@@ -212,7 +189,7 @@ def _fallback_generate_packet_data(cfg, categories_map):
                 title=t_title,
                 instruction=t_inst,
                 format_kind=f_kind,
-                layout_id=p_idx % 4,
+                layout_id=p_idx % 9,
                 accent_hex=accents[p_idx % len(accents)],
                 items=items,
                 extra={},
@@ -237,9 +214,9 @@ def _fallback_render_pdf(pages, cfg, custom_font_path=None, page_subset=None, in
         c.drawString(48, h - 74, str(getattr(p, "instruction", "")))
         y = h - 108
         for idx, it in enumerate(getattr(p, "items", []), start=1):
-            tok_txt = " ".join(str(v) for t_type, v in it.get("tokens", []) if t_type == "txt")
+            eq = f"{it.get('left_n', '')} {it.get('op_sym', '+')} {it.get('right_n', '')} ="
             c.setFont("Helvetica", 12)
-            c.drawString(56, y, f"{idx}.  {tok_txt}  [   ]")
+            c.drawString(56, y, f"{idx}.  {eq}  [   ]")
             y -= 34
             if y < 70:
                 break
@@ -251,10 +228,9 @@ def _fallback_render_pdf(pages, cfg, custom_font_path=None, page_subset=None, in
             c.drawString(48, h - 54, f"[ANSWER KEY] Page {getattr(p, 'page_num', 1)}: {getattr(p, 'title', 'Worksheet')}")
             y = h - 96
             for idx, it in enumerate(getattr(p, "items", []), start=1):
-                tok_txt = " ".join(str(v) for t_type, v in it.get("tokens", []) if t_type == "txt")
-                ans = str(it.get("answer", ""))
+                eq = f"{it.get('left_n', '')} {it.get('op_sym', '+')} {it.get('right_n', '')} ="
                 c.setFont("Helvetica", 12)
-                c.drawString(56, y, f"{idx}.  {tok_txt}  ->  {ans}")
+                c.drawString(56, y, f"{idx}.  {eq}  {it.get('answer', '')}")
                 y -= 32
                 if y < 70:
                     break
@@ -262,10 +238,6 @@ def _fallback_render_pdf(pages, cfg, custom_font_path=None, page_subset=None, in
 
     c.save()
     return buf.getvalue()
-
-
-def _fallback_dedup(pages, cfg, categories_map, seed_val=2026):
-    return pages, 0
 
 
 def _fallback_rebind(page, categories_map, selected_categories, seed_salt=2026):
@@ -286,12 +258,10 @@ def _fallback_patch(pages, p_target, i_target, act_choice, txt_in, n1_in, n2_in,
         it = pg.items[i_idx]
         if pg.format_kind == "sub_row":
             hi, lo = max(int(n1_in), int(n2_in) + 1), int(n2_in)
-            it["tokens"] = [("txt", f"{hi} - {lo} ="), ("box", "")]
-            it["answer"] = str(hi - lo)
+            it["left_n"], it["right_n"], it["answer"] = hi, lo, str(hi - lo)
         else:
             a, b = int(n1_in), int(n2_in)
-            it["tokens"] = [("txt", f"{a} + {b} ="), ("box", "")]
-            it["answer"] = str(a + b)
+            it["left_n"], it["right_n"], it["answer"] = a, b, str(a + b)
     return pages, "อัปเดตเรียบร้อยแล้ว"
 
 
@@ -317,7 +287,6 @@ def _fallback_zip(full_pdf, preview_pdf, cover_png, preview_pngs, listing_dict, 
 get_topics_for_grade = _wg("get_topics_for_grade", _fallback_get_topics_for_grade)
 discover_available_fonts = _wg("discover_available_fonts", _fallback_discover_fonts)
 scan_categorized_images = _wg("scan_categorized_images", _fallback_scan_images)
-deduplicate_packet_items = _wg("deduplicate_packet_items", _fallback_dedup)
 rebind_page_to_categories = _wg("rebind_page_to_categories", _fallback_rebind)
 apply_real_patch_to_pages = _wg("apply_real_patch_to_pages", _fallback_patch)
 build_tpt_listing_kit = _wg("build_tpt_listing_kit", _fallback_listing_kit)
@@ -363,7 +332,7 @@ def render_pdf_from_pages(pages, cfg, custom_font_path=None, page_subset=None, i
 
 
 st.set_page_config(
-    page_title="Happy Paws Learning — Worksheet Factory",
+    page_title="Happy Paws Learning — Worksheet Studio",
     page_icon="🐾",
     layout="wide",
 )
@@ -374,8 +343,10 @@ UPLOAD_TEMP_DIR.mkdir(parents=True, exist_ok=True)
 FONT_CACHE_DIR = Path(tempfile.gettempdir()) / "happy_paws_tpt_fonts"
 FONT_CACHE_DIR.mkdir(parents=True, exist_ok=True)
 
-# 10 ฟอนต์ยอดนิยมสำหรับใบงาน TpT (โหลดออนไลน์จาก Google Fonts อัตโนมัติ)
-TPT_10_FONTS: list[tuple[str, str]] = [
+PERSIST_STATE_FILE = Path(tempfile.gettempdir()) / "happy_paws_persisted_session.json"
+
+# 15 ฟอนต์ยอดนิยมสำหรับใบงาน TpT (10 ฟอนต์เดิม + เพิ่มอีก 5 ฟอนต์ยอดนิยมของ TpT)
+TPT_15_FONTS: list[tuple[str, str]] = [
     ("✨ Fredoka (TpT Cute Rounded)", "Fredoka:wght@600"),
     ("✨ Baloo 2 (TpT Playful Kids)", "Baloo+2:wght@600"),
     ("✨ Nunito (TpT Friendly Clean)", "Nunito:wght@700"),
@@ -386,7 +357,32 @@ TPT_10_FONTS: list[tuple[str, str]] = [
     ("✨ Caveat (TpT Marker Note)", "Caveat:wght@700"),
     ("✨ Chewy (TpT Bold Cartoon)", "Chewy"),
     ("✨ Gloria Hallelujah (TpT Classroom)", "Gloria+Hallelujah"),
+    ("✨ Bubblegum Sans (TpT Comic Fun)", "Bubblegum+Sans"),
+    ("✨ Shadows Into Light (TpT Neat Print)", "Shadows+Into+Light"),
+    ("✨ Luckiest Guy (TpT Bold Display)", "Luckiest+Guy"),
+    ("✨ Comic Neue (TpT Friendly Bold)", "Comic+Neue:wght@700"),
+    ("✨ Sour Gummy (TpT Sweet Primary)", "Sour+Gummy:wght@600"),
 ]
+
+
+def _load_persisted_state() -> dict:
+    try:
+        if PERSIST_STATE_FILE.exists():
+            data = json.loads(PERSIST_STATE_FILE.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return data
+    except Exception:
+        pass
+    return {}
+
+
+def _save_persisted_state(updates: dict):
+    try:
+        cur = _load_persisted_state()
+        cur.update(updates)
+        PERSIST_STATE_FILE.write_text(json.dumps(cur, ensure_ascii=False, indent=2), encoding="utf-8")
+    except Exception:
+        pass
 
 
 def _fallback_cover_png(
@@ -404,23 +400,6 @@ def _fallback_cover_png(
         outline=(30, 58, 138),
         width=10,
     )
-    banner_h = int(size_px * 0.22)
-    draw.rounded_rectangle(
-        [margin + 24, margin + 24, size_px - margin - 24, margin + 24 + banner_h],
-        radius=36,
-        fill=(30, 58, 138),
-    )
-    try:
-        font_lg = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", size=72)
-        font_md = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", size=42)
-    except Exception:
-        font_lg = ImageFont.load_default()
-        font_md = ImageFont.load_default()
-
-    draw.text((margin + 64, margin + 72), "HAPPY PAWS LEARNING", fill=(255, 255, 255), font=font_md)
-    draw.text((margin + 64, margin + 135), (title or "Math Worksheets")[:40], fill=(254, 240, 138), font=font_lg)
-    draw.text((margin + 64, size_px // 2 - 30), (subtitle or "Printable Activity Pack")[:60], fill=(15, 23, 42), font=font_md)
-
     buf = io.BytesIO()
     img.save(buf, format="PNG")
     return buf.getvalue()
@@ -444,7 +423,7 @@ def _download_tpt_font_ttf(label: str, css_family: str) -> Path | None:
         if dest.exists() and dest.stat().st_size > 8000:
             return dest
 
-        css_url = f"https://fonts.googleapis.com/css2?family={css_family}&display=swap"
+        css_url = f"[https://fonts.googleapis.com/css2?family=](https://fonts.googleapis.com/css2?family=){css_family}&display=swap"
         req = urllib.request.Request(
             css_url,
             headers={
@@ -456,8 +435,8 @@ def _download_tpt_font_ttf(label: str, css_family: str) -> Path | None:
 
         ttf_url = None
         for line in css_text.splitlines():
-            if "src:" in line and "https://fonts.gstatic.com/" in line:
-                start = line.find("https://fonts.gstatic.com/")
+            if "src:" in line and "[https://fonts.gstatic.com/](https://fonts.gstatic.com/)" in line:
+                start = line.find("[https://fonts.gstatic.com/](https://fonts.gstatic.com/)")
                 end = line.find(")", start)
                 if start != -1 and end != -1:
                     cand = line[start:end].strip("'\"")
@@ -480,14 +459,14 @@ def _download_tpt_font_ttf(label: str, css_family: str) -> Path | None:
 
 
 @st.cache_data(show_spinner=False)
-def _prepare_tpt_10_fonts_cached() -> dict[str, str]:
+def _prepare_tpt_15_fonts_cached() -> dict[str, str]:
     ready: dict[str, str] = {}
     local_fonts = discover_available_fonts()
     local_norm = {
         re.sub(r"[^a-z0-9]+", "", k.lower()): v
         for k, v in local_fonts.items()
     }
-    for label, css_fam in TPT_10_FONTS:
+    for label, css_fam in TPT_15_FONTS:
         fam_key = re.sub(r"[^a-z0-9]+", "", css_fam.split(":")[0].lower())
         matched = None
         for nk, npath in local_norm.items():
@@ -512,52 +491,12 @@ def _resolve_font_override(
         return Path(custom_font_path)
     if font_choice in tpt_ready_map and Path(tpt_ready_map[font_choice]).exists():
         return Path(tpt_ready_map[font_choice])
-    for lbl, css_fam in TPT_10_FONTS:
+    for lbl, css_fam in TPT_15_FONTS:
         if lbl == font_choice:
             dl = _download_tpt_font_ttf(lbl, css_fam)
             if dl and dl.exists():
                 return dl
     return None
-
-
-def _github_raw_url(repo: str, branch: str, rel_path: str) -> str:
-    clean_rel = rel_path.lstrip("/").replace("\\", "/")
-    return f"https://raw.githubusercontent.com/{repo}/{branch}/{clean_rel}"
-
-
-def _sync_github_assets_to_temp(repo: str, branch: str, token: str | None) -> tuple[int, int]:
-    api_url = f"https://api.github.com/repos/{repo}/git/trees/{branch}?recursive=1"
-    headers = {"User-Agent": "HappyPawsStreamlitApp"}
-    if token:
-        headers["Authorization"] = f"Bearer {token}"
-    req = urllib.request.Request(api_url, headers=headers)
-    with urllib.request.urlopen(req, timeout=20) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
-    img_count = 0
-    font_count = 0
-    for node in data.get("tree", []):
-        if node.get("type") != "blob":
-            continue
-        p_str = node.get("path", "")
-        lower_p = p_str.lower()
-        is_asset_img = any(lower_p.startswith(pref) for pref in ("assets/", "images/")) and lower_p.endswith(
-            (".png", ".jpg", ".jpeg", ".webp")
-        )
-        is_ttf = lower_p.endswith(".ttf")
-        if not (is_asset_img or is_ttf):
-            continue
-        dest = UPLOAD_TEMP_DIR / "github_sync" / p_str
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        if not dest.exists() or dest.stat().st_size == 0:
-            raw_url = _github_raw_url(repo, branch, p_str)
-            f_req = urllib.request.Request(raw_url, headers=headers)
-            with urllib.request.urlopen(f_req, timeout=20) as f_resp:
-                dest.write_bytes(f_resp.read())
-        if is_ttf:
-            font_count += 1
-        else:
-            img_count += 1
-    return img_count, font_count
 
 
 def _save_uploaded_files(uploaded_files, subdir: str) -> list[Path]:
@@ -621,30 +560,6 @@ def _build_safe_config(**kwargs):
     return cfg_obj
 
 
-def _prepare_pages_for_dedup(pages: list) -> list:
-    """กัน KeyError ใน worksheet_generator.deduplicate_packet_items เมื่อ item ไม่มีคีย์ 'count'"""
-    for p in pages:
-        if not isinstance(getattr(p, "extra", None), dict):
-            p.extra = {}
-        for idx, it in enumerate(getattr(p, "items", []), start=1):
-            if isinstance(it, dict) and "count" not in it:
-                ans_val = it.get("answer", idx)
-                try:
-                    it["count"] = int(ans_val)
-                except Exception:
-                    it["count"] = idx
-    return pages
-
-
-def _safe_deduplicate_packet_items(pages: list, cfg, categories_map: dict[str, list[Path]], seed_val: int) -> tuple[list, int]:
-    prepared = _prepare_pages_for_dedup(pages)
-    try:
-        pgs, chg = deduplicate_packet_items(prepared, cfg, categories_map, seed_val=seed_val)
-        return _prepare_pages_for_dedup(pgs), int(chg or 0)
-    except KeyError:
-        return prepared, 0
-
-
 def _item_sig(page_kind: str, item: dict) -> str:
     if "count" in item and page_kind in ("count_box", "match_num"):
         return f"{page_kind}:cnt={item.get('count')}:src={item.get('src', ('', ''))[0]}"
@@ -668,12 +583,12 @@ def _mutate_item_non_duplicate(
     forbidden_global: set[str],
 ) -> tuple[dict, bool]:
     grade_tag = GRADE_LEVELS.get(cfg.grade_level, GRADE_LEVELS["Kindergarten (Ages 5-6)"])["grade_tag"]
-    max_num = 5 if grade_tag == "Pre-K" else (10 if grade_tag == "Kindergarten" else 20)
+    max_num = 5 if grade_tag == "Pre-K" else (10 if grade_tag == "Kindergarten" else 25)
     kind = page.format_kind
-    new_item = copy.deepcopy(item)
+    best_cand = copy.deepcopy(item)
 
     for allow_global_dup in (False, True):
-        for _ in range(80):
+        for _ in range(120):
             cand = copy.deepcopy(item)
             if "count" in cand and kind in ("count_box", "match_num"):
                 cand["count"] = rng.randint(1, max_num)
@@ -681,7 +596,7 @@ def _mutate_item_non_duplicate(
             elif "left_n" in cand and "right_n" in cand:
                 op = str(cand.get("op_sym", "+"))
                 if op == "-":
-                    hi = rng.randint(3, max_num)
+                    hi = rng.randint(3, max(4, max_num))
                     lo = rng.randint(1, max(1, hi - 1))
                     cand["left_n"] = hi
                     cand["right_n"] = lo
@@ -717,7 +632,7 @@ def _mutate_item_non_duplicate(
                             toks[0] = ("txt", f"{a} + {b} =")
                             cand["answer"] = str(a + b)
                         else:
-                            hi = rng.randint(3, max_num)
+                            hi = rng.randint(3, max(4, max_num))
                             lo = rng.randint(1, max(1, hi - 1))
                             toks[0] = ("txt", f"{hi} - {lo} =")
                             cand["answer"] = str(hi - lo)
@@ -746,20 +661,35 @@ def _mutate_item_non_duplicate(
                         toks[2] = ("txt", f"= {pa + pb}")
                         cand["answer"] = str(pb)
                     elif m_sub_p and m_eq_p:
-                        hi = rng.randint(3, max_num)
+                        hi = rng.randint(3, max(4, max_num))
                         sub_v = rng.randint(1, max(1, hi - 1))
                         toks[0] = ("txt", f"{hi} -")
                         toks[2] = ("txt", f"= {hi - sub_v}")
                         cand["answer"] = str(sub_v)
                 cand["tokens"] = toks
+            elif kind == "pattern_abc" and "seq" in cand and "choices" in cand:
+                seq = list(cand["seq"])
+                if len(seq) >= 2:
+                    seq.reverse()
+                    cand["seq"] = seq
+                    correct = seq[0]
+                    choices = list(cand["choices"])
+                    if correct not in choices and choices:
+                        choices[0] = correct
+                    rng.shuffle(choices)
+                    c_idx = choices.index(correct)
+                    cand["choices"] = choices
+                    cand["correct_idx"] = c_idx
+                    cand["answer"] = f"{['A', 'B', 'C'][c_idx]} ({str(correct[0])[:8]})"
 
+            best_cand = cand
             sig = _item_sig(kind, cand)
             in_page_dup = sig in forbidden_in_page
             in_glob_dup = (not allow_global_dup) and (sig in forbidden_global)
             if not in_page_dup and not in_glob_dup:
                 return cand, True
 
-    return new_item, False
+    return best_cand, False
 
 
 def _enforce_strict_dedup(
@@ -768,12 +698,11 @@ def _enforce_strict_dedup(
     categories_map: dict[str, list[Path]],
     seed_val: int,
 ) -> tuple[list, int]:
-    pgs, base_chg = _safe_deduplicate_packet_items(pages, cfg, categories_map, seed_val=seed_val)
     rng = random.Random(int(seed_val) + 9091)
-    extra_chg = 0
+    changed_count = 0
     seen_global: set[str] = set()
 
-    for p in pgs:
+    for p in pages:
         seen_in_page: set[str] = set()
         for i, it in enumerate(getattr(p, "items", [])):
             sig = _item_sig(p.format_kind, it)
@@ -786,10 +715,9 @@ def _enforce_strict_dedup(
                     forbidden_in_page=seen_in_page,
                     forbidden_global=seen_global,
                 )
-                if ok:
-                    p.items[i] = fixed_it
-                    extra_chg += 1
-                    sig = _item_sig(p.format_kind, fixed_it)
+                p.items[i] = fixed_it
+                changed_count += 1
+                sig = _item_sig(p.format_kind, fixed_it)
             seen_in_page.add(sig)
             seen_global.add(sig)
 
@@ -797,7 +725,7 @@ def _enforce_strict_dedup(
             p.extra["right_nums"] = [it.get("count", idx + 1) for idx, it in enumerate(p.items)]
             rng.shuffle(p.extra["right_nums"])
 
-    return pgs, base_chg + extra_chg
+    return pages, changed_count
 
 
 def _count_duplicate_issues(pages: list) -> tuple[int, int]:
@@ -900,31 +828,49 @@ def _build_standard_artifacts(
     }
 
 
-st.title("🐾 Happy Paws Learning — Worksheet Studio")
-st.caption(
-    '8.5" x 11" US Letter • เลือกฟอนต์ TpT 10 แบบบนหัวกรอบพรีวิวได้ทันที • '
-    "กันโจทย์ซ้ำทั้งหน้าและข้ามหน้า + ปุ่มคลิกเดียวแก้โจทย์ซ้ำจริงร่วมกับ Gemini"
-)
+persisted_init = _load_persisted_state()
+secret_gemini_key = _get_secret("GEMINI_API_KEY", "").strip()
+saved_gemini_key = str(persisted_init.get("gemini_api_key") or "").strip()
+saved_gemini_model = str(persisted_init.get("gemini_model") or LATEST_GEMINI_MODEL).strip()
+if "2.5" in saved_gemini_model:
+    saved_gemini_model = LATEST_GEMINI_MODEL
+saved_gemini_ok = bool(persisted_init.get("gemini_connected") and (saved_gemini_key or secret_gemini_key))
 
 if "std_seed_val" not in st.session_state:
-    st.session_state["std_seed_val"] = 2026
+    st.session_state["std_seed_val"] = int(persisted_init.get("std_seed_val") or 2026)
 if "active_font_choice" not in st.session_state:
-    st.session_state["active_font_choice"] = TPT_10_FONTS[0][0]
+    saved_font = str(persisted_init.get("active_font_choice") or TPT_15_FONTS[0][0])
+    st.session_state["active_font_choice"] = saved_font
+if "active_frame_choice" not in st.session_state:
+    saved_frame = str(persisted_init.get("active_frame_choice") or list(FRAME_OPTIONS.keys())[0])
+    st.session_state["active_frame_choice"] = saved_frame if saved_frame in FRAME_OPTIONS else list(FRAME_OPTIONS.keys())[0]
 if "gemini_conn_state" not in st.session_state:
+    initial_key = saved_gemini_key or secret_gemini_key
     st.session_state["gemini_conn_state"] = {
-        "connected": False,
-        "api_key": "",
-        "model": "gemini-2.5-flash",
-        "message": "ยังไม่เชื่อมต่อ Gemini API",
+        "connected": saved_gemini_ok,
+        "api_key": initial_key,
+        "model": saved_gemini_model,
+        "message": (
+            f"เชื่อมต่อ {saved_gemini_model} สำเร็จแล้ว (จำค่าไว้ข้ามเซสชัน)"
+            if saved_gemini_ok
+            else "ยังไม่เชื่อมต่อ Gemini API"
+        ),
     }
 if "dedup_status_msg" not in st.session_state:
     st.session_state["dedup_status_msg"] = ""
+if "gemini_pack_msg" not in st.session_state:
+    st.session_state["gemini_pack_msg"] = ""
 
-secret_gemini_key = _get_secret("GEMINI_API_KEY", "")
+st.title("🐾 Happy Paws Learning — Worksheet Studio")
+st.caption(
+    '8.5" x 11" US Letter • เปลี่ยนฟอนต์ TpT (15 แบบ) และกรอบใบงานได้ทันที • '
+    "จำ API Key ข้ามเซสชัน • ให้ Gemini คิดหัวข้อและโจทย์บวก-ลบอิสระ + ปกเล่าเรื่องจากรูปจริง"
+)
+
 initial_key_input = st.session_state["gemini_conn_state"]["api_key"] or secret_gemini_key
 
 with st.sidebar:
-    st.header("1. เชื่อมต่อ Gemini API (จำถาวรตลอดเซสชัน)")
+    st.header("1. เชื่อมต่อ Gemini API (จำถาวรข้ามการเข้าออกเว็บ)")
     user_gemini_key = st.text_input(
         "GEMINI_API_KEY",
         value=initial_key_input,
@@ -933,6 +879,7 @@ with st.sidebar:
     )
     active_gemini_key = (user_gemini_key or secret_gemini_key).strip()
     conn_state = st.session_state["gemini_conn_state"]
+
     if active_gemini_key and (not conn_state["connected"] or conn_state["api_key"] != active_gemini_key):
         ok, mdl, msg = test_and_cache_gemini_connection(active_gemini_key)
         st.session_state["gemini_conn_state"] = {
@@ -942,11 +889,17 @@ with st.sidebar:
             "message": msg,
         }
         conn_state = st.session_state["gemini_conn_state"]
+        if ok:
+            _save_persisted_state({
+                "gemini_api_key": active_gemini_key,
+                "gemini_model": mdl,
+                "gemini_connected": True,
+            })
 
     c_conn1, c_conn2 = st.columns([2, 1])
     with c_conn1:
         if conn_state["connected"]:
-            st.success("✅ เชื่อมต่อแล้ว")
+            st.success(f"✅ {conn_state['model']}")
         else:
             st.caption(conn_state["message"])
     with c_conn2:
@@ -958,6 +911,12 @@ with st.sidebar:
                 "model": mdl,
                 "message": msg,
             }
+            if ok:
+                _save_persisted_state({
+                    "gemini_api_key": active_gemini_key,
+                    "gemini_model": mdl,
+                    "gemini_connected": True,
+                })
             st.rerun()
 
     st.divider()
@@ -981,24 +940,6 @@ with st.sidebar:
     saved_user_fonts = _save_uploaded_files(uploaded_fonts, "custom_fonts")
     custom_font_path: Path | None = saved_user_fonts[0] if saved_user_fonts else None
 
-    gh_repo = _get_secret("GITHUB_REPO", "")
-    gh_branch = _get_secret("GITHUB_BRANCH", "main")
-    gh_token = _get_secret("GITHUB_TOKEN", "")
-    if gh_repo:
-        if st.button("🔄 ซิงก์รูปภาพ & ฟอนต์จาก GitHub"):
-            try:
-                ic, fc = _sync_github_assets_to_temp(gh_repo, gh_branch, gh_token or None)
-                st.success(f"ซิงก์สำเร็จ: รูปภาพ {ic} ไฟล์, ฟอนต์ {fc} ไฟล์")
-            except Exception as e:
-                st.warning(f"ซิงก์ GitHub ไม่สำเร็จ: {e}")
-        gh_sync_root = UPLOAD_TEMP_DIR / "github_sync"
-        if (gh_sync_root / "assets").exists():
-            extra_cat_dirs["GitHub Assets"] = gh_sync_root / "assets"
-        if (gh_sync_root / "fonts").exists():
-            for fp in (gh_sync_root / "fonts").rglob("*.ttf"):
-                if custom_font_path is None:
-                    custom_font_path = fp
-
     categories_map = scan_categorized_images(extra_category_dirs=extra_cat_dirs or None)
     all_cats = list(categories_map.keys())
     selected_categories = st.multiselect(
@@ -1008,7 +949,7 @@ with st.sidebar:
     )
 
     st.divider()
-    st.header("3. ตั้งค่าชุดใบงาน")
+    st.header("3. ตั้งค่าชุดใบงาน & กรอบ")
     grade_level = st.selectbox("ระดับชั้น (Grade Level)", list(GRADE_LEVELS.keys()), index=1)
     subject = st.selectbox("วิชา (Subject)", ["Math"], index=0)
     grade_topic_map = get_topics_for_grade(grade_level)
@@ -1034,14 +975,29 @@ with st.sidebar:
     else:
         selected_topics = all_t_keys
 
-    frame_style = st.selectbox("สไตล์กรอบ (Frame Style)", list(FRAME_OPTIONS.keys()), index=0, key="frame_dropdown_main")
+    if "frame_dropdown_main" not in st.session_state:
+        st.session_state["frame_dropdown_main"] = st.session_state["active_frame_choice"]
+
+    frame_style = st.selectbox(
+        "สไตล์กรอบ (Frame Style — แสดงผลทันที)",
+        list(FRAME_OPTIONS.keys()),
+        key="frame_dropdown_main",
+    )
+    if frame_style != st.session_state["active_frame_choice"]:
+        st.session_state["active_frame_choice"] = frame_style
+        _save_persisted_state({"active_frame_choice": frame_style})
+        st.session_state.pop("std_art_cache_key", None)
+
     difficulty = st.selectbox("ระดับความยาก (Difficulty)", list(DIFFICULTY_PROFILES.keys()), index=1)
     total_pages = st.slider("จำนวนหน้าใบงาน (สูงสุด 100 หน้า)", min_value=1, max_value=100, value=25)
+
+    if "std_seed_input" not in st.session_state:
+        st.session_state["std_seed_input"] = int(st.session_state["std_seed_val"])
+
     seed = st.number_input(
         "Seed (สุ่มโจทย์ซ้ำได้)",
         min_value=1,
         max_value=999999,
-        value=int(st.session_state["std_seed_val"]),
         key="std_seed_input",
     )
     st.session_state["std_seed_val"] = int(seed)
@@ -1049,10 +1005,10 @@ with st.sidebar:
     include_answer_key = st.checkbox("รวมหน้าเฉลย (Answer Key Overlay)", value=True)
 
 
-tpt_10_map = _prepare_tpt_10_fonts_cached()
+tpt_15_map = _prepare_tpt_15_fonts_cached()
 other_fonts_map = discover_available_fonts(extra_font_path=custom_font_path)
 combined_font_names: list[str] = []
-for lbl, _ in TPT_10_FONTS:
+for lbl, _ in TPT_15_FONTS:
     if lbl not in combined_font_names:
         combined_font_names.append(lbl)
 for k in other_fonts_map.keys():
@@ -1066,7 +1022,7 @@ if current_font_choice not in combined_font_names:
     current_font_choice = combined_font_names[0]
     st.session_state["active_font_choice"] = current_font_choice
 
-effective_font_path = _resolve_font_override(current_font_choice, custom_font_path, tpt_10_map)
+effective_font_path = _resolve_font_override(current_font_choice, custom_font_path, tpt_15_map)
 
 cfg = _build_safe_config(
     grade_level=grade_level,
@@ -1108,8 +1064,9 @@ fallback_listing_raw = build_tpt_listing_kit(cfg, pages_data)
 if "cover_plan" not in st.session_state or st.session_state.get("cover_plan_grade") != grade_short:
     st.session_state["cover_plan"] = CoverDesignPlan(
         headline=f"{grade_short} Math",
-        subheadline=f"{cfg.difficulty} Skill Pack",
+        subheadline=f"{cfg.difficulty} Story Pack",
         badge_text="NO PREP",
+        story_caption="Classroom critters teaming up for fun math adventures!",
         source="Standard Local Design",
     )
     st.session_state["cover_plan_grade"] = grade_short
@@ -1135,9 +1092,10 @@ def _gemini_guided_seed_and_dedup(current_pages: list) -> tuple[list, int, str]:
         try:
             from google import genai  # type: ignore
 
+            m_use = LATEST_GEMINI_MODEL if "2.5" in (conn.get("model") or "") else (conn.get("model") or LATEST_GEMINI_MODEL)
             client = genai.Client(api_key=conn["api_key"])
             resp = client.models.generate_content(
-                model=conn.get("model") or "gemini-2.5-flash",
+                model=m_use,
                 contents=(
                     f"Given math worksheet grade '{cfg.grade_level}', difficulty '{cfg.difficulty}', "
                     f"and {len(current_pages)} pages, return only a single integer between 10 and 9999 "
@@ -1148,11 +1106,11 @@ def _gemini_guided_seed_and_dedup(current_pages: list) -> tuple[list, int, str]:
             m = re.search(r"\b(\d{2,4})\b", txt)
             if m:
                 seed_offset = int(m.group(1))
-                gemini_note = f" (Gemini ช่วยจัดชุด Seed +{seed_offset})"
+                gemini_note = f" ({m_use} ช่วยจัดชุด Seed +{seed_offset})"
         except Exception:
             gemini_note = ""
 
-    pgs = current_pages
+    pgs = copy.deepcopy(current_pages)
     total_changed = 0
     for pass_i in range(6):
         pgs, chg = _enforce_strict_dedup(
@@ -1163,7 +1121,7 @@ def _gemini_guided_seed_and_dedup(current_pages: list) -> tuple[list, int, str]:
         )
         total_changed += chg
         w_dup, _ = _count_duplicate_issues(pgs)
-        if w_dup == 0 and total_changed > 0:
+        if w_dup == 0:
             break
 
     w_after, c_after = _count_duplicate_issues(pgs)
@@ -1187,6 +1145,8 @@ with col_a1:
     if st.button("🎲 สร้างชุดโจทย์ใหม่ทั้งหมด", use_container_width=True):
         next_seed = int(seed) + 1
         st.session_state["std_seed_val"] = next_seed
+        st.session_state["std_seed_input"] = next_seed
+        _save_persisted_state({"std_seed_val": next_seed})
         cfg.seed = next_seed
         new_cfg_key = (
             cfg.grade_level,
@@ -1208,20 +1168,64 @@ with col_a1:
 with col_a2:
     if st.button("🖼️ เปลี่ยนภาพโจทย์ทั้งชุด", use_container_width=True):
         st.session_state["std_pages_data"] = [
-            rebind_page_to_categories(p, categories_map, selected_categories, seed_salt=int(seed))
+            rebind_page_to_categories(p, categories_map, selected_categories, seed_salt=int(seed) + random.randint(1, 999))
             for p in pages_data
         ]
         st.session_state.pop("std_art_cache_key", None)
         st.rerun()
 
 with col_a3:
-    with st.expander("✏️ แก้ไขหน้าใบงาน / กรอบ / โจทย์ แบบเรียลไทม์"):
+    with st.expander("✏️ แก้ไขหน้าใบงาน / กรอบ / โจทย์ แบบเรียลไทม์ & ให้ Gemini คิดโจทย์อิสระ"):
         p_target = st.number_input("เลือกหน้าใบงาน", min_value=1, max_value=max(1, len(pages_data)), value=1, key="rt_page_num")
         current_pg = pages_data[int(p_target) - 1] if pages_data else None
         st.caption(
             f"หน้า {int(p_target)} ปัจจุบัน: **{getattr(current_pg, 'title', '-')}** | "
             f"กรอบ: `{cfg.frame_style}` | ฟอนต์: `{cfg.font_choice}`"
         )
+
+        st.markdown("**ให้ Gemini คิดชื่อเรื่องและชุดโจทย์บวก-ลบอย่างอิสระ (ไม่ต้องฟิกรูปแบบเดิม)**")
+        ai_math_prompt = st.text_input(
+            "บอกแนวโจทย์หรือธีมที่อยากให้ Gemini คิด (เว้นว่างได้)",
+            value="",
+            key="ai_free_math_prompt",
+        )
+        if st.button("✨ ให้ Gemini คิดหัวข้อและโจทย์หน้านี้ใหม่", key="ai_free_math_btn"):
+            conn_now = st.session_state.get("gemini_conn_state", {})
+            ai_pack = generate_creative_math_pack_with_gemini(
+                grade_level=cfg.grade_level,
+                difficulty=cfg.difficulty,
+                api_key=conn_now.get("api_key") or active_gemini_key,
+                model_name=conn_now.get("model") or LATEST_GEMINI_MODEL,
+                theme_prompt=ai_math_prompt,
+                num_problems=10,
+            )
+            if ai_pack and current_pg:
+                updated_list = copy.deepcopy(pages_data)
+                target_p = updated_list[int(p_target) - 1]
+                target_p.format_kind = "add_row"
+                target_p.title = ai_pack["title"]
+                target_p.instruction = ai_pack["instruction"]
+                pool_now = wg.get_pool_for_categories(categories_map, cfg.selected_categories)
+                srcs_now = wg.pick_unique_sources(len(ai_pack["problems"]), random.Random(int(seed) + int(p_target) * 31), pool_now)
+                new_items = []
+                for idx_p, pr in enumerate(ai_pack["problems"], start=1):
+                    new_items.append({
+                        "idx": idx_p,
+                        "src": srcs_now[idx_p - 1],
+                        "op_sym": pr["op"],
+                        "left_n": pr["a"],
+                        "right_n": pr["b"],
+                        "answer": pr["answer"],
+                    })
+                target_p.items = new_items
+                st.session_state["std_pages_data"] = updated_list
+                st.session_state.pop("std_art_cache_key", None)
+                st.session_state["gemini_pack_msg"] = f"Gemini คิดหัวข้อ '{ai_pack['title']}' และโจทย์ {len(new_items)} ข้อให้หน้า {int(p_target)} แล้ว"
+                st.rerun()
+            else:
+                st.warning("ยังไม่ได้เชื่อมต่อ Gemini API หรือโมเดลไม่ส่ง JSON กลับมา กรุณาตรวจสอบ GEMINI_API_KEY ในแถบด้านซ้าย")
+
+        st.divider()
         i_target = st.number_input("ข้อที่", min_value=1, max_value=20, value=1, key="rt_item_num")
         act_choice = st.selectbox(
             "เลือกรายการที่ต้องการแก้",
@@ -1240,8 +1244,8 @@ with col_a3:
             else getattr(current_pg, "instruction", "")
         )
         txt_in = st.text_input("ข้อความหัวข้อหรือคำสั่งใหม่", value=default_txt, key="rt_txt")
-        n1_in = st.number_input("ตัวเลข A / จำนวน", min_value=1, max_value=25, value=5, key="rt_n1")
-        n2_in = st.number_input("ตัวเลข B / ตัวลบ", min_value=1, max_value=25, value=2, key="rt_n2")
+        n1_in = st.number_input("ตัวเลข A / จำนวน", min_value=1, max_value=30, value=5, key="rt_n1")
+        n2_in = st.number_input("ตัวเลข B / ตัวลบ", min_value=1, max_value=30, value=2, key="rt_n2")
         if st.button("ใช้การแก้ไขทันที", key="rt_apply_btn"):
             patched, msg = apply_real_patch_to_pages(
                 pages_data,
@@ -1259,6 +1263,9 @@ with col_a3:
             st.success(msg)
             st.rerun()
 
+
+if st.session_state["gemini_pack_msg"]:
+    st.success(f"🤖 {st.session_state['gemini_pack_msg']}")
 
 if st.session_state["dedup_status_msg"]:
     st.success(f"✨ {st.session_state['dedup_status_msg']}")
@@ -1300,6 +1307,7 @@ art_cache_key = (
     cover_plan.headline,
     cover_plan.subheadline,
     cover_plan.badge_text,
+    cover_plan.story_caption,
     cover_plan.bg_top_rgb,
     cover_plan.bg_bot_rgb,
     cover_plan.accent_rgb,
@@ -1370,7 +1378,7 @@ with d4:
 
 tab1, tab2, tab3, tab4 = st.tabs(
     [
-        "🎨 ปก 1:1 & Gemini ออกแบบปก/รายละเอียด",
+        "🎨 ปก 1:1 เรื่องราว TpT & Gemini",
         "📄 พรีวิวทุกหน้า & เฉลย (เรียลไทม์)",
         "🛡️ ตรวจสอบความถูกต้อง (QA)",
         "🛍️ ชื่อเรื่อง & รายละเอียดมาตรฐาน TpT",
@@ -1380,18 +1388,19 @@ tab1, tab2, tab3, tab4 = st.tabs(
 with tab1:
     c_left, c_right = st.columns([1.05, 1.35])
     with c_left:
-        st.markdown("### หน้าปก 1:1 (1200x1200 px)")
+        st.markdown("### หน้าปก 1:1 เรื่องราวจากรูปจริงในใบงาน (1200x1200 px)")
         st.image(cover_png, use_container_width=True)
         st.caption(f"แหล่งออกแบบปก: {cover_plan.source} — {cover_plan.style_notes}")
     with c_right:
-        st.markdown("### ให้ Gemini ช่วยออกแบบปก & รายละเอียดมาตรฐาน")
+        st.markdown("### ให้ Gemini ออกแบบฉากเรื่องราวบนปก + รายละเอียดมาตรฐาน TpT")
         theme_note = st.text_input(
-            "โจทย์หรือสไตล์ปกที่ต้องการ (เช่น โทนสีพาสเทลสดใส, เน้นฝึกสมาธิก่อนเรียน)",
+            "พล็อตเรื่องหรือสไตล์บนปก (เช่น ผองเพื่อนสัตว์ในป่าฝึกบวกเลข, สีพาสเทลสดใส)",
             value="",
             key="gemini_cover_note",
         )
-        if st.button("✨ ให้ Gemini ออกแบบปก + ชื่อเรื่อง + รายละเอียดมาตรฐาน", type="primary", use_container_width=True):
-            if not st.session_state["gemini_conn_state"]["connected"] and active_gemini_key:
+        if st.button("✨ ให้ Gemini ออกแบบปกเรื่องราว + ชื่อเรื่อง + รายละเอียดมาตรฐาน", type="primary", use_container_width=True):
+            conn_now = st.session_state["gemini_conn_state"]
+            if not conn_now["connected"] and active_gemini_key:
                 ok, mdl, msg = test_and_cache_gemini_connection(active_gemini_key)
                 st.session_state["gemini_conn_state"] = {
                     "connected": ok,
@@ -1399,12 +1408,13 @@ with tab1:
                     "model": mdl,
                     "message": msg,
                 }
-            with st.spinner("กำลังให้ Gemini ออกแบบภาพปกและรายละเอียดมาตรฐาน..."):
+                conn_now = st.session_state["gemini_conn_state"]
+            with st.spinner("กำลังให้ Gemini ออกแบบฉากเรื่องราวบนปกและรายละเอียดมาตรฐาน..."):
                 new_cov, new_lst = generate_gemini_cover_and_listing(
                     cfg=cfg,
                     pages=pages_data,
-                    api_key=active_gemini_key,
-                    model_name=st.session_state["gemini_conn_state"]["model"],
+                    api_key=conn_now["api_key"] or active_gemini_key,
+                    model_name=conn_now["model"],
                     custom_theme_note=theme_note,
                 )
                 st.session_state["cover_plan"] = new_cov
@@ -1412,13 +1422,15 @@ with tab1:
                 st.session_state.pop("std_art_cache_key", None)
                 st.rerun()
 
-        st.markdown("#### ปรับข้อความบนปกโดยตรง")
+        st.markdown("#### ปรับข้อความเรื่องราวบนปกโดยตรง")
         h1_edit = st.text_input("หัวข้อหลักบนปก", value=cover_plan.headline, key="cov_h1")
         h2_edit = st.text_input("หัวข้อรองบนปก", value=cover_plan.subheadline, key="cov_h2")
+        story_edit = st.text_input("ประโยคเรื่องราวบนปก", value=cover_plan.story_caption, key="cov_story")
         b_edit = st.text_input("ป้ายเน้นบนปก", value=cover_plan.badge_text, key="cov_badge")
         if st.button("อัปเดตข้อความบนปก", key="cov_save_btn"):
             cover_plan.headline = h1_edit.strip() or cover_plan.headline
             cover_plan.subheadline = h2_edit.strip() or cover_plan.subheadline
+            cover_plan.story_caption = story_edit.strip() or cover_plan.story_caption
             cover_plan.badge_text = b_edit.strip() or cover_plan.badge_text
             cover_plan.source = "Custom Edited"
             st.session_state["cover_plan"] = cover_plan
@@ -1433,25 +1445,40 @@ with tab1:
                     st.image(_ensure_valid_image_bytes(p_bytes, fallback_title=f"Page {p_num}"), caption=f"หน้า {p_num}", use_container_width=True)
 
 with tab2:
-    top_f1, top_f2 = st.columns([1.4, 1.6])
+    top_f1, top_f2, top_f3 = st.columns([1.3, 1.1, 1.2])
     with top_f1:
         picked_top_font = st.selectbox(
-            "🔤 เลือกฟอนต์หัวกรอบใบงาน (10 ฟอนต์ TpT พร้อมใช้ทันที)",
+            "🔤 ฟอนต์หัวกรอบใบงาน (15 ฟอนต์ TpT)",
             combined_font_names,
             index=combined_font_names.index(current_font_choice),
             key="top_frame_font_selector",
         )
         if picked_top_font != st.session_state["active_font_choice"]:
             st.session_state["active_font_choice"] = picked_top_font
+            _save_persisted_state({"active_font_choice": picked_top_font})
+            st.session_state.pop("std_art_cache_key", None)
+            st.rerun()
+
+    with top_f2:
+        picked_top_frame = st.selectbox(
+            "🖼️ กรอบใบงาน (เห็นผลทันที)",
+            list(FRAME_OPTIONS.keys()),
+            index=list(FRAME_OPTIONS.keys()).index(st.session_state["active_frame_choice"]),
+            key="top_frame_style_selector",
+        )
+        if picked_top_frame != st.session_state["active_frame_choice"]:
+            st.session_state["active_frame_choice"] = picked_top_frame
+            st.session_state["frame_dropdown_main"] = picked_top_frame
+            _save_persisted_state({"active_frame_choice": picked_top_frame})
             st.session_state.pop("std_art_cache_key", None)
             st.rerun()
 
     total_pdf_pages = len(pages_data) * (2 if include_answer_key else 1)
     per_batch = 12
     num_batches = max(1, math.ceil(total_pdf_pages / per_batch))
-    with top_f2:
+    with top_f3:
         batch_idx = st.selectbox(
-            f"เลือกช่วงหน้าพรีวิว (ทั้งหมด {total_pdf_pages} หน้า)",
+            f"ช่วงหน้าพรีวิว (ทั้งหมด {total_pdf_pages} หน้า)",
             list(range(num_batches)),
             format_func=lambda b: f"หน้า {b * per_batch + 1} – {min((b + 1) * per_batch, total_pdf_pages)}",
         )
