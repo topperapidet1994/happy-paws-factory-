@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import copy
 import random
+import re
 from functools import wraps
 
 import streamlit as st
@@ -10,23 +11,59 @@ from reportlab.pdfgen import canvas
 
 import worksheet_generator as wg
 
+_FRIENDLY_NOUNS = [
+    "Puppy", "Kitten", "Bear", "Bunny", "Fox", "Owl",
+    "Frog", "Turtle", "Duck", "Panda", "Koala", "Penguin",
+]
+
 
 def _grade_tag(cfg) -> str:
     meta = wg.GRADE_LEVELS.get(getattr(cfg, "grade_level", ""), {})
     return str(meta.get("grade_tag") or "Kindergarten")
 
 
-def _grade_bounds(grade_tag: str, difficulty: str) -> tuple[int, int]:
-    diff = str(difficulty or "Medium")
-    if grade_tag == "Pre-K":
-        return (1, 3 if diff == "Easy" else (4 if diff == "Medium" else 5))
-    if grade_tag == "Kindergarten":
-        return (1, 6 if diff == "Easy" else (10 if diff == "Medium" else 12))
-    if grade_tag == "Grade 1":
-        return (1, 10 if diff == "Easy" else (18 if diff == "Medium" else 20))
-    if grade_tag == "Grade 2":
-        return (5, 25 if diff == "Easy" else (45 if diff == "Medium" else 60))
-    return (10, 50 if diff == "Easy" else (85 if diff == "Medium" else 100))
+def _friendly_object_label(src, rng: random.Random) -> str:
+    raw = ""
+    if isinstance(src, (list, tuple)) and src:
+        raw = str(src[0] or "")
+    cleaned = re.sub(r"^(capture|img|image|photo|screenshot|untitled|scan)[_\s-]*", "", raw, flags=re.I)
+    cleaned = re.sub(r"[_-]+", " ", cleaned).strip()
+    # ถ้าชื่อเป็นตัวเลขล้วน หรือยาวเหมือน timestamp/รหัสไฟล์ ให้ใช้คำน่ารักแทน
+    if not cleaned or re.fullmatch(r"[\d\s]+", cleaned) or len(cleaned) > 18:
+        return rng.choice(_FRIENDLY_NOUNS)
+    return cleaned.title()
+
+
+def _resolve_topic_spec(topic_key: str, cfg) -> tuple[str, str, str]:
+    """คืน (format_kind, ชื่อหัวข้อสะอาด, คำสั่ง) สำหรับหัวข้อที่เลือก"""
+    grade_tag = _grade_tag(cfg)
+    custom_txt = str(getattr(cfg, "custom_topic", "") or "").strip()
+
+    if topic_key == "CUSTOM_TOPIC" and custom_txt:
+        low_t = custom_txt.lower()
+        if any(k in low_t for k in ("maze", "เขาวงกต")):
+            return ("maze_path", custom_txt, "Follow the maze rule from START to END.")
+        if any(k in low_t for k in ("logic", "logizz", "ตรรกะ")):
+            return ("logic_grid", custom_txt, "Solve each LOGIZZ clue puzzle and write the answer.")
+        if any(k in low_t for k in ("word", "story", "โจทย์ปัญหา", "เรื่องเล่า")):
+            return ("word_problem", custom_txt, "Read each story problem and write the exact answer.")
+        if any(k in low_t for k in ("count", "นับ")):
+            if grade_tag == "Pre-K":
+                return ("prek_spot_count", custom_txt, "Count the pictures and write the number.")
+            if grade_tag == "Grade 1":
+                return ("g1_tenframe_count", custom_txt, "Count the grouped objects and write the total.")
+            return ("count_box", custom_txt, "Count the objects and write the number.")
+        if any(k in low_t for k in ("sub", "minus", "ลบ")):
+            return ("g3_high_sub" if grade_tag == "Grade 3" else "sub_row", custom_txt, "Subtract carefully and write the answer.")
+        return ("g3_multi_add" if grade_tag == "Grade 3" else "add_row", custom_txt, "Solve each problem carefully.")
+
+    grade_map = wg.get_topics_for_grade(getattr(cfg, "grade_level", "Kindergarten (Ages 5-6)"))
+    if topic_key in grade_map:
+        raw_title, raw_inst, raw_kind = grade_map[topic_key]
+        clean_title = raw_title.split(". ", 1)[-1] if ". " in raw_title else raw_title
+        return (str(raw_kind), wg._sanitize_text(clean_title), wg._sanitize_text(raw_inst))
+
+    return ("add_row", "Math Practice", "Solve each problem carefully.")
 
 
 def _build_word_problem_item(
@@ -37,19 +74,18 @@ def _build_word_problem_item(
     rng: random.Random,
     variant_salt: int = 0,
 ) -> dict:
-    label = (src[0] if isinstance(src, (list, tuple)) and src else "critter").replace("_", " ").strip().title() or "Critter"
-    low, high = _grade_bounds(grade_tag, difficulty)
+    label = _friendly_object_label(src, rng)
     pick_mode = (idx + variant_salt + rng.randint(0, 3)) % 3
 
     if grade_tag == "Pre-K":
-        hi = min(5, max(3, high))
+        hi = 3 if difficulty == "Easy" else (4 if difficulty == "Medium" else 5)
         a = rng.randint(1, max(1, hi - 1))
         b = 1 if difficulty == "Easy" else rng.randint(1, max(1, hi - a))
         if pick_mode == 0:
             prompt = f"{label} has {a} stickers and gets {b} more. How many in all?"
             ans = str(a + b)
         elif pick_mode == 1:
-            tot = max(2, min(5, a + b))
+            tot = max(2, min(hi, a + b))
             take = 1 if difficulty != "Challenge" else rng.randint(1, tot - 1)
             prompt = f"There are {tot} {label}s. {take} leave. How many stay?"
             ans = str(tot - take)
@@ -58,7 +94,7 @@ def _build_word_problem_item(
             ans = str(a + b)
 
     elif grade_tag == "Kindergarten":
-        hi = min(10, max(5, high))
+        hi = 6 if difficulty == "Easy" else (10 if difficulty == "Medium" else 12)
         a = rng.randint(1, max(2, hi - 2))
         b = rng.randint(1, max(1, hi - a))
         if pick_mode == 0:
@@ -74,7 +110,7 @@ def _build_word_problem_item(
             ans = str(a + b)
 
     elif grade_tag == "Grade 1":
-        hi = min(20, max(10, high))
+        hi = 10 if difficulty == "Easy" else (18 if difficulty == "Medium" else 20)
         if pick_mode == 0:
             a = rng.randint(2, max(3, hi - 2))
             b = rng.randint(1, hi - a)
@@ -92,34 +128,20 @@ def _build_word_problem_item(
             ans = str(target - known)
 
     elif grade_tag == "Grade 2":
-        hi = min(60, max(25, high))
+        hi = 25 if difficulty == "Easy" else (45 if difficulty == "Medium" else 60)
         a = rng.randint(10, max(12, hi // 2))
         b = rng.randint(5, max(8, hi // 3))
         c = rng.randint(2, max(4, min(15, (a + b) // 2)))
-        if pick_mode == 0:
-            prompt = f"{label} scores {a} points, gains {b} more, then loses {c}. Final score?"
-            ans = str(a + b - c)
-        elif pick_mode == 1:
-            prompt = f"A box has {a} {label} blocks. {b} are added and {c} are put away. Left?"
-            ans = str(a + b - c)
-        else:
-            prompt = f"{label} saves {a} coins, earns {b} coins, then spends {c}. Coins left?"
-            ans = str(a + b - c)
+        prompt = f"{label} scores {a} points, gains {b} more, then loses {c}. Final score?"
+        ans = str(a + b - c)
 
     else:
-        hi = min(100, max(50, high))
+        hi = 50 if difficulty == "Easy" else (85 if difficulty == "Medium" else 100)
         a = rng.randint(20, max(25, hi // 2))
         b = rng.randint(12, max(18, hi // 3))
         c = rng.randint(5, max(10, (a + b) // 3))
-        if pick_mode == 0:
-            prompt = f"A library has {a} {label} books, gets {b} new ones, and lends {c}. Total now?"
-            ans = str(a + b - c)
-        elif pick_mode == 1:
-            prompt = f"{label} packs {a} + {b} stickers and gives away {c} stickers. How many remain?"
-            ans = str(a + b - c)
-        else:
-            prompt = f"Start with {a}, add {b}, then subtract {c}. What number do you get?"
-            ans = str(a + b - c)
+        prompt = f"Start with {a} {label}s, add {b} more, then subtract {c}. What is the result?"
+        ans = str(a + b - c)
 
     return {
         "idx": idx,
@@ -134,58 +156,35 @@ def _build_logic_item(
     idx: int,
     src,
     grade_tag: str,
-    difficulty: str,
     rng: random.Random,
-    variant_salt: int = 0,
+    used_secrets: set[int] | None = None,
 ) -> dict:
-    mode = (idx + variant_salt + rng.randint(0, 3)) % 3
-    if grade_tag == "Pre-K":
-        secret = rng.randint(2, 5)
-        if mode == 0 and secret < 5:
-            clue = f"Between {secret - 1} and {secret + 1}."
-        elif mode == 1 and secret > 1:
-            clue = f"1 more than {secret - 1}."
-        else:
-            clue = f"Count up to {secret}."
-    elif grade_tag == "Kindergarten":
-        secret = rng.randint(2, 9)
-        if mode == 0:
-            clue = f"1 more than {secret - 1} and 1 less than {secret + 1}."
-        elif mode == 1:
-            clue = f"Smaller than {secret + 2} and greater than {max(1, secret - 2)}."
-        else:
+    secrets_pool = list(range(2, 6)) if grade_tag == "Pre-K" else (
+        list(range(2, 10)) if grade_tag == "Kindergarten" else (
+            list(range(4, 20)) if grade_tag == "Grade 1" else (
+                list(range(12, 50)) if grade_tag == "Grade 2" else list(range(20, 96))
+            )
+        )
+    )
+    avail = [s for s in secrets_pool if not used_secrets or s not in used_secrets] or secrets_pool
+    secret = rng.choice(avail)
+    if used_secrets is not None:
+        used_secrets.add(secret)
+
+    if grade_tag in ("Pre-K", "Kindergarten"):
+        if idx % 2 == 1 and secret < max(secrets_pool):
             clue = f"Comes right after {secret - 1}."
+        else:
+            clue = f"Greater than {max(1, secret - 2)} and smaller than {secret + 2}."
     elif grade_tag == "Grade 1":
-        if mode == 0:
-            half_v = rng.randint(2, 9)
-            secret = half_v * 2
-            clue = f"Double of {half_v}."
-        elif mode == 1:
-            secret = rng.randint(4, 18)
+        if secret % 2 == 0 and idx % 2 == 1:
+            clue = f"Double of {secret // 2}."
+        else:
             clue = f"1 less than {secret + 1} and 2 more than {secret - 2}."
-        else:
-            secret = rng.randint(5, 19)
-            clue = f"Sum of {secret - 2} and 2."
     elif grade_tag == "Grade 2":
-        secret = rng.randint(12, 48)
-        if mode == 0:
-            tens_v = secret // 10
-            ones_v = secret % 10
-            clue = f"{tens_v} tens and {ones_v} ones."
-        elif mode == 1:
-            clue = f"5 more than {secret - 5} and 3 less than {secret + 3}."
-        else:
-            clue = f"Start at {max(1, secret - 8)}, add 8."
+        clue = f"{secret // 10} tens and {secret % 10} ones."
     else:
-        secret = rng.randint(20, 95)
-        if mode == 0:
-            tens_v = secret // 10
-            ones_v = secret % 10
-            clue = f"{tens_v} tens + {ones_v} ones, then + 0."
-        elif mode == 1:
-            clue = f"10 more than {secret - 10} and 4 less than {secret + 4}."
-        else:
-            clue = f"{secret + 7} minus 7."
+        clue = f"Start at {max(1, secret - 10)}, add 10, then {secret - (max(1, secret - 10) + 10):+d}."
 
     return {
         "idx": idx,
@@ -286,7 +285,7 @@ def _recompute_item_answer_100pct(item: dict, page_kind: str) -> dict:
         fixed["correct_idx"] = c_idx
         labels = ["A", "B"] if kind == "prek_ab_copy" else ["A", "B", "C"]
         chosen = choices[c_idx]
-        lbl_txt = str(chosen[0] if isinstance(chosen, (list, tuple)) else chosen).replace("_", " ").title()[:10]
+        lbl_txt = _friendly_object_label(chosen, random.Random(c_idx + 1))[:10]
         fixed["answer"] = f"{labels[c_idx]} ({lbl_txt})"
 
     return fixed
@@ -333,6 +332,45 @@ def _patch_topics_and_new_formats():
         wg.TOPICS.update(_g_map)
 
 
+def _populate_custom_format_items(page, cfg, pool, rng, variant_salt: int):
+    grade_tag = _grade_tag(cfg)
+    if page.format_kind == "word_problem":
+        n_q = 4 if grade_tag in ("Pre-K", "Kindergarten") else 5
+        srcs = wg.pick_unique_sources(n_q, rng, pool)
+        page.items = [
+            _build_word_problem_item(i + 1, srcs[i], grade_tag, cfg.difficulty, rng, variant_salt=variant_salt + i)
+            for i in range(n_q)
+        ]
+    elif page.format_kind == "logic_grid":
+        n_q = 4 if grade_tag in ("Pre-K", "Kindergarten") else 5
+        srcs = wg.pick_unique_sources(n_q, rng, pool)
+        used_secrets: set[int] = set()
+        page.items = [
+            _build_logic_item(i + 1, srcs[i], grade_tag, rng, used_secrets=used_secrets)
+            for i in range(n_q)
+        ]
+    elif page.format_kind == "maze_path":
+        rows, cols = (4, 4) if grade_tag in ("Pre-K", "Kindergarten") else (5, 5)
+        grid, path, path_set, rule_text = _build_maze_grid(rows, cols, grade_tag, rng, variant_salt=variant_salt)
+        badge = wg.pick_unique_sources(1, rng, pool)[0]
+        page.extra = {
+            "rows": rows,
+            "cols": cols,
+            "grid": grid,
+            "path": path,
+            "path_set": [[r, c] for r, c in sorted(path_set)],
+            "rule_text": rule_text,
+        }
+        page.items = [
+            {
+                "idx": 1,
+                "kind": "maze_path",
+                "src": badge,
+                "answer": f"{len(path)} steps",
+            }
+        ]
+
+
 def _patch_page_generation_and_verification():
     orig_single = wg.generate_single_page_data
     orig_packet = wg.generate_packet_data
@@ -350,72 +388,152 @@ def _patch_page_generation_and_verification():
         global_seen=None,
         variant_offset=None,
     ):
-        page = orig_single(
-            page_num=page_num,
-            topic=topic,
-            cfg=cfg,
-            pool=pool,
-            rng=rng,
-            variant_index=variant_index,
-            single_topic_mode=single_topic_mode,
-            page_seen=page_seen,
-            global_seen=global_seen,
-            variant_offset=variant_offset,
-        )
         grade_tag = _grade_tag(cfg)
         eff_off = int(variant_offset if variant_offset is not None else getattr(cfg, "variant_offset", 0) or 0)
-        salt = eff_off * 31 + int(variant_index or 0) * 7 + int(page_num or 1)
+        set_badge = f" • Set #{eff_off + 1}" if eff_off > 0 else ""
 
+        if single_topic_mode:
+            locked_kind, locked_title, locked_inst = _resolve_topic_spec(topic, cfg)
+            locked_cfg = copy.copy(cfg)
+            locked_cfg.topic_choice = "ALL_IN_GRADE"
+            locked_cfg.custom_topic = ""
+            grade_map = wg.get_topics_for_grade(getattr(cfg, "grade_level", "Kindergarten (Ages 5-6)"))
+            matching_key = next(
+                (k for k, (_, _, knd) in grade_map.items() if knd == locked_kind),
+                next(iter(grade_map.keys())),
+            )
+            page = orig_single(
+                page_num=page_num,
+                topic=matching_key,
+                cfg=locked_cfg,
+                pool=pool,
+                rng=rng,
+                variant_index=0,
+                single_topic_mode=False,
+                page_seen=page_seen,
+                global_seen=global_seen,
+                variant_offset=eff_off,
+            )
+            page.topic = topic
+            page.format_kind = locked_kind
+            page.title = wg._sanitize_text(f"{locked_title} ({grade_tag}){set_badge}")
+            page.instruction = wg._sanitize_text(f"{locked_inst}  •  {cfg.difficulty}")
+            for it in page.items:
+                it["kind"] = locked_kind
+        else:
+            page = orig_single(
+                page_num=page_num,
+                topic=topic,
+                cfg=cfg,
+                pool=pool,
+                rng=rng,
+                variant_index=variant_index,
+                single_topic_mode=False,
+                page_seen=page_seen,
+                global_seen=global_seen,
+                variant_offset=variant_offset,
+            )
+
+        salt = eff_off * 31 + int(variant_index or 0) * 7 + int(page_num or 1)
         if getattr(cfg, "frame_style", "Auto (Varied)") == "Auto (Varied)":
             page.layout_id = (page.layout_id + eff_off * 17 + page_num * 11) % 100000
         pal_idx = (rng.randrange(len(wg.PALETTES)) + eff_off + page_num) % len(wg.PALETTES)
         page.accent_hex, page.tint_hex = wg.PALETTES[pal_idx]
 
-        if page.format_kind == "word_problem":
-            n_q = 4 if grade_tag in ("Pre-K", "Kindergarten") else 5
-            srcs = wg.pick_unique_sources(n_q, rng, pool)
-            page.items = [
-                _build_word_problem_item(i + 1, srcs[i], grade_tag, cfg.difficulty, rng, variant_salt=salt + i)
-                for i in range(n_q)
-            ]
-        elif page.format_kind == "logic_grid":
-            n_q = 4 if grade_tag in ("Pre-K", "Kindergarten") else 5
-            srcs = wg.pick_unique_sources(n_q, rng, pool)
-            page.items = [
-                _build_logic_item(i + 1, srcs[i], grade_tag, cfg.difficulty, rng, variant_salt=salt + i)
-                for i in range(n_q)
-            ]
-        elif page.format_kind == "maze_path":
-            rows, cols = (4, 4) if grade_tag in ("Pre-K", "Kindergarten") else (5, 5)
-            grid, path, path_set, rule_text = _build_maze_grid(rows, cols, grade_tag, rng, variant_salt=salt)
-            badge = wg.pick_unique_sources(1, rng, pool)[0]
-            page.extra = {
-                "rows": rows,
-                "cols": cols,
-                "grid": grid,
-                "path": path,
-                "path_set": [[r, c] for r, c in sorted(path_set)],
-                "rule_text": rule_text,
-            }
-            page.items = [
-                {
-                    "idx": 1,
-                    "kind": "maze_path",
-                    "src": badge,
-                    "answer": f"{len(path)} steps",
-                }
-            ]
-
+        _populate_custom_format_items(page, cfg, pool, rng, variant_salt=salt)
         page.items = [_recompute_item_answer_100pct(it, page.format_kind) for it in page.items]
         return page
 
     @wraps(orig_packet)
     def enhanced_packet(cfg, categories_map, variant_offset=None):
         pages = orig_packet(cfg, categories_map, variant_offset=variant_offset)
+        grade_map = wg.get_topics_for_grade(getattr(cfg, "grade_level", "Kindergarten (Ages 5-6)"))
+        if getattr(cfg, "topic_choice", "") == "CUSTOM_TOPIC" and str(getattr(cfg, "custom_topic", "") or "").strip():
+            active_topics = ["CUSTOM_TOPIC"]
+        else:
+            active_topics = [t for t in (getattr(cfg, "selected_topics", None) or []) if t in grade_map] or list(grade_map.keys())
+
+        # ถ้าเลือกหัวข้อเดียว (1 หัวข้อ) บังคับให้ทุกหน้าเป็นรูปแบบและหัวข้อเดียวกันล้วน ๆ
+        if len(active_topics) == 1 and pages:
+            only_topic = active_topics[0]
+            locked_kind, locked_title, locked_inst = _resolve_topic_spec(only_topic, cfg)
+            grade_tag = _grade_tag(cfg)
+            eff_off = int(variant_offset if variant_offset is not None else getattr(cfg, "variant_offset", 0) or 0)
+            set_badge = f" • Set #{eff_off + 1}" if eff_off > 0 else ""
+            pool = wg.get_pool_for_categories(categories_map, getattr(cfg, "selected_categories", None))
+            locked_pages = []
+            for idx_p, old_p in enumerate(pages, start=1):
+                p_rng = random.Random(int(getattr(cfg, "seed", 2026)) + idx_p * 8191 + eff_off * 104729)
+                pg = generate_single_page_data_pure_single(
+                    orig_single=orig_single,
+                    page_num=idx_p,
+                    topic=only_topic,
+                    locked_kind=locked_kind,
+                    locked_title=locked_title,
+                    locked_inst=locked_inst,
+                    grade_tag=grade_tag,
+                    set_badge=set_badge,
+                    cfg=cfg,
+                    pool=pool,
+                    rng=p_rng,
+                    eff_off=eff_off,
+                )
+                locked_pages.append(pg)
+            pages = locked_pages
+
         return _verify_and_fix_packet_100pct(pages)
 
     wg.generate_single_page_data = enhanced_single_page
     wg.generate_packet_data = enhanced_packet
+
+
+def generate_single_page_data_pure_single(
+    orig_single,
+    page_num: int,
+    topic: str,
+    locked_kind: str,
+    locked_title: str,
+    locked_inst: str,
+    grade_tag: str,
+    set_badge: str,
+    cfg,
+    pool,
+    rng: random.Random,
+    eff_off: int,
+):
+    locked_cfg = copy.copy(cfg)
+    locked_cfg.topic_choice = "ALL_IN_GRADE"
+    locked_cfg.custom_topic = ""
+    grade_map = wg.get_topics_for_grade(getattr(cfg, "grade_level", "Kindergarten (Ages 5-6)"))
+    matching_key = next(
+        (k for k, (_, _, knd) in grade_map.items() if knd == locked_kind),
+        next(iter(grade_map.keys())),
+    )
+    pg = orig_single(
+        page_num=page_num,
+        topic=matching_key,
+        cfg=locked_cfg,
+        pool=pool,
+        rng=rng,
+        variant_index=0,
+        single_topic_mode=False,
+        page_seen=set(),
+        global_seen=set(),
+        variant_offset=eff_off,
+    )
+    pg.topic = topic
+    pg.format_kind = locked_kind
+    pg.title = wg._sanitize_text(f"{locked_title} ({grade_tag}){set_badge}")
+    pg.instruction = wg._sanitize_text(f"{locked_inst}  •  {cfg.difficulty}")
+    if getattr(cfg, "frame_style", "Auto (Varied)") == "Auto (Varied)":
+        pg.layout_id = (pg.layout_id + eff_off * 17 + page_num * 11) % 100000
+    pal_idx = (rng.randrange(len(wg.PALETTES)) + eff_off + page_num) % len(wg.PALETTES)
+    pg.accent_hex, pg.tint_hex = wg.PALETTES[pal_idx]
+    for it in pg.items:
+        it["kind"] = locked_kind
+    _populate_custom_format_items(pg, cfg, pool, rng, variant_salt=eff_off * 31 + page_num * 7)
+    pg.items = [_recompute_item_answer_100pct(it, pg.format_kind) for it in pg.items]
+    return pg
 
 
 def _patch_pdf_renderer_for_new_formats():
@@ -528,10 +646,10 @@ def _patch_app_100pct_fix_and_refresh():
 
 
 def apply_studio_patches():
-    if st.session_state.get("_studio_patches_applied_v2"):
+    if st.session_state.get("_studio_patches_applied_v4"):
         return
     _patch_topics_and_new_formats()
     _patch_page_generation_and_verification()
     _patch_pdf_renderer_for_new_formats()
     _patch_app_100pct_fix_and_refresh()
-    st.session_state["_studio_patches_applied_v2"] = True
+    st.session_state["_studio_patches_applied_v4"] = True
