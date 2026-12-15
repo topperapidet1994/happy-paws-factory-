@@ -34,9 +34,9 @@ GRADE_LEVELS = {
 }
 
 DIFFICULTY_PROFILES = {
-    "Easy": {"label": "Easy", "scale": 0.65, "rows_boost": -1},
-    "Medium": {"label": "Medium", "scale": 0.90, "rows_boost": 0},
-    "Challenge": {"label": "Challenge", "scale": 1.0, "rows_boost": 1},
+    "Easy": {"label": "Easy", "scale": 0.55, "rows_boost": -1},
+    "Medium": {"label": "Medium", "scale": 0.85, "rows_boost": 0},
+    "Challenge": {"label": "Challenge", "scale": 1.15, "rows_boost": 1},
 }
 
 FRAME_OPTIONS = {
@@ -445,14 +445,49 @@ def pick_unique_sources(
 
 
 def _number_range(cfg: WorksheetConfig, grade_tag: str) -> tuple[int, int]:
+    """คำนวณช่วงตัวเลขตามระดับชั้นและระดับความยาก (Easy / Medium / Challenge) ให้ชัดเจนในแต่ละชั้น"""
     g = GRADE_LEVELS.get(cfg.grade_level, GRADE_LEVELS["Kindergarten (Ages 5-6)"])
     d = DIFFICULTY_PROFILES.get(cfg.difficulty, DIFFICULTY_PROFILES["Medium"])
-    low = g["min_n"]
-    high = max(low + 2, min(g["max_n"], int(round(g["max_n"] * d["scale"]))))
+    base_low = int(g["min_n"])
+    base_high = int(g["max_n"])
+
     if grade_tag == "Pre-K":
         low = 1
-        high = 3 if cfg.difficulty == "Easy" else (4 if cfg.difficulty == "Medium" else 5)
-    return low, high
+        if cfg.difficulty == "Easy":
+            high = 3
+        elif cfg.difficulty == "Challenge":
+            high = 5
+        else:
+            high = 4
+        return low, high
+
+    low = base_low
+    if cfg.difficulty == "Easy":
+        low = max(1, int(round(base_low * 0.7))) if base_low > 2 else 1
+        high = max(low + 3, int(round(base_high * float(d["scale"]))))
+    elif cfg.difficulty == "Challenge":
+        low = min(max(1, base_high // 4), base_low + max(1, (base_high - base_low) // 8))
+        high = max(low + 4, min(int(base_high * 1.25), int(round(base_high * float(d["scale"])))))
+    else:
+        high = max(low + 3, min(base_high, int(round(base_high * float(d["scale"])))))
+
+    return low, max(low + 2, high)
+
+
+def _max_sum_for_grade_and_diff(cfg: WorksheetConfig, grade_tag: str) -> int:
+    """คำนวณเพดานผลบวก/ตัวตั้งตามระดับชั้นและความยาก"""
+    g = GRADE_LEVELS.get(cfg.grade_level, GRADE_LEVELS["Kindergarten (Ages 5-6)"])
+    d = DIFFICULTY_PROFILES.get(cfg.difficulty, DIFFICULTY_PROFILES["Medium"])
+    base_add = int(g["max_add"])
+
+    if grade_tag == "Pre-K":
+        return {"Easy": 3, "Medium": 4, "Challenge": 5}.get(cfg.difficulty, 4)
+
+    if cfg.difficulty == "Easy":
+        return max(4, int(round(base_add * float(d["scale"]))))
+    if cfg.difficulty == "Challenge":
+        return max(6, int(round(base_add * float(d["scale"]))))
+    return max(5, int(round(base_add * float(d["scale"]))))
 
 
 def _row_count_for_grade_and_diff(
@@ -468,7 +503,8 @@ def _row_count_for_grade_and_diff(
     base = default_even if (variant_index % 2 == 0) else default_odd
     if grade_tag == "Pre-K":
         base = min(3, base)
-    return max(3, min(5, base + boost + jitter))
+        return max(2, min(4, base + boost + jitter))
+    return max(3, min(6, base + boost + jitter))
 
 
 def _clean_label(raw: str) -> str:
@@ -869,9 +905,9 @@ def generate_single_page_data(
 
     elif kind in ("count_box", "prek_spot_count", "g1_tenframe_count"):
         if grade_tag == "Pre-K":
-            grid_shapes = [(1, 3), (2, 2)]
+            grid_shapes = [(1, 2), (2, 2)] if cfg.difficulty == "Easy" else [(2, 2), (1, 3)]
         elif cfg.difficulty == "Easy":
-            grid_shapes = [(2, 2), (1, 4)]
+            grid_shapes = [(2, 2), (1, 3)]
         elif cfg.difficulty == "Challenge" or grade_tag in ("Grade 2", "Grade 3"):
             grid_shapes = [(2, 3), (3, 3)]
         else:
@@ -1065,10 +1101,8 @@ def generate_single_page_data(
             page.items.append(item)
 
     elif kind in ("add_row", "sub_row", "double_add"):
-        g_meta = GRADE_LEVELS.get(cfg.grade_level, GRADE_LEVELS["Kindergarten (Ages 5-6)"])
-        d_scale = DIFFICULTY_PROFILES.get(cfg.difficulty, DIFFICULTY_PROFILES["Medium"])["scale"]
-        max_sum = max(5, min(g_meta["max_add"], int(round(g_meta["max_add"] * d_scale))))
-        num_q = 8 if cfg.difficulty == "Easy" else (10 if cfg.difficulty == "Medium" else 12)
+        max_sum = _max_sum_for_grade_and_diff(cfg, grade_tag)
+        num_q = 6 if cfg.difficulty == "Easy" else (10 if cfg.difficulty == "Medium" else 12)
         srcs = pick_unique_sources(num_q, rng, pool)
 
         for i in range(num_q):
@@ -1141,7 +1175,7 @@ def generate_single_page_data(
             page.items.append(item)
 
     else:
-        rows = 8 if cfg.difficulty == "Easy" else (10 if cfg.difficulty == "Medium" else 12)
+        rows = 6 if cfg.difficulty == "Easy" else (10 if cfg.difficulty == "Medium" else 12)
         srcs = pick_unique_sources(rows, rng, pool)
         for i in range(rows):
             item = _build_expr_item(
@@ -1618,12 +1652,12 @@ def draw_fallback_animal(c: canvas.Canvas, x: float, y: float, w: float, h: floa
     c.saveState()
     c.setStrokeColor(colors.HexColor("#1E293B"))
     c.setFillColor(colors.HexColor("#E0F2FE"))
-    c.setLineWidth(1.2)
+    c.setLineWidth(1.3)
     cx, cy = x + w / 2.0, y + h / 2.0
-    r = min(w, h) * 0.34
-    c.circle(cx, cy, r * 0.82, stroke=1, fill=1)
-    c.circle(cx - r * 0.62, cy + r * 0.62, r * 0.25, stroke=1, fill=1)
-    c.circle(cx + r * 0.62, cy + r * 0.62, r * 0.25, stroke=1, fill=1)
+    r = min(w, h) * 0.38
+    c.circle(cx, cy, r * 0.85, stroke=1, fill=1)
+    c.circle(cx - r * 0.62, cy + r * 0.62, r * 0.26, stroke=1, fill=1)
+    c.circle(cx + r * 0.62, cy + r * 0.62, r * 0.26, stroke=1, fill=1)
     c.restoreState()
 
 
@@ -1652,8 +1686,8 @@ def draw_animal_image(
         draw_fallback_animal(c, ox, oy, eff_w, eff_h)
         return
     reader, (iw, ih) = cached
-    pad_x = max(1.0, eff_w * 0.05)
-    pad_y = max(1.0, eff_h * 0.05)
+    pad_x = max(0.8, eff_w * 0.035)
+    pad_y = max(0.8, eff_h * 0.035)
     avail_w = max(2.0, eff_w - 2 * pad_x)
     avail_h = max(2.0, eff_h - 2 * pad_y)
     scale = min(avail_w / iw, avail_h / ih)
@@ -1682,7 +1716,7 @@ def _cluster_grid_dims(count: int, w: float, h: float) -> tuple[int, int]:
     if count <= 1:
         return (1, 1)
     if count == 2:
-        return (1, 2) if w >= h * 1.15 else (2, 1)
+        return (1, 2) if w >= h * 1.1 else (2, 1)
     if count <= 4:
         return (2, 2)
     if count <= 6:
@@ -1719,11 +1753,11 @@ def draw_animal_cluster(
     rows, cols = _cluster_grid_dims(count, w, h)
     rows = max(rows, math.ceil(count / cols))
 
-    gap_x = min(4.0, max(1.0, w * 0.02))
-    gap_y = min(4.0, max(1.0, h * 0.025))
+    gap_x = min(3.5, max(0.8, w * 0.015))
+    gap_y = min(3.5, max(0.8, h * 0.02))
     slot_w = max(2.0, (w - gap_x * (cols - 1)) / cols)
     slot_h = max(2.0, (h - gap_y * (rows - 1)) / rows)
-    max_single_dim = min(slot_w, slot_h, 74.0 if count == 1 else 60.0)
+    max_single_dim = min(slot_w, slot_h, 96.0 if count <= 2 else (82.0 if count <= 5 else 70.0))
 
     for idx in range(count):
         r, col = divmod(idx, cols)
@@ -1796,9 +1830,9 @@ def draw_page_chrome(
 ):
     accent = colors.HexColor("#DC2626") if is_answer_overlay else colors.HexColor(page.accent_hex)
     tint = colors.HexColor("#FEF2F2") if is_answer_overlay else colors.HexColor(page.tint_hex)
-    margin_x = 0.36 * inch
-    margin_top = 0.30 * inch
-    margin_bottom = 0.42 * inch
+    margin_x = 0.34 * inch
+    margin_top = 0.28 * inch
+    margin_bottom = 0.38 * inch
     content_w = page_w - 2 * margin_x
 
     c.saveState()
@@ -1959,13 +1993,13 @@ def render_page_items(
             c.setFillColor(accent)
             c.setFont("Helvetica-Bold", 12.0)
             c.drawString(x + 12, ry + rh - 18, f"{item['idx']}.")
-            icon_sz = min(44.0, rh * 0.50)
-            draw_animal_image(c, item.get("src") or page.badge_src, x + 32, ry + (rh - icon_sz) / 2.0, icon_sz, icon_sz, max_dim=icon_sz)
+            icon_sz = min(56.0, rh * 0.62)
+            draw_animal_image(c, item.get("src") or page.badge_src, x + 30, ry + (rh - icon_sz) / 2.0, icon_sz, icon_sz, max_dim=icon_sz)
             vals3 = item.get("seq_vals", [1, 2, 3])
             blank_pos = int(item.get("blank_idx", 1))
             box_w, box_h = 64.0, min(44.0, rh * 0.56)
             step_w = 96.0
-            start_x = x + (w - (3 * box_w + 2 * (step_w - box_w))) / 2.0 + 20.0
+            start_x = x + (w - (3 * box_w + 2 * (step_w - box_w))) / 2.0 + 24.0
             mid_y = ry + rh / 2.0
             for pos in range(3):
                 sx = start_x + pos * step_w
@@ -1997,8 +2031,8 @@ def render_page_items(
             c.drawString(x + 12, ry + rh - 18, f"{item['idx']}.")
             ln = int(item.get("left_n", 1))
             op_s = item.get("op_sym", "+")
-            cluster_w = w * 0.44
-            draw_animal_cluster(c, item.get("src") or page.badge_src, x + 30, ry + 8, cluster_w, max(24.0, rh - 16), ln, jitter_seed=page.layout_id + idx)
+            cluster_w = w * 0.48
+            draw_animal_cluster(c, item.get("src") or page.badge_src, x + 28, ry + 6, cluster_w, max(26.0, rh - 12), ln, jitter_seed=page.layout_id + idx)
             eq_x = x + 36 + cluster_w
             mid_y = ry + rh / 2.0
             c.setFillColor(colors.HexColor("#0F172A"))
@@ -2031,7 +2065,7 @@ def render_page_items(
             seq_w = max(30.0, panel_x - 16 - (x + 10))
             slot_w = max(18.0, (seq_w - 8 * max(1, len(seq) - 1)) / max(1, len(seq)))
             for s_idx, src in enumerate(seq):
-                draw_animal_image(c, src, x + 10 + s_idx * (slot_w + 8), ry + 8, slot_w, max(20.0, rh - 16), max_dim=min(slot_w, rh - 16, 62.0))
+                draw_animal_image(c, src, x + 10 + s_idx * (slot_w + 8), ry + 6, slot_w, max(22.0, rh - 12), max_dim=min(slot_w, rh - 12, 78.0))
             choices = item.get("choices", [])
             c_idx_ans = item.get("correct_idx", 0)
             ch_w = max(20.0, (panel_w - 18) / 2.0)
@@ -2047,7 +2081,7 @@ def render_page_items(
                 c.setFillColor(colors.HexColor("#DC2626") if is_right else accent)
                 c.setFont(font_name, 9.0)
                 c.drawString(cx + 4, cy + ch_h - 11, ["A", "B"][c_i])
-                draw_animal_image(c, c_src, cx + 4, cy + 4, max(12.0, ch_w - 8), max(14.0, ch_h - 15), max_dim=min(ch_w - 8, ch_h - 15, 50.0))
+                draw_animal_image(c, c_src, cx + 4, cy + 4, max(12.0, ch_w - 8), max(14.0, ch_h - 15), max_dim=min(ch_w - 8, ch_h - 15, 64.0))
             c.restoreState()
 
     elif kind == "seq_5_fill2":
@@ -2066,7 +2100,7 @@ def render_page_items(
             c.setFont("Helvetica-Bold", 11.0)
             c.drawString(x + 10, ry + rh - 15, f"{item['idx']}.")
 
-            icon_sz = min(34.0, max(22.0, rh * 0.44))
+            icon_sz = min(46.0, max(28.0, rh * 0.58))
             draw_animal_image(c, item.get("src") or page.badge_src, x + 26.0, ry + (rh - icon_sz) / 2.0, icon_sz, icon_sz, max_dim=icon_sz)
 
             seq_vals = item.get("seq_vals", [1, 2, 3, 4, 5])
@@ -2134,7 +2168,7 @@ def render_page_items(
                 img_bot = cy + 5.0 + ans_reserve
 
             img_h = max(18.0, img_top - img_bot)
-            draw_animal_cluster(c, item["src"], cx + 6, img_bot, cw - 12, img_h, item["count"], jitter_seed=page.layout_id + idx)
+            draw_animal_cluster(c, item["src"], cx + 5, img_bot, cw - 10, img_h, item["count"], jitter_seed=page.layout_id + idx)
             c.restoreState()
 
     elif kind == "compare_sym":
@@ -2157,12 +2191,12 @@ def render_page_items(
             ans_sym = _cmp_symbol(ln, rn)
             draw_answer_box(c, mid_x, mid_y, box_sz, box_sz, accent, "> / < / =", overlay_answer=ans_sym if is_answer_overlay else None, font_name=font_name)
 
-            left_x = x + 8
-            left_w = max(24.0, (mid_x - 8) - left_x)
-            right_x = mid_x + box_sz + 8
-            right_w = max(24.0, (x + w - 8) - right_x)
-            inner_y = ry + 6
-            inner_h = max(18.0, rh - 12)
+            left_x = x + 7
+            left_w = max(24.0, (mid_x - 7) - left_x)
+            right_x = mid_x + box_sz + 7
+            right_w = max(24.0, (x + w - 7) - right_x)
+            inner_y = ry + 5
+            inner_h = max(18.0, rh - 10)
             draw_animal_cluster(c, item["left_src"], left_x, inner_y, left_w, inner_h, ln, jitter_seed=page.layout_id + idx * 2)
             draw_animal_cluster(c, item["right_src"], right_x, inner_y, right_w, inner_h, rn, jitter_seed=page.layout_id + idx * 2 + 1)
             c.restoreState()
@@ -2184,7 +2218,7 @@ def render_page_items(
             c.setFillColor(colors.white if idx % 2 == 0 else tint)
             c.setLineWidth(1.2)
             c.roundRect(x, ry, left_w, rh, radius=8, stroke=1, fill=1)
-            draw_animal_cluster(c, item["src"], x + 6, ry + 5, left_w - 12, max(18.0, rh - 10), item["count"], jitter_seed=page.layout_id + idx)
+            draw_animal_cluster(c, item["src"], x + 5, ry + 4, left_w - 10, max(18.0, rh - 8), item["count"], jitter_seed=page.layout_id + idx)
 
             rx = x + w - right_w
             ny = ry + (rh - num_box_h) / 2.0
@@ -2226,8 +2260,8 @@ def render_page_items(
             c.roundRect(x, ry, w, rh, radius=8, stroke=1, fill=1)
 
             prompt_h = 16.0
-            img_bot = ry + prompt_h + 6.0
-            img_top = ry + rh - 6.0
+            img_bot = ry + prompt_h + 5.0
+            img_top = ry + rh - 5.0
             img_h = max(16.0, img_top - img_bot)
 
             ans_bw = 62.0
@@ -2236,11 +2270,11 @@ def render_page_items(
             ans_by = img_bot + (img_h - ans_bh) / 2.0
             draw_answer_box(c, ans_bx, ans_by, ans_bw, ans_bh, accent, "Answer", overlay_answer=item["answer"] if is_answer_overlay else None, font_name=font_name)
 
-            groups_w = max(44.0, (ans_bx - 14.0) - (x + 10.0))
-            half_w = max(18.0, (groups_w - 14.0) / 2.0)
+            groups_w = max(44.0, (ans_bx - 12.0) - (x + 8.0))
+            half_w = max(18.0, (groups_w - 12.0) / 2.0)
 
-            draw_animal_cluster(c, item["left_src"], x + 10.0, img_bot, half_w, img_h, item["left_n"], jitter_seed=page.layout_id + idx * 2)
-            draw_animal_cluster(c, item["right_src"], x + 10.0 + half_w + 14.0, img_bot, half_w, img_h, item["right_n"], jitter_seed=page.layout_id + idx * 2 + 1)
+            draw_animal_cluster(c, item["left_src"], x + 8.0, img_bot, half_w, img_h, item["left_n"], jitter_seed=page.layout_id + idx * 2)
+            draw_animal_cluster(c, item["right_src"], x + 8.0 + half_w + 12.0, img_bot, half_w, img_h, item["right_n"], jitter_seed=page.layout_id + idx * 2 + 1)
 
             ask_max = item.get("ask_max", page.extra.get("ask_max", kind == "pick_max"))
             c.setFillColor(accent)
@@ -2327,7 +2361,7 @@ def render_page_items(
             slot_w = max(14.0, (seq_w - 6 * (len(seq) - 1)) / len(seq))
             for s_idx, src in enumerate(seq):
                 sx = x + 8 + s_idx * (slot_w + 6)
-                draw_animal_image(c, src, sx, ry + 7, slot_w, max(18.0, rh - 14), max_dim=min(slot_w, rh - 14, 58.0))
+                draw_animal_image(c, src, sx, ry + 6, slot_w, max(20.0, rh - 12), max_dim=min(slot_w, rh - 12, 74.0))
 
             choices = item["choices"]
             labels = ["A", "B", "C"]
@@ -2345,7 +2379,7 @@ def render_page_items(
                 c.setFillColor(colors.HexColor("#DC2626") if is_right else accent)
                 c.setFont(font_name, 8.0)
                 c.drawString(cx + 3, cy + ch_h - 10, labels[c_idx])
-                draw_animal_image(c, c_src, cx + 3, cy + 3, max(10.0, ch_w - 6), max(12.0, ch_h - 13), max_dim=min(ch_w - 6, ch_h - 13, 46.0))
+                draw_animal_image(c, c_src, cx + 3, cy + 3, max(10.0, ch_w - 6), max(12.0, ch_h - 13), max_dim=min(ch_w - 6, ch_h - 13, 58.0))
             c.restoreState()
 
     else:
