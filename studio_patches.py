@@ -246,18 +246,14 @@ def _build_visual_logizz_page(page, cfg, pool, rng: random.Random, variant_salt:
         ]
 
     else:
-        if grade_tag == "Pre-K":
+        if grade_tag in ("Pre-K", "Kindergarten"):
             val2 = rng.randint(1, 2)
             mult2 = 2
             mult1 = 2
-        elif grade_tag == "Kindergarten":
-            val2 = rng.randint(1, 3)
-            mult2 = rng.choice([2, 3])
-            mult1 = rng.choice([2, 3])
         else:
-            val2 = rng.randint(2, 5)
+            val2 = rng.randint(2, 4)
             mult2 = rng.choice([2, 3])
-            mult1 = rng.choice([2, 3])
+            mult1 = 2
 
         val1 = val2 * mult2
         val0 = val1 * mult1
@@ -566,7 +562,7 @@ def _draw_visual_logizz(
     safe_font = font_name if font_name in ("Helvetica-Bold", "Helvetica", "Times-Bold", "Courier-Bold") else "Helvetica-Bold"
 
     def _safe_draw_icon(src_obj, ix, iy, sz):
-        sz_clamped = max(12.0, float(sz))
+        sz_clamped = max(16.0, float(sz))
         try:
             wg.draw_animal_image(c, src_obj, ix, iy, sz_clamped, sz_clamped, max_dim=sz_clamped)
         except Exception:
@@ -578,18 +574,18 @@ def _draw_visual_logizz(
         vals = extra.get("vals") or [1, 2, 3]
         final_ans = extra.get("final_answer", sum(vals))
 
-        eq_area_h = h * 0.60
+        eq_area_h = h * 0.62
         gap = 8.0
-        row_h = max(44.0, (eq_area_h - gap * 2) / 3.0)
+        row_h = max(54.0, (eq_area_h - gap * 2) / 3.0)
         for idx, eq in enumerate(eqs[:3]):
             ry = top_y - (idx + 1) * row_h - idx * gap
             c.setStrokeColor(accent)
             c.setFillColor(colors.white if idx % 2 == 0 else tint)
-            c.setLineWidth(1.5)
+            c.setLineWidth(1.6)
             c.roundRect(x, ry, w, row_h, radius=10, stroke=1, fill=1)
 
             badge_r = 10.5
-            bx_c = x + 20.0
+            bx_c = x + 18.0
             by_c = ry + row_h / 2.0
             c.setFillColor(accent)
             c.circle(bx_c, by_c, badge_r, stroke=0, fill=1)
@@ -598,11 +594,10 @@ def _draw_visual_logizz(
             c.drawCentredString(bx_c, by_c - 3.5, str(idx + 1))
 
             slots = eq.get("slots", [0, 0, 0])
-            # ปรับขนาดภาพในสมการให้พอดีกับความสูงแถวและระยะห่างแนวนอน
-            im_sz = max(20.0, min(32.0, row_h * 0.56))
-            cur_x = x + 44.0
-            avail_eq_w = max(90.0, w - 160.0)
-            step_w = avail_eq_w / 3.0
+            # จัดสมการให้รูปใหญ่ ชิดเครื่องหมาย + พอดี ไม่เว้นที่ว่างทิ้งเปล่า
+            im_sz = max(32.0, min(48.0, row_h * 0.78))
+            plus_gap = 18.0
+            cur_x = x + 36.0
             for s_i, sym_idx in enumerate(slots):
                 _safe_draw_icon(
                     srcs[sym_idx % len(srcs)],
@@ -610,42 +605,44 @@ def _draw_visual_logizz(
                     ry + (row_h - im_sz) / 2.0,
                     im_sz,
                 )
-                cur_x += im_sz + 6.0
+                cur_x += im_sz
                 if s_i < len(slots) - 1:
                     c.setFillColor(colors.HexColor("#0F172A"))
-                    c.setFont(safe_font, 14.0)
-                    c.drawString(cur_x, ry + row_h / 2.0 - 4.5, "+")
-                    cur_x += max(16.0, step_w - im_sz - 6.0)
+                    c.setFont(safe_font, 16.0)
+                    c.drawCentredString(cur_x + plus_gap / 2.0, ry + row_h / 2.0 - 5.0, "+")
+                    cur_x += plus_gap
 
+            eq_sign_x = max(cur_x + 14.0, x + w - 96.0)
             c.setFillColor(colors.HexColor("#0F172A"))
-            c.setFont(safe_font, 14.5)
-            c.drawString(x + w - 98.0, ry + row_h / 2.0 - 4.5, "=")
+            c.setFont(safe_font, 16.0)
+            c.drawCentredString(eq_sign_x, ry + row_h / 2.0 - 5.0, "=")
 
-            tot_bw, tot_bh = 56.0, max(24.0, min(34.0, row_h * 0.62))
+            tot_bw, tot_bh = 60.0, max(30.0, min(42.0, row_h * 0.70))
+            tot_bx = min(x + w - tot_bw - 12.0, eq_sign_x + 14.0)
             c.setStrokeColor(accent)
             c.setFillColor(colors.white)
             c.setLineWidth(1.6)
-            c.roundRect(x + w - tot_bw - 14.0, ry + (row_h - tot_bh) / 2.0, tot_bw, tot_bh, radius=7, stroke=1, fill=1)
+            c.roundRect(tot_bx, ry + (row_h - tot_bh) / 2.0, tot_bw, tot_bh, radius=8, stroke=1, fill=1)
             c.setFillColor(colors.HexColor("#0F172A"))
-            c.setFont(safe_font, 13.5)
-            c.drawCentredString(x + w - tot_bw / 2.0 - 14.0, ry + row_h / 2.0 - 4.5, str(eq.get("total", "")))
+            c.setFont(safe_font, 15.0)
+            c.drawCentredString(tot_bx + tot_bw / 2.0, ry + row_h / 2.0 - 5.0, str(eq.get("total", "")))
 
         bot_top = top_y - eq_area_h - 10.0
-        bot_h = max(72.0, bot_top - (top_y - h))
+        bot_h = max(80.0, bot_top - (top_y - h))
         c.setFillColor(accent)
-        c.setFont(safe_font, 11.0)
+        c.setFont(safe_font, 11.5)
         c.drawString(x + 6.0, bot_top - 11.0, "Find each value & Final Sum:")
 
         card_top = bot_top - 18.0
-        card_h = max(48.0, bot_h - 22.0)
+        card_h = max(56.0, bot_h - 22.0)
         slot_w = (w - 18.0) / 4.0
-        # ปรับขนาดภาพในกล่องหาค่าแต่ละตัวให้พอดีกับความสูงการ์ดและความกว้างช่อง
-        im_bot = max(18.0, min(26.0, card_h * 0.48, slot_w * 0.28))
+        # ขยายรูปในกล่องคำตอบด้านล่างให้เด่นชัดเหมาะกับเด็กอนุบาล
+        im_bot = max(28.0, min(42.0, card_h * 0.72, slot_w * 0.38))
         for k_i in range(3):
             sx = x + k_i * (slot_w + 6.0)
             c.setStrokeColor(accent)
             c.setFillColor(colors.white)
-            c.setLineWidth(1.4)
+            c.setLineWidth(1.5)
             c.roundRect(sx, card_top - card_h, slot_w, card_h, radius=8, stroke=1, fill=1)
             _safe_draw_icon(
                 srcs[k_i],
@@ -655,7 +652,7 @@ def _draw_visual_logizz(
             )
 
             ans_w = max(28.0, slot_w - im_bot - 16.0)
-            ans_h = min(28.0, max(20.0, card_h - 16.0))
+            ans_h = min(32.0, max(24.0, card_h - 16.0))
             wg.draw_answer_box(
                 c,
                 sx + slot_w - ans_w - 6.0,
@@ -674,9 +671,9 @@ def _draw_visual_logizz(
         c.setLineWidth(1.6)
         c.roundRect(fx, card_top - card_h, slot_w, card_h, radius=8, stroke=1, fill=1)
         c.setFillColor(accent)
-        c.setFont(safe_font, 8.5)
+        c.setFont(safe_font, 9.0)
         c.drawCentredString(fx + slot_w / 2.0, card_top - 12.0, "Final Answer")
-        ans_sum_h = min(28.0, max(20.0, card_h - 22.0))
+        ans_sum_h = min(32.0, max(24.0, card_h - 22.0))
         wg.draw_answer_box(
             c,
             fx + 8.0,
@@ -695,9 +692,9 @@ def _draw_visual_logizz(
         col_sums = extra.get("col_sums") or [0, 0, 0, 0]
         vals = extra.get("vals") or [1, 2, 3]
 
-        key_h = 56.0
-        usable_h = max(140.0, h - key_h - 14.0)
-        cell_sz = min((w - 70.0) / 6.0, usable_h / 6.0)
+        key_h = 64.0
+        usable_h = max(150.0, h - key_h - 14.0)
+        cell_sz = min((w - 64.0) / 6.0, usable_h / 6.0)
         total_grid_w = cell_sz * 6.0
         gx0 = x + (w - total_grid_w) / 2.0
         gy_top = top_y - 4.0
@@ -710,11 +707,11 @@ def _draw_visual_logizz(
             c.setFillColor(tint)
             c.rect(cx, cy, cell_sz, cell_sz, stroke=1, fill=1)
             c.setFillColor(accent)
-            c.setFont(safe_font, 13.0)
+            c.setFont(safe_font, 13.5)
             c.drawCentredString(cx + cell_sz / 2.0, cy + cell_sz / 2.0 - 4.5, lbl)
 
-        # ปรับขนาดภาพในช่องตาราง 4x4 ให้เหลือขอบระยะห่างรอบภาพชัดเจน
-        im_s = max(14.0, cell_sz * 0.56)
+        # ขยายรูปในช่องตาราง 4x4 ให้เต็มช่องใหญ่ชัด
+        im_s = max(22.0, cell_sz * 0.82)
         for r_i in range(4):
             rx0 = gx0
             ry0 = gy_top - (r_i + 2) * cell_sz
@@ -722,7 +719,7 @@ def _draw_visual_logizz(
             c.setFillColor(tint)
             c.rect(rx0, ry0, cell_sz, cell_sz, stroke=1, fill=1)
             c.setFillColor(accent)
-            c.setFont(safe_font, 13.0)
+            c.setFont(safe_font, 13.5)
             c.drawCentredString(rx0 + cell_sz / 2.0, ry0 + cell_sz / 2.0 - 4.5, str(r_i + 1))
 
             for c_i in range(4):
@@ -743,7 +740,7 @@ def _draw_visual_logizz(
             c.setFillColor(colors.HexColor("#0F172A"))
             c.roundRect(sx + 4, ry0 + 4, cell_sz - 8, cell_sz - 8, radius=6, stroke=1, fill=1)
             c.setFillColor(colors.white)
-            c.setFont(safe_font, 12.0)
+            c.setFont(safe_font, 12.5)
             c.drawCentredString(sx + cell_sz / 2.0, ry0 + cell_sz / 2.0 - 4.5, str(row_sums[r_i]))
 
         by_sum = gy_top - 6 * cell_sz
@@ -752,29 +749,29 @@ def _draw_visual_logizz(
             c.setFillColor(colors.HexColor("#0F172A"))
             c.roundRect(cx + 4, by_sum + 4, cell_sz - 8, cell_sz - 8, radius=6, stroke=1, fill=1)
             c.setFillColor(colors.white)
-            c.setFont(safe_font, 12.0)
+            c.setFont(safe_font, 12.5)
             c.drawCentredString(cx + cell_sz / 2.0, by_sum + cell_sz / 2.0 - 4.5, str(col_sums[c_i]))
 
         k_top = by_sum - 10.0
         slot_w = (w - 12.0) / 3.0
-        # ปรับขนาดภาพในแถบคีย์ด้านล่างให้สมดุลกับกล่องคำตอบ
-        im_k = max(16.0, min(24.0, key_h * 0.44))
+        # ขยายรูปในแถบคำตอบด้านล่างให้ใหญ่ขึ้นเด่นชัด
+        im_k = max(28.0, min(42.0, key_h * 0.72))
         for k_i in range(3):
             kx = x + k_i * (slot_w + 6.0)
             c.setStrokeColor(accent)
             c.setFillColor(tint)
             c.roundRect(kx, k_top - key_h, slot_w, key_h, radius=8, stroke=1, fill=1)
-            _safe_draw_icon(srcs[k_i], kx + 8.0, k_top - key_h + (key_h - im_k) / 2.0, im_k)
+            _safe_draw_icon(srcs[k_i], kx + 7.0, k_top - key_h + (key_h - im_k) / 2.0, im_k)
             c.setFillColor(colors.HexColor("#0F172A"))
-            c.setFont(safe_font, 13.0)
-            c.drawString(kx + 12.0 + im_k, k_top - key_h / 2.0 - 4.5, "=")
-            bw = max(32.0, slot_w - im_k - 34.0)
+            c.setFont(safe_font, 14.0)
+            c.drawString(kx + 11.0 + im_k, k_top - key_h / 2.0 - 4.5, "=")
+            bw = max(32.0, slot_w - im_k - 32.0)
             wg.draw_answer_box(
                 c,
-                kx + slot_w - bw - 8.0,
-                k_top - key_h + (key_h - 30.0) / 2.0,
+                kx + slot_w - bw - 7.0,
+                k_top - key_h + (key_h - 34.0) / 2.0,
                 bw,
-                30.0,
+                34.0,
                 accent,
                 "?",
                 overlay_answer=str(vals[k_i]) if is_answer_overlay else None,
@@ -789,101 +786,101 @@ def _draw_visual_logizz(
         val0 = int(extra.get("val0", val1 * mult1))
         total_sum = int(extra.get("ans_small", val0 + val1 + val2))
 
-        gap = 10.0
-        sum_h = 36.0
-        scale_area_h = max(150.0, h - sum_h - 8.0)
+        gap = 8.0
+        sum_h = 44.0
+        scale_area_h = max(180.0, h - sum_h - 8.0)
         row_h = (scale_area_h - gap * 2) / 3.0
-        # ปรับขนาดภาพบนคานตาชั่งให้พอดีกับความสูงแต่ละแถว
-        im_s = max(15.0, min(24.0, row_h * 0.30))
+        # ขยายรูปบนตาชั่งให้ใหญ่เด่น เหมาะกับเด็กอนุบาล (วางเหนือคานสมดุลให้ไม่ชนคาน)
+        im_s = max(32.0, min(46.0, row_h * 0.54))
 
         for t_i in range(3):
             ry = top_y - (t_i + 1) * row_h - t_i * gap
             c.setStrokeColor(accent)
             c.setFillColor(colors.white if t_i % 2 == 0 else tint)
-            c.setLineWidth(1.4)
+            c.setLineWidth(1.5)
             c.roundRect(x, ry, w, row_h, radius=10, stroke=1, fill=1)
 
-            mid_x = x + w * 0.46
-            base_line_y = ry + 14.0
-            beam_y = base_line_y + 10.0
+            mid_x = x + w * 0.42
+            base_line_y = ry + 6.0
+            beam_y = base_line_y + 7.0
 
             p = c.beginPath()
             p.moveTo(mid_x, beam_y)
-            p.lineTo(mid_x - 12.0, base_line_y)
-            p.lineTo(mid_x + 12.0, base_line_y)
+            p.lineTo(mid_x - 10.0, base_line_y)
+            p.lineTo(mid_x + 10.0, base_line_y)
             p.close()
             c.setFillColor(accent)
             c.drawPath(p, stroke=0, fill=1)
 
             c.setStrokeColor(colors.HexColor("#0F172A"))
             c.setLineWidth(2.2)
-            c.line(x + 22.0, beam_y, x + w - 22.0, beam_y)
+            c.line(x + 18.0, beam_y, x + w - 18.0, beam_y)
 
-            item_y = beam_y + 4.0
-            text_y = beam_y + 11.0
+            item_y = beam_y + 3.0
+            text_y = ry + row_h * 0.46
 
             if t_i == 0:
-                _safe_draw_icon(srcs[2 % len(srcs)], x + 34.0, item_y, im_s)
+                _safe_draw_icon(srcs[2 % len(srcs)], x + 30.0, item_y, im_s)
                 c.setFillColor(colors.HexColor("#0F172A"))
-                c.setFont(safe_font, 13.0)
+                c.setFont(safe_font, 15.0)
                 c.drawCentredString(mid_x, text_y, "=")
                 c.setFillColor(accent)
-                c.setFont(safe_font, 13.0)
-                c.drawString(mid_x + 22.0, text_y, f"Value = {val2}")
+                c.setFont(safe_font, 15.0)
+                c.drawString(mid_x + 20.0, text_y, f"Value = {val2}")
             elif t_i == 1:
-                _safe_draw_icon(srcs[1 % len(srcs)], x + 34.0, item_y, im_s)
+                _safe_draw_icon(srcs[1 % len(srcs)], x + 30.0, item_y, im_s)
                 c.setFillColor(colors.HexColor("#0F172A"))
-                c.setFont(safe_font, 13.0)
+                c.setFont(safe_font, 15.0)
                 c.drawCentredString(mid_x, text_y, "=")
-                rx = mid_x + 22.0
+                rx = mid_x + 20.0
                 for _ in range(mult2):
                     _safe_draw_icon(srcs[2 % len(srcs)], rx, item_y, im_s)
-                    rx += im_s + 5.0
+                    rx += im_s + 7.0
                 if is_answer_overlay:
                     c.setFillColor(accent)
-                    c.setFont(safe_font, 11.5)
-                    c.drawRightString(x + w - 28.0, text_y, f"(= {val1})")
+                    c.setFont(safe_font, 12.0)
+                    c.drawRightString(x + w - 24.0, text_y, f"(= {val1})")
             else:
-                _safe_draw_icon(srcs[0 % len(srcs)], x + 34.0, item_y, im_s)
+                _safe_draw_icon(srcs[0 % len(srcs)], x + 30.0, item_y, im_s)
                 c.setFillColor(colors.HexColor("#0F172A"))
-                c.setFont(safe_font, 13.0)
+                c.setFont(safe_font, 15.0)
                 c.drawCentredString(mid_x, text_y, "=")
-                rx = mid_x + 22.0
+                rx = mid_x + 20.0
                 for _ in range(mult1):
                     _safe_draw_icon(srcs[1 % len(srcs)], rx, item_y, im_s)
-                    rx += im_s + 5.0
+                    rx += im_s + 7.0
                 if is_answer_overlay:
                     c.setFillColor(accent)
-                    c.setFont(safe_font, 11.5)
-                    c.drawRightString(x + w - 28.0, text_y, f"(= {val0})")
+                    c.setFont(safe_font, 12.0)
+                    c.drawRightString(x + w - 24.0, text_y, f"(= {val0})")
 
         sy = top_y - h
         c.setStrokeColor(accent)
         c.setFillColor(tint)
-        c.setLineWidth(1.4)
+        c.setLineWidth(1.5)
         c.roundRect(x, sy, w, sum_h, radius=8, stroke=1, fill=1)
 
         cur_x = x + 14.0
-        sum_icon_sz = 20.0
+        sum_icon_sz = 30.0
         for s_i in range(3):
             _safe_draw_icon(srcs[s_i % len(srcs)], cur_x, sy + (sum_h - sum_icon_sz) / 2.0, sum_icon_sz)
-            cur_x += sum_icon_sz + 5.0
+            cur_x += sum_icon_sz + 6.0
             if s_i < 2:
                 c.setFillColor(colors.HexColor("#0F172A"))
-                c.setFont(safe_font, 12.0)
-                c.drawString(cur_x, sy + 13.0, "+")
-                cur_x += 13.0
+                c.setFont(safe_font, 13.5)
+                c.drawString(cur_x, sy + sum_h / 2.0 - 4.5, "+")
+                cur_x += 14.0
 
         c.setFillColor(colors.HexColor("#0F172A"))
-        c.setFont(safe_font, 13.0)
-        c.drawString(cur_x + 4.0, sy + 13.0, "=")
+        c.setFont(safe_font, 14.5)
+        c.drawString(cur_x + 4.0, sy + sum_h / 2.0 - 4.5, "=")
 
         wg.draw_answer_box(
             c,
             cur_x + 24.0,
-            sy + 5.0,
-            76.0,
-            26.0,
+            sy + (sum_h - 30.0) / 2.0,
+            82.0,
+            30.0,
             accent,
             "All 3 Sum",
             overlay_answer=str(total_sum) if is_answer_overlay else None,
@@ -891,8 +888,8 @@ def _draw_visual_logizz(
         )
         if is_answer_overlay:
             c.setFillColor(accent)
-            c.setFont(safe_font, 10.5)
-            c.drawRightString(x + w - 14.0, sy + 13.0, f"{val0}+{val1}+{val2}={total_sum}")
+            c.setFont(safe_font, 11.0)
+            c.drawRightString(x + w - 14.0, sy + sum_h / 2.0 - 4.0, f"{val0}+{val1}+{val2}={total_sum}")
 
     c.restoreState()
 
