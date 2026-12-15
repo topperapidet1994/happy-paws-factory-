@@ -246,14 +246,22 @@ def _build_visual_logizz_page(page, cfg, pool, rng: random.Random, variant_salt:
         ]
 
     else:
-        mult1 = 2 if grade_tag in ("Pre-K", "Kindergarten") else rng.choice([2, 3])
+        base_val = 2 if grade_tag in ("Pre-K", "Kindergarten") else rng.choice([2, 3, 4])
         mult2 = 2 if grade_tag in ("Pre-K", "Kindergarten", "Grade 1") else rng.choice([2, 3])
-        ans_small = mult1 * mult2 + mult2
+        mult1 = 2 if grade_tag in ("Pre-K", "Kindergarten") else rng.choice([2, 3])
+        val2 = base_val
+        val1 = val2 * mult2
+        val0 = val1 * mult1
+        ans_small = val0 + val1
         page.extra = {
             "logizz_style": "scale",
             "srcs": srcs,
+            "base_val": base_val,
             "mult1": mult1,
             "mult2": mult2,
+            "val0": val0,
+            "val1": val1,
+            "val2": val2,
             "ans_small": ans_small,
         }
         page.items = [
@@ -523,6 +531,7 @@ def _patch_page_generation_and_verification():
     wg.generate_single_page_data = enhanced_single_page
     wg.generate_packet_data = enhanced_packet
 
+
 def _draw_visual_logizz(
     c: canvas.Canvas,
     x: float,
@@ -754,18 +763,14 @@ def _draw_visual_logizz(
             )
 
     else:
+        base_val = int(extra.get("base_val", 2))
         mult1 = int(extra.get("mult1", 2))
         mult2 = int(extra.get("mult2", 2))
-        ans_small = int(extra.get("ans_small", mult1 * mult2 + mult2))
+        ans_small = int(extra.get("ans_small", 12))
         gap = 10.0
         row_h = (h - gap * 2) / 3.0
 
-        tiers = [
-            {"left": [0], "right": [1] * mult1, "ask": False},
-            {"left": [1], "right": [2] * mult2, "ask": False},
-            {"left": [0, 1], "right": [2], "ask": True},
-        ]
-        for t_i, tier in enumerate(tiers):
+        for t_i in range(3):
             ry = top_y - (t_i + 1) * row_h - t_i * gap
             c.setStrokeColor(accent)
             c.setFillColor(colors.white if t_i % 2 == 0 else tint)
@@ -786,34 +791,45 @@ def _draw_visual_logizz(
             c.setLineWidth(2.4)
             c.line(x + 28.0, beam_y, x + w - 28.0, beam_y)
 
-            im_s = min(34.0, row_h * 0.44)
-            lx = x + 36.0
-            for sym_i in tier["left"]:
-                wg.draw_animal_image(c, srcs[sym_i], lx, beam_y + 4.0, im_s, im_s, max_dim=im_s)
-                lx += im_s + 6.0
-
-            if not tier["ask"]:
+            im_s = min(32.0, row_h * 0.42)
+            if t_i == 0:
+                wg.draw_animal_image(c, srcs[2], x + 42.0, beam_y + 4.0, im_s, im_s, max_dim=im_s)
+                c.setFillColor(colors.HexColor("#0F172A"))
+                c.setFont(safe_font, 13.0)
+                c.drawCentredString(mid_x, beam_y + 10.0, "=")
+                c.setFillColor(accent)
+                c.setFont(safe_font, 14.0)
+                c.drawCentredString(x + w - 70.0, beam_y + 10.0, f"Value = {base_val}")
+            elif t_i == 1:
+                wg.draw_animal_image(c, srcs[1], x + 42.0, beam_y + 4.0, im_s, im_s, max_dim=im_s)
+                c.setFillColor(colors.HexColor("#0F172A"))
+                c.setFont(safe_font, 13.0)
+                c.drawCentredString(mid_x, beam_y + 10.0, "=")
                 rx = mid_x + 24.0
-                for sym_i in tier["right"]:
-                    wg.draw_animal_image(c, srcs[sym_i], rx, beam_y + 4.0, im_s, im_s, max_dim=im_s)
-                    rx += im_s + 4.0
+                for _ in range(mult2):
+                    wg.draw_animal_image(c, srcs[2], rx, beam_y + 4.0, im_s, im_s, max_dim=im_s)
+                    rx += im_s + 6.0
             else:
-                rx = mid_x + 24.0
+                wg.draw_animal_image(c, srcs[0], x + 36.0, beam_y + 4.0, im_s, im_s, max_dim=im_s)
+                c.setFillColor(colors.HexColor("#0F172A"))
+                c.setFont(safe_font, 12.0)
+                c.drawString(x + 40.0 + im_s, beam_y + 10.0, "+")
+                wg.draw_animal_image(c, srcs[1], x + 56.0 + im_s, beam_y + 4.0, im_s, im_s, max_dim=im_s)
+                c.setFont(safe_font, 13.0)
+                c.drawCentredString(mid_x, beam_y + 10.0, "=")
                 wg.draw_answer_box(
                     c,
-                    rx,
-                    beam_y + 4.0,
-                    54.0,
-                    max(26.0, im_s),
+                    mid_x + 26.0,
+                    beam_y + 2.0,
+                    72.0,
+                    max(28.0, im_s),
                     accent,
-                    "How many?",
+                    "Total",
                     overlay_answer=str(ans_small) if is_answer_overlay else None,
                     font_name=safe_font,
                 )
-                wg.draw_animal_image(c, srcs[2], rx + 62.0, beam_y + 4.0, im_s, im_s, max_dim=im_s)
 
     c.restoreState()
-
 
 
 def _patch_pdf_renderer_for_new_formats():
@@ -938,10 +954,10 @@ def _patch_app_100pct_fix_and_refresh():
 
 
 def apply_studio_patches():
-    if st.session_state.get("_studio_patches_applied_v5"):
+    if st.session_state.get("_studio_patches_applied_v6"):
         return
     _patch_topics_and_new_formats()
     _patch_page_generation_and_verification()
     _patch_pdf_renderer_for_new_formats()
     _patch_app_100pct_fix_and_refresh()
-    st.session_state["_studio_patches_applied_v5"] = True
+    st.session_state["_studio_patches_applied_v6"] = True
