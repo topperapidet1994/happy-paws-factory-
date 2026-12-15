@@ -8,6 +8,8 @@ import os
 import random
 import re
 import tempfile
+import urllib.error
+import urllib.parse
 import urllib.request
 import zipfile
 from dataclasses import dataclass, field
@@ -51,6 +53,113 @@ try:
 except Exception:
     letter = None
     rl_canvas = None
+
+
+class GitHubImageManager:
+    """จัดการไฟล์ภาพบน GitHub Repository ผ่าน GitHub Contents API (ใช้ urllib ในตัว Python)"""
+
+    def __init__(self, token: str, repo: str, branch: str = "main", base_folder: str = "assets/animals"):
+        self.token = (token or "").strip()
+        self.repo = (repo or "").strip()
+        self.branch = (branch or "main").strip()
+        self.base_folder = (base_folder or "").strip("/")
+        self.api_base = f"https://api.github.com/repos/{self.repo}/contents"
+
+    def _headers(self) -> dict[str, str]:
+        return {
+            "Authorization": f"Bearer {self.token}",
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "Content-Type": "application/json",
+            "User-Agent": "HappyPaws-WorksheetStudio",
+        }
+
+    def _request_json(self, method: str, url: str, payload: dict | None = None):
+        data = json.dumps(payload).encode("utf-8") if payload is not None else None
+        req = urllib.request.Request(url, data=data, headers=self._headers(), method=method)
+        try:
+            with urllib.request.urlopen(req, timeout=25) as resp:
+                raw = resp.read().decode("utf-8")
+                return resp.status, (json.loads(raw) if raw else None)
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                return 404, None
+            body = e.read().decode("utf-8", errors="replace")
+            raise RuntimeError(f"GitHub API error {e.code}: {body}") from e
+
+    def list_files(self, folder: str | None = None) -> list[dict]:
+        target_dir = (self.base_folder if folder is None else folder).strip("/")
+        base_url = f"{self.api_base}/{target_dir}" if target_dir else self.api_base
+        query = urllib.parse.urlencode({"ref": self.branch})
+        status, data = self._request_json("GET", f"{base_url}?{query}")
+        if status == 404 or not isinstance(data, list):
+            return []
+        return [item for item in data if item.get("type") == "file"]
+
+    def search_files(self, keyword: str, folder: str | None = None) -> list[dict]:
+        kw = (keyword or "").strip().lower()
+        files = self.list_files(folder)
+        if not kw:
+            return files
+        return [
+            f
+            for f in files
+            if kw in str(f.get("name", "")).lower() or kw in str(f.get("path", "")).lower()
+        ]
+
+    def _get_file_sha(self, file_path: str) -> str | None:
+        clean_path = file_path.strip("/")
+        query = urllib.parse.urlencode({"ref": self.branch})
+        status, data = self._request_json("GET", f"{self.api_base}/{clean_path}?{query}")
+        if status == 404 or not isinstance(data, dict):
+            return None
+        return data.get("sha")
+
+    def upload_file(
+        self,
+        filename: str,
+        file_bytes: bytes,
+        folder: str | None = None,
+        message: str | None = None,
+    ) -> dict:
+        target_dir = (self.base_folder if folder is None else folder).strip("/")
+        clean_name = filename.strip().lstrip("/")
+        path = f"{target_dir}/{clean_name}" if target_dir else clean_name
+        sha = self._get_file_sha(path)
+
+        payload: dict = {
+            "message": message or f"Upload/update image: {clean_name}",
+            "content": base64.b64encode(file_bytes).decode("utf-8"),
+            "branch": self.branch,
+        }
+        if sha:
+            payload["sha"] = sha
+
+        _, data = self._request_json("PUT", f"{self.api_base}/{path}", payload=payload)
+        return data or {}
+
+    def delete_file(self, file_path: str, message: str | None = None) -> bool:
+        clean_path = file_path.strip("/")
+        sha = self._get_file_sha(clean_path)
+        if not sha:
+            return False
+
+        payload = {
+            "message": message or f"Delete image: {clean_path}",
+            "sha": sha,
+            "branch": self.branch,
+        }
+        self._request_json("DELETE", f"{self.api_base}/{clean_path}", payload=payload)
+        return True
+
+    def delete_folder(self, folder: str | None = None) -> int:
+        files = self.list_files(folder)
+        deleted_count = 0
+        for f in files:
+            fpath = f.get("path")
+            if fpath and self.delete_file(fpath, message=f"Delete folder item: {fpath}"):
+                deleted_count += 1
+        return deleted_count
 
 
 def _wg(name: str, fallback=None):
@@ -1226,6 +1335,15 @@ def _get_secret(key: str, default: str = "") -> str:
     return os.environ.get(key, default)
 
 
+def _get_github_manager(folder: str = "assets/animals") -> GitHubImageManager | None:
+    token = _get_secret("GITHUB_TOKEN", "").strip()
+    repo = _get_secret("GITHUB_REPO", "").strip()
+    branch = _get_secret("GITHUB_BRANCH", "main").strip() or "main"
+    if not token or not repo:
+        return None
+    return GitHubImageManager(token=token, repo=repo, branch=branch, base_folder=folder)
+
+
 def _build_safe_config(**kwargs):
     try:
         valid_keys = set(inspect.signature(WorksheetConfig).parameters.keys())
@@ -1658,6 +1776,9 @@ if "cat_manage_msg" not in st.session_state:
     st.session_state["cat_manage_msg"] = ""
 if "logo_manage_msg" not in st.session_state:
     st.session_state["logo_manage_msg"] = ""
+if "gh_manage_msg" not in st.session_state:
+    st.session_state["gh_manage_msg"] = ""
+
 from studio_patches import apply_studio_patches
 apply_studio_patches()
 
@@ -2210,6 +2331,9 @@ if st.session_state["dedup_status_msg"]:
 if st.session_state["ai_cover_msg"]:
     st.info(f"🎨 {st.session_state['ai_cover_msg']}")
 
+if st.session_state["gh_manage_msg"]:
+    st.info(f"🐙 {st.session_state['gh_manage_msg']}")
+
 audit_summary = _audit_packet_full(pages_data)
 within_dups = audit_summary["within_page_dups"]
 cross_dups = audit_summary["cross_page_dups"]
@@ -2337,6 +2461,75 @@ with d4:
         mime="application/zip",
         use_container_width=True,
     )
+
+with st.expander("📁 จัดการรูปภาพบน GitHub (ยืนยันอัปโหลด / ค้นหาลบรูปเดี่ยว / ลบทั้งโฟลเดอร์)", expanded=False):
+    gh_folder = st.text_input(
+        "โฟลเดอร์เป้าหมายบน GitHub",
+        value="assets/animals",
+        key="gh_target_folder_input",
+    ).strip("/")
+    gh_mgr = _get_github_manager(folder=gh_folder or "assets/animals")
+
+    if gh_mgr is None:
+        st.warning("ยังไม่ได้ตั้งค่า `GITHUB_TOKEN` หรือ `GITHUB_REPO` ใน Secrets / Environment ของแอปครับ")
+    else:
+        st.caption(f"Repo: `{gh_mgr.repo}` | Branch: `{gh_mgr.branch}` | Folder: `{gh_mgr.base_folder or '(root)'}`")
+
+        st.markdown("#### 1. อัปโหลดรูปภาพขึ้น GitHub (ต้องติ๊กยืนยันก่อน)")
+        gh_up_files = st.file_uploader(
+            "เลือกไฟล์ภาพ (จะใช้รูปเดิมไปก่อนหรืออัปชุดที่ตั้งชื่อใหม่แล้วก็ได้)",
+            type=["png", "jpg", "jpeg", "webp"],
+            accept_multiple_files=True,
+            key="gh_panel_uploader",
+        )
+        if gh_up_files:
+            for uf in gh_up_files:
+                st.write(f"- `{uf.name}` ({round(len(uf.getvalue()) / 1024, 1)} KB)")
+            gh_confirm_up = st.checkbox("ยืนยันว่าต้องการอัปโหลดไฟล์เหล่านี้ขึ้น GitHub", key="gh_confirm_upload_chk")
+            if st.button("ยืนยันและอัปโหลดขึ้น GitHub", disabled=not gh_confirm_up, key="gh_confirm_upload_btn"):
+                try:
+                    for uf in gh_up_files:
+                        gh_mgr.upload_file(uf.name, uf.getvalue(), folder=gh_mgr.base_folder)
+                    st.session_state["gh_manage_msg"] = f"อัปโหลดไฟล์ขึ้น GitHub สำเร็จ {len(gh_up_files)} ไฟล์"
+                    st.rerun()
+                except Exception as e:
+                    st.error(f"อัปโหลดไม่สำเร็จ: {e}")
+
+        st.divider()
+        st.markdown("#### 2. ค้นหาและลบภาพเดี่ยวบน GitHub")
+        gh_kw = st.text_input("ค้นหาชื่อไฟล์หรือชื่อสัตว์", value="", placeholder="เช่น bunny, panda, fox", key="gh_search_kw")
+        try:
+            gh_matches = gh_mgr.search_files(gh_kw, folder=gh_mgr.base_folder)
+            if not gh_matches:
+                st.info("ไม่พบไฟล์ในโฟลเดอร์นี้")
+            for f_item in gh_matches:
+                gc1, gc2 = st.columns([4, 1])
+                with gc1:
+                    st.write(f"`{f_item['path']}`")
+                with gc2:
+                    if st.button("ลบภาพนี้", key=f"gh_del_item_{f_item['sha']}"):
+                        try:
+                            gh_mgr.delete_file(f_item["path"])
+                            st.session_state["gh_manage_msg"] = f"ลบภาพ `{f_item['name']}` บน GitHub แล้ว"
+                            st.rerun()
+                        except Exception as e:
+                            st.error(f"ลบภาพไม่สำเร็จ: {e}")
+        except Exception as e:
+            st.error(f"ดึงรายการไฟล์จาก GitHub ไม่สำเร็จ: {e}")
+
+        st.divider()
+        st.markdown("#### 3. ลบทั้งโฟลเดอร์บน GitHub")
+        gh_confirm_del_folder = st.checkbox(
+            f"ยืนยันว่าต้องการลบไฟล์ทั้งหมดในโฟลเดอร์ `{gh_mgr.base_folder or '(root)'}`",
+            key="gh_confirm_del_folder_chk",
+        )
+        if st.button("ลบทั้งโฟลเดอร์", disabled=not gh_confirm_del_folder, key="gh_confirm_del_folder_btn"):
+            try:
+                removed_n = gh_mgr.delete_folder(folder=gh_mgr.base_folder)
+                st.session_state["gh_manage_msg"] = f"ลบไฟล์ในโฟลเดอร์ `{gh_mgr.base_folder or '(root)'}` แล้ว {removed_n} ไฟล์"
+                st.rerun()
+            except Exception as e:
+                st.error(f"ลบโฟลเดอร์ไม่สำเร็จ: {e}")
 
 section_labels = [
     "🎨 หน้าสร้างหน้าปก 1:1 & AI",
