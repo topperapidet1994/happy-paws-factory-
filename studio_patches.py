@@ -11,9 +11,17 @@ from reportlab.pdfgen import canvas
 
 import worksheet_generator as wg
 
-_FRIENDLY_NOUNS = [
-    "Puppy", "Kitten", "Bear", "Bunny", "Fox", "Owl",
-    "Frog", "Turtle", "Duck", "Panda", "Koala", "Penguin",
+_NOUN_PAIRS: list[tuple[str, str]] = [
+    ("Puppy", "Puppies"),
+    ("Kitten", "Kittens"),
+    ("Bear", "Bears"),
+    ("Bunny", "Bunnies"),
+    ("Fox", "Foxes"),
+    ("Owl", "Owls"),
+    ("Frog", "Frogs"),
+    ("Turtle", "Turtles"),
+    ("Duck", "Ducks"),
+    ("Panda", "Pandas"),
 ]
 
 
@@ -22,48 +30,49 @@ def _grade_tag(cfg) -> str:
     return str(meta.get("grade_tag") or "Kindergarten")
 
 
-def _friendly_object_label(src, rng: random.Random) -> str:
+def _noun_pair_from_src(src, rng: random.Random) -> tuple[str, str]:
     raw = ""
     if isinstance(src, (list, tuple)) and src:
         raw = str(src[0] or "")
     cleaned = re.sub(r"^(capture|img|image|photo|screenshot|untitled|scan)[_\s-]*", "", raw, flags=re.I)
     cleaned = re.sub(r"[_-]+", " ", cleaned).strip()
-    # ถ้าชื่อเป็นตัวเลขล้วน หรือยาวเหมือน timestamp/รหัสไฟล์ ให้ใช้คำน่ารักแทน
-    if not cleaned or re.fullmatch(r"[\d\s]+", cleaned) or len(cleaned) > 18:
-        return rng.choice(_FRIENDLY_NOUNS)
-    return cleaned.title()
+    if not cleaned or cleaned.lower() == "none" or re.fullmatch(r"[\d\s]+", cleaned) or len(cleaned) > 16:
+        return rng.choice(_NOUN_PAIRS)
+    sing = cleaned.title()
+    if sing.endswith("y") and len(sing) > 2 and sing[-2].lower() not in "aeiou":
+        plur = sing[:-1] + "ies"
+    elif sing.endswith(("s", "x", "z", "ch", "sh")):
+        plur = sing + "es"
+    else:
+        plur = sing + "s"
+    return (sing, plur)
 
 
-def _resolve_topic_spec(topic_key: str, cfg) -> tuple[str, str, str]:
-    """คืน (format_kind, ชื่อหัวข้อสะอาด, คำสั่ง) สำหรับหัวข้อที่เลือก"""
-    grade_tag = _grade_tag(cfg)
-    custom_txt = str(getattr(cfg, "custom_topic", "") or "").strip()
+def _fmt_noun(pair: tuple[str, str], count: int) -> str:
+    return pair[0] if int(count) == 1 else pair[1]
 
-    if topic_key == "CUSTOM_TOPIC" and custom_txt:
-        low_t = custom_txt.lower()
-        if any(k in low_t for k in ("maze", "เขาวงกต")):
-            return ("maze_path", custom_txt, "Follow the maze rule from START to END.")
-        if any(k in low_t for k in ("logic", "logizz", "ตรรกะ")):
-            return ("logic_grid", custom_txt, "Solve each LOGIZZ clue puzzle and write the answer.")
-        if any(k in low_t for k in ("word", "story", "โจทย์ปัญหา", "เรื่องเล่า")):
-            return ("word_problem", custom_txt, "Read each story problem and write the exact answer.")
-        if any(k in low_t for k in ("count", "นับ")):
-            if grade_tag == "Pre-K":
-                return ("prek_spot_count", custom_txt, "Count the pictures and write the number.")
-            if grade_tag == "Grade 1":
-                return ("g1_tenframe_count", custom_txt, "Count the grouped objects and write the total.")
-            return ("count_box", custom_txt, "Count the objects and write the number.")
-        if any(k in low_t for k in ("sub", "minus", "ลบ")):
-            return ("g3_high_sub" if grade_tag == "Grade 3" else "sub_row", custom_txt, "Subtract carefully and write the answer.")
-        return ("g3_multi_add" if grade_tag == "Grade 3" else "add_row", custom_txt, "Solve each problem carefully.")
 
-    grade_map = wg.get_topics_for_grade(getattr(cfg, "grade_level", "Kindergarten (Ages 5-6)"))
-    if topic_key in grade_map:
-        raw_title, raw_inst, raw_kind = grade_map[topic_key]
-        clean_title = raw_title.split(". ", 1)[-1] if ". " in raw_title else raw_title
-        return (str(raw_kind), wg._sanitize_text(clean_title), wg._sanitize_text(raw_inst))
+def _draw_wrapped_lines(c: canvas.Canvas, text: str, x: float, center_y: float, max_w: float, font_name: str, font_size: float, line_h: float = 12.5):
+    words = str(text or "").split()
+    if not words:
+        return
+    lines: list[str] = []
+    cur = words[0]
+    for w_tok in words[1:]:
+        cand = f"{cur} {w_tok}"
+        if c.stringWidth(cand, font_name, font_size) <= max_w:
+            cur = cand
+        else:
+            lines.append(cur)
+            cur = w_tok
+    lines.append(cur)
+    lines = lines[:3]
 
-    return ("add_row", "Math Practice", "Solve each problem carefully.")
+    total_h = (len(lines) - 1) * line_h
+    start_y = center_y + total_h / 2.0 - font_size * 0.35
+    c.setFont(font_name, font_size)
+    for idx, ln in enumerate(lines):
+        c.drawString(x, start_y - idx * line_h, ln)
 
 
 def _build_word_problem_item(
@@ -73,75 +82,109 @@ def _build_word_problem_item(
     difficulty: str,
     rng: random.Random,
     variant_salt: int = 0,
+    used_prompts: set[str] | None = None,
 ) -> dict:
-    label = _friendly_object_label(src, rng)
-    pick_mode = (idx + variant_salt + rng.randint(0, 3)) % 3
+    npair = _noun_pair_from_src(src, rng)
+    for attempt in range(8):
+        mode = (idx + variant_salt + attempt + rng.randint(0, 4)) % 4
+        if grade_tag == "Pre-K":
+            hi = 3 if difficulty == "Easy" else (4 if difficulty == "Medium" else 5)
+            a = rng.randint(1, max(1, hi - 1))
+            b = 1 if difficulty == "Easy" else rng.randint(1, max(1, hi - a))
+            if mode in (0, 2):
+                tot = min(hi, a + b)
+                a = rng.randint(1, max(1, tot - 1))
+                b = tot - a
+                prompt = f"{_fmt_noun(npair, a)} has {a} {_fmt_noun(npair, a).lower()} and gets {b} more. How many in all?"
+                ans = str(a + b)
+            else:
+                tot = rng.randint(2, hi)
+                take = 1 if difficulty != "Challenge" else rng.randint(1, tot - 1)
+                prompt = f"There are {tot} {_fmt_noun(npair, tot).lower()}. {take} hop away. How many are left?"
+                ans = str(tot - take)
 
-    if grade_tag == "Pre-K":
-        hi = 3 if difficulty == "Easy" else (4 if difficulty == "Medium" else 5)
-        a = rng.randint(1, max(1, hi - 1))
-        b = 1 if difficulty == "Easy" else rng.randint(1, max(1, hi - a))
-        if pick_mode == 0:
-            prompt = f"{label} has {a} stickers and gets {b} more. How many in all?"
-            ans = str(a + b)
-        elif pick_mode == 1:
-            tot = max(2, min(hi, a + b))
-            take = 1 if difficulty != "Challenge" else rng.randint(1, tot - 1)
-            prompt = f"There are {tot} {label}s. {take} leave. How many stay?"
-            ans = str(tot - take)
+        elif grade_tag == "Kindergarten":
+            hi = 6 if difficulty == "Easy" else (10 if difficulty == "Medium" else 12)
+            if mode == 0:
+                a = rng.randint(1, max(2, hi - 2))
+                b = rng.randint(1, max(1, hi - a))
+                prompt = f"{npair[0]} picks {a} apples in the morning and {b} in the afternoon. How many in all?"
+                ans = str(a + b)
+            elif mode == 1:
+                tot = rng.randint(4, hi)
+                take = rng.randint(1, tot - 1)
+                prompt = f"{npair[0]} has {tot} shells and gives {take} away. How many left?"
+                ans = str(tot - take)
+            elif mode == 2:
+                a = rng.randint(1, max(2, hi - 2))
+                b = rng.randint(1, max(1, hi - a))
+                prompt = f"One basket has {a} {_fmt_noun(npair, a).lower()} and another has {b}. How many together?"
+                ans = str(a + b)
+            else:
+                target = rng.randint(4, hi)
+                have = rng.randint(1, target - 1)
+                prompt = f"{npair[0]} sees {have} {_fmt_noun(npair, have).lower()} and spots {target - have} more. Total?"
+                ans = str(target)
+
+        elif grade_tag == "Grade 1":
+            hi = 10 if difficulty == "Easy" else (18 if difficulty == "Medium" else 20)
+            if mode == 0:
+                a = rng.randint(2, max(3, hi - 2))
+                b = rng.randint(1, hi - a)
+                prompt = f"{npair[0]} collects {a} cards and earns {b} more. How many cards now?"
+                ans = str(a + b)
+            elif mode == 1:
+                tot = rng.randint(7, hi)
+                part = rng.randint(2, tot - 2)
+                prompt = f"There are {tot} {_fmt_noun(npair, tot).lower()}. {part} are sleeping. How many are awake?"
+                ans = str(tot - part)
+            elif mode == 2:
+                target = rng.randint(6, hi)
+                have = rng.randint(2, target - 2)
+                prompt = f"{npair[0]} needs {target} stars and has {have}. How many more are needed?"
+                ans = str(target - have)
+            else:
+                a = rng.randint(2, max(3, hi - 3))
+                b = rng.randint(1, min(5, hi - a))
+                c = rng.randint(1, a + b - 1)
+                prompt = f"{npair[0]} has {a} coins, gets {b} more, then spends {c}. Coins left?"
+                ans = str(a + b - c)
+
+        elif grade_tag == "Grade 2":
+            hi = 25 if difficulty == "Easy" else (45 if difficulty == "Medium" else 60)
+            a = rng.randint(10, max(12, hi // 2))
+            b = rng.randint(5, max(8, hi // 3))
+            c = rng.randint(2, max(4, min(15, (a + b) // 2)))
+            if mode % 2 == 0:
+                prompt = f"{npair[0]} earns {a} points, gets {b} more, then loses {c}. Final score?"
+                ans = str(a + b - c)
+            else:
+                prompt = f"A box holds {a} {_fmt_noun(npair, a).lower()}. {b} are added and {c} are removed. How many now?"
+                ans = str(a + b - c)
+
         else:
-            prompt = f"Count {a} {label}s and add {b} more. What is the total?"
-            ans = str(a + b)
+            hi = 50 if difficulty == "Easy" else (85 if difficulty == "Medium" else 100)
+            a = rng.randint(20, max(25, hi // 2))
+            b = rng.randint(12, max(18, hi // 3))
+            c = rng.randint(5, max(10, (a + b) // 3))
+            if mode % 2 == 0:
+                prompt = f"A shop has {a} {_fmt_noun(npair, a).lower()}, gets {b} more, and sells {c}. How many remain?"
+                ans = str(a + b - c)
+            else:
+                prompt = f"Start with {a}, add {b}, then subtract {c}. What number do you get?"
+                ans = str(a + b - c)
 
-    elif grade_tag == "Kindergarten":
-        hi = 6 if difficulty == "Easy" else (10 if difficulty == "Medium" else 12)
-        a = rng.randint(1, max(2, hi - 2))
-        b = rng.randint(1, max(1, hi - a))
-        if pick_mode == 0:
-            prompt = f"{label} finds {a} apples in the morning and {b} in the afternoon. Total?"
-            ans = str(a + b)
-        elif pick_mode == 1:
-            tot = rng.randint(max(4, a + 1), hi)
-            take = rng.randint(1, tot - 1)
-            prompt = f"{label} has {tot} shells and gives {take} to a friend. How many left?"
-            ans = str(tot - take)
-        else:
-            prompt = f"One group has {a} {label}s and another has {b}. How many together?"
-            ans = str(a + b)
-
-    elif grade_tag == "Grade 1":
-        hi = 10 if difficulty == "Easy" else (18 if difficulty == "Medium" else 20)
-        if pick_mode == 0:
-            a = rng.randint(2, max(3, hi - 2))
-            b = rng.randint(1, hi - a)
-            prompt = f"{label} collects {a} cards, then wins {b} more. How many cards now?"
-            ans = str(a + b)
-        elif pick_mode == 1:
-            tot = rng.randint(8, hi)
-            part = rng.randint(2, tot - 2)
-            prompt = f"There are {tot} {label} toys. {part} are red and the rest are blue. How many blue?"
-            ans = str(tot - part)
-        else:
-            target = rng.randint(6, hi)
-            known = rng.randint(2, target - 2)
-            prompt = f"{label} needs {target} stars and has {known}. How many more are needed?"
-            ans = str(target - known)
-
-    elif grade_tag == "Grade 2":
-        hi = 25 if difficulty == "Easy" else (45 if difficulty == "Medium" else 60)
-        a = rng.randint(10, max(12, hi // 2))
-        b = rng.randint(5, max(8, hi // 3))
-        c = rng.randint(2, max(4, min(15, (a + b) // 2)))
-        prompt = f"{label} scores {a} points, gains {b} more, then loses {c}. Final score?"
-        ans = str(a + b - c)
-
-    else:
-        hi = 50 if difficulty == "Easy" else (85 if difficulty == "Medium" else 100)
-        a = rng.randint(20, max(25, hi // 2))
-        b = rng.randint(12, max(18, hi // 3))
-        c = rng.randint(5, max(10, (a + b) // 3))
-        prompt = f"Start with {a} {label}s, add {b} more, then subtract {c}. What is the result?"
-        ans = str(a + b - c)
+        clean_p = wg._sanitize_text(prompt)
+        if used_prompts is None or clean_p not in used_prompts:
+            if used_prompts is not None:
+                used_prompts.add(clean_p)
+            return {
+                "idx": idx,
+                "kind": "word_problem",
+                "src": src,
+                "prompt": clean_p,
+                "answer": str(ans),
+            }
 
     return {
         "idx": idx,
@@ -158,39 +201,62 @@ def _build_logic_item(
     grade_tag: str,
     rng: random.Random,
     used_secrets: set[int] | None = None,
+    used_clues: set[str] | None = None,
 ) -> dict:
-    secrets_pool = list(range(2, 6)) if grade_tag == "Pre-K" else (
-        list(range(2, 10)) if grade_tag == "Kindergarten" else (
-            list(range(4, 20)) if grade_tag == "Grade 1" else (
-                list(range(12, 50)) if grade_tag == "Grade 2" else list(range(20, 96))
-            )
-        )
-    )
-    avail = [s for s in secrets_pool if not used_secrets or s not in used_secrets] or secrets_pool
-    secret = rng.choice(avail)
-    if used_secrets is not None:
-        used_secrets.add(secret)
-
-    if grade_tag in ("Pre-K", "Kindergarten"):
-        if idx % 2 == 1 and secret < max(secrets_pool):
-            clue = f"Comes right after {secret - 1}."
-        else:
-            clue = f"Greater than {max(1, secret - 2)} and smaller than {secret + 2}."
+    """สร้างเบาะแส LOGIZZ ที่คำตอบมีค่าเดียวชัดเจน 100% และไม่ซ้ำ"""
+    if grade_tag == "Pre-K":
+        pool_vals = list(range(2, 6))
+    elif grade_tag == "Kindergarten":
+        pool_vals = list(range(2, 10))
     elif grade_tag == "Grade 1":
-        if secret % 2 == 0 and idx % 2 == 1:
-            clue = f"Double of {secret // 2}."
-        else:
-            clue = f"1 less than {secret + 1} and 2 more than {secret - 2}."
+        pool_vals = list(range(4, 20))
     elif grade_tag == "Grade 2":
-        clue = f"{secret // 10} tens and {secret % 10} ones."
+        pool_vals = list(range(12, 50))
     else:
-        clue = f"Start at {max(1, secret - 10)}, add 10, then {secret - (max(1, secret - 10) + 10):+d}."
+        pool_vals = list(range(20, 96))
+
+    avail = [v for v in pool_vals if not used_secrets or v not in used_secrets] or pool_vals
+    for _ in range(10):
+        secret = rng.choice(avail)
+        if grade_tag in ("Pre-K", "Kindergarten"):
+            c_type = (idx + rng.randint(0, 2)) % 3
+            if c_type == 0 and secret > min(pool_vals):
+                clue_body = f"1 more than {secret - 1}."
+            elif c_type == 1 and secret < max(pool_vals):
+                clue_body = f"1 less than {secret + 1}."
+            else:
+                clue_body = f"After {max(1, secret - 1)} and before {secret + 1}."
+        elif grade_tag == "Grade 1":
+            if secret % 2 == 0 and idx % 2 == 1:
+                clue_body = f"Double of {secret // 2}."
+            else:
+                clue_body = f"Between {secret - 1} and {secret + 1}."
+        elif grade_tag == "Grade 2":
+            tens_v = secret // 10
+            ones_v = secret % 10
+            clue_body = f"{tens_v} tens and {ones_v} ones."
+        else:
+            clue_body = f"{secret - 5} plus 5."
+
+        full_clue = wg._sanitize_text(f"LOGIZZ Clue: {clue_body}")
+        if used_clues is None or full_clue not in used_clues:
+            if used_secrets is not None:
+                used_secrets.add(secret)
+            if used_clues is not None:
+                used_clues.add(full_clue)
+            return {
+                "idx": idx,
+                "kind": "logic_grid",
+                "src": src,
+                "clue": full_clue,
+                "answer": str(secret),
+            }
 
     return {
         "idx": idx,
         "kind": "logic_grid",
         "src": src,
-        "clue": wg._sanitize_text(f"LOGIZZ Clue: {clue}"),
+        "clue": wg._sanitize_text(f"LOGIZZ Clue: 1 more than {max(1, secret - 1)}."),
         "answer": str(secret),
     }
 
@@ -242,11 +308,67 @@ def _build_maze_grid(
     return grid, path, path_set, rule_text
 
 
-def _recompute_item_answer_100pct(item: dict, page_kind: str) -> dict:
+def _build_secret_code_page_data(page, cfg, pool, rng: random.Random, variant_salt: int):
+    """รูปแบบแปลกใหม่: ถอดรหัสตัวเลขจากภาพ (Crack the Secret Code)"""
+    grade_tag = _grade_tag(cfg)
+    max_val = 4 if grade_tag == "Pre-K" else (6 if grade_tag == "Kindergarten" else (9 if grade_tag == "Grade 1" else 12))
+    srcs = wg.pick_unique_sources(3, rng, pool)
+    sym_vals = rng.sample(range(1, max_val + 1), 3)
+    code_key = [
+        {"idx": i, "src": srcs[i], "label": _noun_pair_from_src(srcs[i], rng)[0], "val": sym_vals[i]}
+        for i in range(3)
+    ]
+
+    n_q = 4 if grade_tag in ("Pre-K", "Kindergarten") else 5
+    items = []
+    for q_i in range(n_q):
+        i1 = (q_i + variant_salt) % 3
+        i2 = (q_i + variant_salt + 1 + rng.randint(0, 1)) % 3
+        if grade_tag == "Pre-K":
+            ans_v = code_key[i1]["val"]
+            items.append({
+                "idx": q_i + 1,
+                "kind": "secret_code",
+                "mode": "single",
+                "i1": i1,
+                "i2": i1,
+                "src": srcs[i1],
+                "answer": str(ans_v),
+            })
+        else:
+            ans_v = code_key[i1]["val"] + code_key[i2]["val"]
+            items.append({
+                "idx": q_i + 1,
+                "kind": "secret_code",
+                "mode": "add2",
+                "i1": i1,
+                "i2": i2,
+                "src": srcs[i1],
+                "answer": str(ans_v),
+            })
+
+    page.extra = {
+        "code_key": code_key,
+        "rule_text": "Crack the Code: Use the picture values above to find each answer",
+    }
+    page.items = items
+
+
+def _recompute_item_answer_100pct(item: dict, page_kind: str, page_extra: dict | None = None) -> dict:
     fixed = copy.deepcopy(item)
     kind = str(fixed.get("kind") or page_kind or "")
 
-    if "left_n" in fixed and "right_n" in fixed and kind not in ("word_problem", "logic_grid", "maze_path"):
+    if kind == "secret_code" and page_extra and "code_key" in page_extra:
+        ck = page_extra["code_key"]
+        i1 = int(fixed.get("i1", 0)) % len(ck)
+        i2 = int(fixed.get("i2", 0)) % len(ck)
+        if fixed.get("mode") == "single":
+            fixed["answer"] = str(ck[i1]["val"])
+        else:
+            fixed["answer"] = str(ck[i1]["val"] + ck[i2]["val"])
+        return fixed
+
+    if "left_n" in fixed and "right_n" in fixed and kind not in ("word_problem", "logic_grid", "maze_path", "secret_code"):
         ln = int(fixed["left_n"])
         rn = int(fixed["right_n"])
         op = str(fixed.get("op_sym") or "")
@@ -285,7 +407,7 @@ def _recompute_item_answer_100pct(item: dict, page_kind: str) -> dict:
         fixed["correct_idx"] = c_idx
         labels = ["A", "B"] if kind == "prek_ab_copy" else ["A", "B", "C"]
         chosen = choices[c_idx]
-        lbl_txt = _friendly_object_label(chosen, random.Random(c_idx + 1))[:10]
+        lbl_txt = _noun_pair_from_src(chosen, random.Random(c_idx + 1))[0][:10]
         fixed["answer"] = f"{labels[c_idx]} ({lbl_txt})"
 
     return fixed
@@ -297,7 +419,8 @@ def _verify_and_fix_packet_100pct(pages: list) -> list:
         pg = copy.deepcopy(p)
         pg.title = wg._sanitize_text(getattr(pg, "title", ""))
         pg.instruction = wg._sanitize_text(getattr(pg, "instruction", ""))
-        pg.items = [_recompute_item_answer_100pct(it, pg.format_kind) for it in getattr(pg, "items", [])]
+        pg_extra = getattr(pg, "extra", None)
+        pg.items = [_recompute_item_answer_100pct(it, pg.format_kind, pg_extra) for it in getattr(pg, "items", [])]
         out.append(pg)
     return out
 
@@ -313,6 +436,7 @@ def _patch_topics_and_new_formats():
             ("Story Word Problems", "Read each short story problem and write the exact answer.", "word_problem"),
             ("LOGIZZ Logic Clues", "Solve each LOGIZZ clue puzzle and write the mystery number.", "logic_grid"),
             ("Number Maze Path", "Follow the maze rule from START to END to find the path.", "maze_path"),
+            ("Secret Picture Code", "Match each picture to its number and solve the code.", "secret_code"),
         ]
         start_idx = len(base_map) + 1
         for offset, (title, inst, kind) in enumerate(extra_specs):
@@ -332,21 +456,60 @@ def _patch_topics_and_new_formats():
         wg.TOPICS.update(_g_map)
 
 
+def _resolve_topic_spec(topic_key: str, cfg) -> tuple[str, str, str]:
+    grade_tag = _grade_tag(cfg)
+    custom_txt = str(getattr(cfg, "custom_topic", "") or "").strip()
+
+    if topic_key == "CUSTOM_TOPIC" and custom_txt:
+        low_t = custom_txt.lower()
+        if any(k in low_t for k in ("code", "secret", "ถอดรหัส")):
+            return ("secret_code", custom_txt, "Match each picture to its number and solve the code.")
+        if any(k in low_t for k in ("maze", "เขาวงกต")):
+            return ("maze_path", custom_txt, "Follow the maze rule from START to END.")
+        if any(k in low_t for k in ("logic", "logizz", "ตรรกะ")):
+            return ("logic_grid", custom_txt, "Solve each LOGIZZ clue puzzle and write the answer.")
+        if any(k in low_t for k in ("word", "story", "โจทย์ปัญหา", "เรื่องเล่า")):
+            return ("word_problem", custom_txt, "Read each story problem and write the exact answer.")
+        if any(k in low_t for k in ("count", "นับ")):
+            if grade_tag == "Pre-K":
+                return ("prek_spot_count", custom_txt, "Count the pictures and write the number.")
+            if grade_tag == "Grade 1":
+                return ("g1_tenframe_count", custom_txt, "Count the grouped objects and write the total.")
+            return ("count_box", custom_txt, "Count the objects and write the number.")
+        if any(k in low_t for k in ("sub", "minus", "ลบ")):
+            return ("g3_high_sub" if grade_tag == "Grade 3" else "sub_row", custom_txt, "Subtract carefully and write the answer.")
+        return ("g3_multi_add" if grade_tag == "Grade 3" else "add_row", custom_txt, "Solve each problem carefully.")
+
+    grade_map = wg.get_topics_for_grade(getattr(cfg, "grade_level", "Kindergarten (Ages 5-6)"))
+    if topic_key in grade_map:
+        raw_title, raw_inst, raw_kind = grade_map[topic_key]
+        clean_title = raw_title.split(". ", 1)[-1] if ". " in raw_title else raw_title
+        return (str(raw_kind), wg._sanitize_text(clean_title), wg._sanitize_text(raw_inst))
+
+    return ("add_row", "Math Practice", "Solve each problem carefully.")
+
+
 def _populate_custom_format_items(page, cfg, pool, rng, variant_salt: int):
     grade_tag = _grade_tag(cfg)
     if page.format_kind == "word_problem":
         n_q = 4 if grade_tag in ("Pre-K", "Kindergarten") else 5
         srcs = wg.pick_unique_sources(n_q, rng, pool)
+        used_prompts: set[str] = set()
         page.items = [
-            _build_word_problem_item(i + 1, srcs[i], grade_tag, cfg.difficulty, rng, variant_salt=variant_salt + i)
+            _build_word_problem_item(
+                i + 1, srcs[i], grade_tag, cfg.difficulty, rng, variant_salt=variant_salt + i, used_prompts=used_prompts
+            )
             for i in range(n_q)
         ]
     elif page.format_kind == "logic_grid":
         n_q = 4 if grade_tag in ("Pre-K", "Kindergarten") else 5
         srcs = wg.pick_unique_sources(n_q, rng, pool)
         used_secrets: set[int] = set()
+        used_clues: set[str] = set()
         page.items = [
-            _build_logic_item(i + 1, srcs[i], grade_tag, rng, used_secrets=used_secrets)
+            _build_logic_item(
+                i + 1, srcs[i], grade_tag, rng, used_secrets=used_secrets, used_clues=used_clues
+            )
             for i in range(n_q)
         ]
     elif page.format_kind == "maze_path":
@@ -369,6 +532,8 @@ def _populate_custom_format_items(page, cfg, pool, rng, variant_salt: int):
                 "answer": f"{len(path)} steps",
             }
         ]
+    elif page.format_kind == "secret_code":
+        _build_secret_code_page_data(page, cfg, pool, rng, variant_salt=variant_salt)
 
 
 def _patch_page_generation_and_verification():
@@ -441,7 +606,7 @@ def _patch_page_generation_and_verification():
         page.accent_hex, page.tint_hex = wg.PALETTES[pal_idx]
 
         _populate_custom_format_items(page, cfg, pool, rng, variant_salt=salt)
-        page.items = [_recompute_item_answer_100pct(it, page.format_kind) for it in page.items]
+        page.items = [_recompute_item_answer_100pct(it, page.format_kind, getattr(page, "extra", None)) for it in page.items]
         return page
 
     @wraps(orig_packet)
@@ -453,7 +618,6 @@ def _patch_page_generation_and_verification():
         else:
             active_topics = [t for t in (getattr(cfg, "selected_topics", None) or []) if t in grade_map] or list(grade_map.keys())
 
-        # ถ้าเลือกหัวข้อเดียว (1 หัวข้อ) บังคับให้ทุกหน้าเป็นรูปแบบและหัวข้อเดียวกันล้วน ๆ
         if len(active_topics) == 1 and pages:
             only_topic = active_topics[0]
             locked_kind, locked_title, locked_inst = _resolve_topic_spec(only_topic, cfg)
@@ -462,7 +626,7 @@ def _patch_page_generation_and_verification():
             set_badge = f" • Set #{eff_off + 1}" if eff_off > 0 else ""
             pool = wg.get_pool_for_categories(categories_map, getattr(cfg, "selected_categories", None))
             locked_pages = []
-            for idx_p, old_p in enumerate(pages, start=1):
+            for idx_p, _ in enumerate(pages, start=1):
                 p_rng = random.Random(int(getattr(cfg, "seed", 2026)) + idx_p * 8191 + eff_off * 104729)
                 pg = generate_single_page_data_pure_single(
                     orig_single=orig_single,
@@ -532,7 +696,7 @@ def generate_single_page_data_pure_single(
     for it in pg.items:
         it["kind"] = locked_kind
     _populate_custom_format_items(pg, cfg, pool, rng, variant_salt=eff_off * 31 + page_num * 7)
-    pg.items = [_recompute_item_answer_100pct(it, pg.format_kind) for it in pg.items]
+    pg.items = [_recompute_item_answer_100pct(it, pg.format_kind, getattr(pg, "extra", None)) for it in pg.items]
     return pg
 
 
@@ -547,27 +711,38 @@ def _patch_pdf_renderer_for_new_formats():
 
         if kind in ("word_problem", "logic_grid"):
             rows = max(1, len(page.items))
-            gap = 8.0
-            rh = (h - gap * max(0, rows - 1)) / rows
+            gap = 9.0
+            rh = max(46.0, (h - gap * max(0, rows - 1)) / rows)
             for idx, item in enumerate(page.items):
                 ry = top_y - (idx + 1) * rh - idx * gap
                 c.saveState()
                 c.setStrokeColor(accent)
                 c.setFillColor(colors.white if idx % 2 == 0 else tint)
-                c.setLineWidth(1.3)
-                c.roundRect(x, ry, w, rh, radius=9, stroke=1, fill=1)
+                c.setLineWidth(1.4)
+                c.roundRect(x, ry, w, rh, radius=10, stroke=1, fill=1)
 
-                icon_sz = min(38.0, rh * 0.52)
-                wg.draw_animal_image(c, item.get("src") or page.badge_src, x + 10, ry + (rh - icon_sz) / 2.0, icon_sz, icon_sz, max_dim=icon_sz)
+                icon_sz = min(38.0, rh * 0.56)
+                wg.draw_animal_image(c, item.get("src") or page.badge_src, x + 12, ry + (rh - icon_sz) / 2.0, icon_sz, icon_sz, max_dim=icon_sz)
+
+                bw, bh = 72.0, min(38.0, max(26.0, rh * 0.54))
+                bx = x + w - bw - 12.0
+                by = ry + (rh - bh) / 2.0
 
                 body_txt = str(item.get("prompt") if kind == "word_problem" else item.get("clue") or "")
                 c.setFillColor(colors.HexColor("#0F172A"))
-                c.setFont("Helvetica-Bold", 9.5)
-                c.drawString(x + 18 + icon_sz, ry + rh / 2.0 - 3.0, f"{item.get('idx', idx + 1)}. {body_txt[:96]}")
+                text_x = x + 22 + icon_sz
+                avail_text_w = max(80.0, bx - text_x - 14.0)
+                _draw_wrapped_lines(
+                    c,
+                    f"{item.get('idx', idx + 1)}. {body_txt}",
+                    text_x,
+                    ry + rh / 2.0,
+                    avail_text_w,
+                    "Helvetica-Bold",
+                    9.6,
+                    line_h=12.5,
+                )
 
-                bw, bh = 68.0, min(36.0, max(24.0, rh * 0.50))
-                bx = x + w - bw - 12.0
-                by = ry + (rh - bh) / 2.0
                 wg.draw_answer_box(
                     c,
                     bx,
@@ -585,41 +760,135 @@ def _patch_pdf_renderer_for_new_formats():
         if kind == "maze_path":
             extra = getattr(page, "extra", {}) or {}
             grid = extra.get("grid") or [[2, 1], [4, 6]]
-            path_set = {tuple(pair) for pair in (extra.get("path_set") or [])}
+            path = [tuple(pt) for pt in (extra.get("path") or [])]
+            path_set = {tuple(pair) for pair in (extra.get("path_set") or [])} or set(path)
             rows = max(1, len(grid))
             cols = max(1, len(grid[0]))
-            pad = 14.0
-            usable_w = max(80.0, w - 2 * pad)
-            usable_h = max(80.0, h - 42.0)
+            banner_h = 26.0
+            usable_w = max(90.0, w - 24.0)
+            usable_h = max(90.0, h - banner_h - 14.0)
             cell_sz = min(usable_w / cols, usable_h / rows)
             gx0 = x + (w - cell_sz * cols) / 2.0
-            gy_top = top_y - 26.0
+            gy_top = top_y - banner_h
 
             c.saveState()
+            c.setFillColor(tint)
+            c.setStrokeColor(accent)
+            c.setLineWidth(1.2)
+            c.roundRect(x + 6, top_y - 22, w - 12, 19, radius=6, stroke=1, fill=1)
             c.setFillColor(accent)
-            c.setFont("Helvetica-Bold", 10.0)
-            c.drawCentredString(x + w / 2.0, top_y - 14.0, str(extra.get("rule_text") or "Follow the maze path"))
+            c.setFont("Helvetica-Bold", 9.8)
+            c.drawCentredString(x + w / 2.0, top_y - 15.5, str(extra.get("rule_text") or "Follow the maze path"))
 
+            centers: dict[tuple[int, int], tuple[float, float]] = {}
             for r in range(rows):
                 for col in range(cols):
                     cx = gx0 + col * cell_sz
                     cy = gy_top - (r + 1) * cell_sz
+                    centers[(r, col)] = (cx + cell_sz / 2.0, cy + cell_sz / 2.0)
                     on_ans = is_answer_overlay and ((r, col) in path_set)
                     c.setStrokeColor(colors.HexColor("#DC2626") if on_ans else accent)
-                    c.setFillColor(colors.HexColor("#FEF2F2") if on_ans else (tint if (r + col) % 2 == 0 else colors.white))
-                    c.setLineWidth(2.2 if on_ans else 1.2)
-                    c.rect(cx, cy, cell_sz, cell_sz, stroke=1, fill=1)
+                    c.setFillColor(colors.HexColor("#FEE2E2") if on_ans else (colors.white if (r + col) % 2 == 0 else tint))
+                    c.setLineWidth(2.2 if on_ans else 1.3)
+                    c.roundRect(cx + 1.5, cy + 1.5, cell_sz - 3, cell_sz - 3, radius=6, stroke=1, fill=1)
 
                     tag_txt = "START" if (r == 0 and col == 0) else ("END" if (r == rows - 1 and col == cols - 1) else "")
                     if tag_txt:
-                        c.setFillColor(accent)
-                        c.setFont("Helvetica-Bold", 7.0)
-                        c.drawString(cx + 3, cy + cell_sz - 9, tag_txt)
+                        c.setFillColor(colors.HexColor("#DC2626") if on_ans else accent)
+                        c.setFont("Helvetica-Bold", 7.2)
+                        c.drawString(cx + 5, cy + cell_sz - 11, tag_txt)
 
                     val = str(grid[r][col])
                     c.setFillColor(colors.HexColor("#DC2626") if on_ans else colors.HexColor("#0F172A"))
-                    c.setFont(font_name, min(16.0, cell_sz * 0.36))
-                    c.drawCentredString(cx + cell_sz / 2.0, cy + cell_sz / 2.0 - 5.0, val)
+                    c.setFont(font_name, min(17.0, cell_sz * 0.36))
+                    c.drawCentredString(cx + cell_sz / 2.0, cy + cell_sz / 2.0 - 5.5, val)
+
+            if is_answer_overlay and len(path) >= 2:
+                c.setStrokeColor(colors.HexColor("#DC2626"))
+                c.setLineWidth(2.4)
+                for idx_pt in range(len(path) - 1):
+                    p1 = centers.get(tuple(path[idx_pt]))
+                    p2 = centers.get(tuple(path[idx_pt + 1]))
+                    if p1 and p2:
+                        c.line(p1[0], p1[1], p2[0], p2[1])
+
+            c.restoreState()
+            return
+
+        if kind == "secret_code":
+            extra = getattr(page, "extra", {}) or {}
+            code_key = extra.get("code_key") or []
+            key_h = min(76.0, max(58.0, h * 0.16))
+            key_top = top_y
+
+            c.saveState()
+            c.setFillColor(tint)
+            c.setStrokeColor(accent)
+            c.setLineWidth(1.4)
+            c.roundRect(x, key_top - key_h, w, key_h, radius=10, stroke=1, fill=1)
+
+            c.setFillColor(accent)
+            c.setFont("Helvetica-Bold", 9.2)
+            c.drawString(x + 12, key_top - 14, str(extra.get("rule_text") or "Code Key:"))
+
+            n_keys = max(1, len(code_key))
+            slot_w = (w - 24.0) / n_keys
+            for k_i, k_entry in enumerate(code_key):
+                sx = x + 12.0 + k_i * slot_w
+                sy = key_top - key_h + 7.0
+                im_sz = min(28.0, key_h - 26.0)
+                wg.draw_animal_image(c, k_entry.get("src") or page.badge_src, sx + 6, sy + 2, im_sz, im_sz, max_dim=im_sz)
+                c.setFillColor(colors.HexColor("#0F172A"))
+                c.setFont(font_name, 11.5)
+                c.drawString(sx + 12 + im_sz, sy + im_sz / 2.0 - 4.0, f"= {k_entry.get('val')}")
+
+            q_top = key_top - key_h - 10.0
+            q_h_total = max(80.0, q_top - (top_y - h))
+            rows = max(1, len(page.items))
+            gap = 8.0
+            rh = max(40.0, (q_h_total - gap * max(0, rows - 1)) / rows)
+
+            for idx, item in enumerate(page.items):
+                ry = q_top - (idx + 1) * rh - idx * gap
+                c.setStrokeColor(accent)
+                c.setFillColor(colors.white if idx % 2 == 0 else tint)
+                c.setLineWidth(1.3)
+                c.roundRect(x, ry, w, rh, radius=9, stroke=1, fill=1)
+
+                c.setFillColor(colors.HexColor("#0F172A"))
+                c.setFont("Helvetica-Bold", 10.5)
+                c.drawString(x + 12, ry + rh / 2.0 - 4.0, f"{item.get('idx', idx + 1)}.")
+
+                im_sz = min(30.0, rh - 10.0)
+                i1 = int(item.get("i1", 0)) % max(1, len(code_key))
+                i2 = int(item.get("i2", 0)) % max(1, len(code_key))
+                cur_x = x + 34.0
+                wg.draw_animal_image(c, code_key[i1]["src"], cur_x, ry + (rh - im_sz) / 2.0, im_sz, im_sz, max_dim=im_sz)
+                cur_x += im_sz + 8.0
+
+                if item.get("mode") != "single":
+                    c.setFont(font_name, 13.0)
+                    c.drawString(cur_x, ry + rh / 2.0 - 4.5, "+")
+                    cur_x += 18.0
+                    wg.draw_animal_image(c, code_key[i2]["src"], cur_x, ry + (rh - im_sz) / 2.0, im_sz, im_sz, max_dim=im_sz)
+                    cur_x += im_sz + 8.0
+
+                c.setFont(font_name, 13.0)
+                c.drawString(cur_x, ry + rh / 2.0 - 4.5, "=")
+
+                bw, bh = 68.0, min(34.0, max(24.0, rh - 10.0))
+                wg.draw_answer_box(
+                    c,
+                    x + w - bw - 12.0,
+                    ry + (rh - bh) / 2.0,
+                    bw,
+                    bh,
+                    accent,
+                    "Code",
+                    overlay_answer=str(item.get("answer", "")) if is_answer_overlay else None,
+                    font_name=font_name,
+                )
+
             c.restoreState()
             return
 
@@ -646,10 +915,10 @@ def _patch_app_100pct_fix_and_refresh():
 
 
 def apply_studio_patches():
-    if st.session_state.get("_studio_patches_applied_v4"):
+    if st.session_state.get("_studio_patches_applied_v5"):
         return
     _patch_topics_and_new_formats()
     _patch_page_generation_and_verification()
     _patch_pdf_renderer_for_new_formats()
     _patch_app_100pct_fix_and_refresh()
-    st.session_state["_studio_patches_applied_v4"] = True
+    st.session_state["_studio_patches_applied_v5"] = True
