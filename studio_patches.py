@@ -3,6 +3,7 @@ from __future__ import annotations
 import copy
 import random
 import re
+import textwrap
 from functools import wraps
 
 import streamlit as st
@@ -1037,6 +1038,116 @@ def _draw_visual_logizz(
     c.restoreState()
 
 
+def _draw_word_problems(
+    c: canvas.Canvas,
+    x: float,
+    top_y: float,
+    w: float,
+    h: float,
+    page,
+    is_answer_overlay: bool,
+    font_name: str,
+):
+    """ขยายตัวอักษร Story Word Problems ให้ใหญ่เด่นเหมาะกับเด็กอนุบาล"""
+    accent = colors.HexColor(page.accent_hex)
+    tint = colors.HexColor(page.tint_hex)
+    safe_font = font_name if font_name in ("Helvetica-Bold", "Helvetica", "Times-Bold", "Courier-Bold") else "Helvetica-Bold"
+    body_font = "Helvetica-Bold"
+
+    rows = max(1, len(page.items))
+    gap = 10.0
+    rh = (h - gap * max(0, rows - 1)) / rows
+
+    c.saveState()
+    for idx, item in enumerate(page.items):
+        ry = top_y - (idx + 1) * rh - idx * gap
+        row_mid_y = ry + rh / 2.0
+
+        c.setStrokeColor(accent)
+        c.setFillColor(colors.white if idx % 2 == 0 else tint)
+        c.setLineWidth(1.5)
+        c.roundRect(x, ry, w, rh, radius=11, stroke=1, fill=1)
+
+        badge_r = 14.5
+        bx_num = x + 22.0
+        c.setFillColor(accent)
+        c.circle(bx_num, row_mid_y, badge_r, stroke=0, fill=1)
+        c.setFillColor(colors.white)
+        c.setFont(safe_font, 14.0)
+        c.drawCentredString(bx_num, row_mid_y - 4.8, str(item.get("idx", idx + 1)))
+
+        icon_sz = max(44.0, min(60.0, rh - 14.0))
+        ix = x + 42.0
+        iy = row_mid_y - icon_sz / 2.0
+        c.setStrokeColor(accent)
+        c.setFillColor(colors.white)
+        c.setLineWidth(1.2)
+        c.roundRect(ix, iy, icon_sz, icon_sz, radius=8, stroke=1, fill=1)
+        try:
+            wg.draw_animal_image(
+                c,
+                item.get("src") or page.badge_src,
+                ix + 3.0,
+                iy + 3.0,
+                icon_sz - 6.0,
+                icon_sz - 6.0,
+                max_dim=(icon_sz - 6.0) * 1.35,
+            )
+        except Exception:
+            pass
+
+        ans_w = 84.0
+        ans_h = min(48.0, max(36.0, rh * 0.60))
+        ans_x = x + w - ans_w - 14.0
+        ans_y = row_mid_y - ans_h / 2.0
+
+        prompt_raw = _safe_ascii_label(str(item.get("prompt") or ""), "Solve the story problem.")
+        low_p = prompt_raw.lower()
+        is_sub = any(k in low_p for k in ("gives", "leave", "stay", "left", "spend", "spends", "lose", "loses", "lends", "away", "subtract"))
+        op_sym = "-" if is_sub else "+"
+        op_pill_w = 32.0
+        op_pill_h = 32.0
+        op_pill_x = ans_x - op_pill_w - 10.0
+
+        c.setStrokeColor(accent)
+        c.setFillColor(tint)
+        c.setLineWidth(1.4)
+        c.roundRect(op_pill_x, row_mid_y - op_pill_h / 2.0, op_pill_w, op_pill_h, radius=8, stroke=1, fill=1)
+        c.setFillColor(accent)
+        c.setFont(safe_font, 18.0)
+        c.drawCentredString(op_pill_x + op_pill_w / 2.0, row_mid_y - 6.2, op_sym)
+
+        text_left = ix + icon_sz + 12.0
+        text_right = op_pill_x - 10.0
+        text_w = max(120.0, text_right - text_left)
+        font_sz = 17.0 if rh >= 82.0 else (15.5 if rh >= 68.0 else 14.0)
+        max_chars = max(16, int(text_w / (font_sz * 0.50)))
+        wrapped_lines = textwrap.wrap(prompt_raw, width=max_chars)[:2]
+
+        c.setFillColor(colors.HexColor("#0F172A"))
+        c.setFont(body_font, font_sz)
+        if len(wrapped_lines) == 1:
+            c.drawString(text_left, row_mid_y - font_sz * 0.35, wrapped_lines[0])
+        else:
+            line_step = font_sz * 1.22
+            c.drawString(text_left, row_mid_y + line_step * 0.22, wrapped_lines[0])
+            c.drawString(text_left, row_mid_y - line_step * 0.88, wrapped_lines[1])
+
+        wg.draw_answer_box(
+            c,
+            ans_x,
+            ans_y,
+            ans_w,
+            ans_h,
+            accent,
+            "Answer",
+            overlay_answer=str(item.get("answer", "")) if is_answer_overlay else None,
+            font_name=safe_font,
+        )
+
+    c.restoreState()
+
+
 def _patch_pdf_renderer_for_new_formats():
     orig_render_items = wg.render_page_items
 
@@ -1049,6 +1160,10 @@ def _patch_pdf_renderer_for_new_formats():
 
         if kind == "logic_grid" and (getattr(page, "extra", {}) or {}).get("logizz_style"):
             _draw_visual_logizz(c, x, top_y, w, h, page, is_answer_overlay=is_answer_overlay, font_name=safe_font)
+            return
+
+        if kind == "word_problem":
+            _draw_word_problems(c, x, top_y, w, h, page, is_answer_overlay=is_answer_overlay, font_name=safe_font)
             return
 
         if kind in ("word_problem", "logic_grid"):
