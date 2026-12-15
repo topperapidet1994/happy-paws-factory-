@@ -565,15 +565,22 @@ def _draw_visual_logizz(
     srcs = extra.get("srcs") or [page.badge_src, page.badge_src, page.badge_src]
     safe_font = font_name if font_name in ("Helvetica-Bold", "Helvetica", "Times-Bold", "Courier-Bold") else "Helvetica-Bold"
 
+    def _safe_draw_icon(src_obj, ix, iy, sz):
+        sz_clamped = max(12.0, float(sz))
+        try:
+            wg.draw_animal_image(c, src_obj, ix, iy, sz_clamped, sz_clamped, max_dim=sz_clamped)
+        except Exception:
+            pass
+
     c.saveState()
     if style == "equation":
         eqs = extra.get("equations") or []
         vals = extra.get("vals") or [1, 2, 3]
         final_ans = extra.get("final_answer", sum(vals))
 
-        eq_area_h = h * 0.62
+        eq_area_h = h * 0.60
         gap = 8.0
-        row_h = (eq_area_h - gap * 2) / 3.0
+        row_h = max(44.0, (eq_area_h - gap * 2) / 3.0)
         for idx, eq in enumerate(eqs[:3]):
             ry = top_y - (idx + 1) * row_h - idx * gap
             c.setStrokeColor(accent)
@@ -581,81 +588,78 @@ def _draw_visual_logizz(
             c.setLineWidth(1.5)
             c.roundRect(x, ry, w, row_h, radius=10, stroke=1, fill=1)
 
-            badge_r = 11.0
+            badge_r = 10.5
             bx_c = x + 20.0
             by_c = ry + row_h / 2.0
             c.setFillColor(accent)
             c.circle(bx_c, by_c, badge_r, stroke=0, fill=1)
             c.setFillColor(colors.white)
-            c.setFont(safe_font, 10.5)
+            c.setFont(safe_font, 10.0)
             c.drawCentredString(bx_c, by_c - 3.5, str(idx + 1))
 
             slots = eq.get("slots", [0, 0, 0])
-            im_sz = min(38.0, row_h - 14.0)
-            cur_x = x + 46.0
-            step_w = (w - 155.0) / 3.0
+            # ปรับขนาดภาพในสมการให้พอดีกับความสูงแถวและระยะห่างแนวนอน
+            im_sz = max(20.0, min(32.0, row_h * 0.56))
+            cur_x = x + 44.0
+            avail_eq_w = max(90.0, w - 160.0)
+            step_w = avail_eq_w / 3.0
             for s_i, sym_idx in enumerate(slots):
-                wg.draw_animal_image(
-                    c,
+                _safe_draw_icon(
                     srcs[sym_idx % len(srcs)],
                     cur_x,
                     ry + (row_h - im_sz) / 2.0,
                     im_sz,
-                    im_sz,
-                    max_dim=im_sz,
                 )
-                cur_x += im_sz + 8.0
+                cur_x += im_sz + 6.0
                 if s_i < len(slots) - 1:
                     c.setFillColor(colors.HexColor("#0F172A"))
-                    c.setFont(safe_font, 15.0)
-                    c.drawString(cur_x, ry + row_h / 2.0 - 5.0, "+")
-                    cur_x += max(18.0, step_w - im_sz - 8.0)
+                    c.setFont(safe_font, 14.0)
+                    c.drawString(cur_x, ry + row_h / 2.0 - 4.5, "+")
+                    cur_x += max(16.0, step_w - im_sz - 6.0)
 
             c.setFillColor(colors.HexColor("#0F172A"))
-            c.setFont(safe_font, 15.0)
-            c.drawString(x + w - 98.0, ry + row_h / 2.0 - 5.0, "=")
+            c.setFont(safe_font, 14.5)
+            c.drawString(x + w - 98.0, ry + row_h / 2.0 - 4.5, "=")
 
-            tot_bw, tot_bh = 56.0, min(38.0, row_h - 12.0)
+            tot_bw, tot_bh = 56.0, max(24.0, min(34.0, row_h * 0.62))
             c.setStrokeColor(accent)
             c.setFillColor(colors.white)
             c.setLineWidth(1.6)
             c.roundRect(x + w - tot_bw - 14.0, ry + (row_h - tot_bh) / 2.0, tot_bw, tot_bh, radius=7, stroke=1, fill=1)
             c.setFillColor(colors.HexColor("#0F172A"))
-            c.setFont(safe_font, 14.0)
-            c.drawCentredString(x + w - tot_bw / 2.0 - 14.0, ry + row_h / 2.0 - 5.0, str(eq.get("total", "")))
+            c.setFont(safe_font, 13.5)
+            c.drawCentredString(x + w - tot_bw / 2.0 - 14.0, ry + row_h / 2.0 - 4.5, str(eq.get("total", "")))
 
         bot_top = top_y - eq_area_h - 10.0
-        bot_h = max(68.0, bot_top - (top_y - h))
+        bot_h = max(72.0, bot_top - (top_y - h))
         c.setFillColor(accent)
         c.setFont(safe_font, 11.0)
         c.drawString(x + 6.0, bot_top - 11.0, "Find each value & Final Sum:")
 
         card_top = bot_top - 18.0
-        card_h = max(46.0, bot_h - 22.0)
+        card_h = max(48.0, bot_h - 22.0)
         slot_w = (w - 18.0) / 4.0
-        im_bot = min(30.0, card_h - 10.0)
+        # ปรับขนาดภาพในกล่องหาค่าแต่ละตัวให้พอดีกับความสูงการ์ดและความกว้างช่อง
+        im_bot = max(18.0, min(26.0, card_h * 0.48, slot_w * 0.28))
         for k_i in range(3):
             sx = x + k_i * (slot_w + 6.0)
             c.setStrokeColor(accent)
             c.setFillColor(colors.white)
             c.setLineWidth(1.4)
             c.roundRect(sx, card_top - card_h, slot_w, card_h, radius=8, stroke=1, fill=1)
-            wg.draw_animal_image(
-                c,
+            _safe_draw_icon(
                 srcs[k_i],
                 sx + 6.0,
                 card_top - card_h + (card_h - im_bot) / 2.0,
                 im_bot,
-                im_bot,
-                max_dim=im_bot,
             )
 
-            ans_w = max(30.0, slot_w - im_bot - 16.0)
-            ans_h = min(28.0, max(20.0, card_h - 18.0))
+            ans_w = max(28.0, slot_w - im_bot - 16.0)
+            ans_h = min(28.0, max(20.0, card_h - 16.0))
             wg.draw_answer_box(
                 c,
                 sx + slot_w - ans_w - 6.0,
-                card_top - card_h + 6.0,
+                card_top - card_h + (card_h - ans_h) / 2.0,
                 ans_w,
                 ans_h,
                 accent,
@@ -672,7 +676,7 @@ def _draw_visual_logizz(
         c.setFillColor(accent)
         c.setFont(safe_font, 8.5)
         c.drawCentredString(fx + slot_w / 2.0, card_top - 12.0, "Final Answer")
-        ans_sum_h = min(28.0, max(20.0, card_h - 24.0))
+        ans_sum_h = min(28.0, max(20.0, card_h - 22.0))
         wg.draw_answer_box(
             c,
             fx + 8.0,
@@ -709,6 +713,8 @@ def _draw_visual_logizz(
             c.setFont(safe_font, 13.0)
             c.drawCentredString(cx + cell_sz / 2.0, cy + cell_sz / 2.0 - 4.5, lbl)
 
+        # ปรับขนาดภาพในช่องตาราง 4x4 ให้เหลือขอบระยะห่างรอบภาพชัดเจน
+        im_s = max(14.0, cell_sz * 0.56)
         for r_i in range(4):
             rx0 = gx0
             ry0 = gy_top - (r_i + 2) * cell_sz
@@ -724,16 +730,12 @@ def _draw_visual_logizz(
                 c.setStrokeColor(accent)
                 c.setFillColor(colors.white)
                 c.rect(cx, ry0, cell_sz, cell_sz, stroke=1, fill=1)
-                im_s = cell_sz * 0.66
                 sym_i = grid_idx[r_i][c_i] % len(srcs)
-                wg.draw_animal_image(
-                    c,
+                _safe_draw_icon(
                     srcs[sym_i],
                     cx + (cell_sz - im_s) / 2.0,
                     ry0 + (cell_sz - im_s) / 2.0,
                     im_s,
-                    im_s,
-                    max_dim=im_s,
                 )
 
             sx = gx0 + 5 * cell_sz
@@ -755,13 +757,14 @@ def _draw_visual_logizz(
 
         k_top = by_sum - 10.0
         slot_w = (w - 12.0) / 3.0
-        im_k = 28.0
+        # ปรับขนาดภาพในแถบคีย์ด้านล่างให้สมดุลกับกล่องคำตอบ
+        im_k = max(16.0, min(24.0, key_h * 0.44))
         for k_i in range(3):
             kx = x + k_i * (slot_w + 6.0)
             c.setStrokeColor(accent)
             c.setFillColor(tint)
             c.roundRect(kx, k_top - key_h, slot_w, key_h, radius=8, stroke=1, fill=1)
-            wg.draw_animal_image(c, srcs[k_i], kx + 8.0, k_top - key_h + (key_h - im_k) / 2.0, im_k, im_k, max_dim=im_k)
+            _safe_draw_icon(srcs[k_i], kx + 8.0, k_top - key_h + (key_h - im_k) / 2.0, im_k)
             c.setFillColor(colors.HexColor("#0F172A"))
             c.setFont(safe_font, 13.0)
             c.drawString(kx + 12.0 + im_k, k_top - key_h / 2.0 - 4.5, "=")
@@ -790,13 +793,8 @@ def _draw_visual_logizz(
         sum_h = 36.0
         scale_area_h = max(150.0, h - sum_h - 8.0)
         row_h = (scale_area_h - gap * 2) / 3.0
-        im_s = min(28.0, row_h * 0.34)
-
-        def _safe_draw_icon(src_obj, ix, iy, sz):
-            try:
-                wg.draw_animal_image(c, src_obj, ix, iy, sz, sz, max_dim=sz)
-            except Exception:
-                pass
+        # ปรับขนาดภาพบนคานตาชั่งให้พอดีกับความสูงแต่ละแถว
+        im_s = max(15.0, min(24.0, row_h * 0.30))
 
         for t_i in range(3):
             ry = top_y - (t_i + 1) * row_h - t_i * gap
@@ -821,8 +819,8 @@ def _draw_visual_logizz(
             c.setLineWidth(2.2)
             c.line(x + 22.0, beam_y, x + w - 22.0, beam_y)
 
-            item_y = beam_y + 5.0
-            text_y = beam_y + 12.0
+            item_y = beam_y + 4.0
+            text_y = beam_y + 11.0
 
             if t_i == 0:
                 _safe_draw_icon(srcs[2 % len(srcs)], x + 34.0, item_y, im_s)
@@ -866,14 +864,15 @@ def _draw_visual_logizz(
         c.roundRect(x, sy, w, sum_h, radius=8, stroke=1, fill=1)
 
         cur_x = x + 14.0
+        sum_icon_sz = 20.0
         for s_i in range(3):
-            _safe_draw_icon(srcs[s_i % len(srcs)], cur_x, sy + (sum_h - 22.0) / 2.0, 22.0)
-            cur_x += 26.0
+            _safe_draw_icon(srcs[s_i % len(srcs)], cur_x, sy + (sum_h - sum_icon_sz) / 2.0, sum_icon_sz)
+            cur_x += sum_icon_sz + 5.0
             if s_i < 2:
                 c.setFillColor(colors.HexColor("#0F172A"))
                 c.setFont(safe_font, 12.0)
                 c.drawString(cur_x, sy + 13.0, "+")
-                cur_x += 14.0
+                cur_x += 13.0
 
         c.setFillColor(colors.HexColor("#0F172A"))
         c.setFont(safe_font, 13.0)
