@@ -40,6 +40,18 @@ def _clean_src_name(src, rng: random.Random) -> str:
     return cleaned.title()
 
 
+def _pluralize_noun(word: str, count: int) -> str:
+    w = str(word or "item").strip()
+    if count == 1:
+        return w
+    low = w.lower()
+    if low.endswith("y") and len(w) > 1 and low[-2] not in "aeiou":
+        return f"{w[:-1]}ies"
+    if low.endswith(("s", "x", "z", "ch", "sh")):
+        return f"{w}es"
+    return f"{w}s"
+
+
 def _grade_bounds(grade_tag: str, difficulty: str) -> tuple[int, int]:
     diff = str(difficulty or "Medium")
     if grade_tag == "Pre-K":
@@ -100,45 +112,53 @@ def _build_word_problem_item(
     label = _clean_src_name(src, rng)
     _, high = _grade_bounds(grade_tag, difficulty)
     pick_mode = (idx + variant_salt + rng.randint(0, 3)) % 3
+    visual_data: dict | None = None
 
     if grade_tag == "Pre-K":
         hi = min(5, max(3, high))
         a = rng.randint(1, max(1, hi - 1))
         b = 1 if difficulty == "Easy" else rng.randint(1, max(1, hi - a))
         if pick_mode == 0:
-            prompt = f"{label} has {a} stickers and gets {b} more. How many in all?"
+            prompt = f"{label} has {a} {_pluralize_noun('sticker', a)} and gets {b} more. How many in all?"
             ans = str(a + b)
+            visual_data = {"op": "+", "a": a, "b": b}
         elif pick_mode == 1:
             tot = max(2, min(5, a + b))
             take = 1 if difficulty != "Challenge" else rng.randint(1, tot - 1)
-            prompt = f"There are {tot} {label}s. {take} leave. How many stay?"
+            verb = "leaves" if take == 1 else "leave"
+            prompt = f"There are {tot} {_pluralize_noun(label, tot)}. {take} {verb}. How many stay?"
             ans = str(tot - take)
+            visual_data = {"op": "-", "total": tot, "take": take}
         else:
-            prompt = f"Count {a} {label}s and add {b} more. What is the total?"
+            prompt = f"Count {a} {_pluralize_noun(label, a)} and add {b} more. What is the total?"
             ans = str(a + b)
+            visual_data = {"op": "+", "a": a, "b": b}
 
     elif grade_tag == "Kindergarten":
         hi = min(10, max(5, high))
         a = rng.randint(1, max(2, hi - 2))
         b = rng.randint(1, max(1, hi - a))
         if pick_mode == 0:
-            prompt = f"{label} finds {a} apples in the morning and {b} in the afternoon. Total?"
+            prompt = f"{label} finds {a} {_pluralize_noun('apple', a)} in the morning and {b} in the afternoon. Total?"
             ans = str(a + b)
+            visual_data = {"op": "+", "a": a, "b": b}
         elif pick_mode == 1:
             tot = rng.randint(max(4, a + 1), hi)
             take = rng.randint(1, tot - 1)
-            prompt = f"{label} has {tot} shells and gives {take} to a friend. How many left?"
+            prompt = f"{label} has {tot} {_pluralize_noun('shell', tot)} and gives {take} to a friend. How many left?"
             ans = str(tot - take)
+            visual_data = {"op": "-", "total": tot, "take": take}
         else:
-            prompt = f"One group has {a} {label}s and another has {b}. How many together?"
+            prompt = f"One group has {a} {_pluralize_noun(label, a)} and another has {b}. How many together?"
             ans = str(a + b)
+            visual_data = {"op": "+", "a": a, "b": b}
 
     elif grade_tag == "Grade 1":
         hi = min(20, max(10, high))
         if pick_mode == 0:
             a = rng.randint(2, max(3, hi - 2))
             b = rng.randint(1, hi - a)
-            prompt = f"{label} collects {a} cards, then wins {b} more. How many cards now?"
+            prompt = f"{label} collects {a} {_pluralize_noun('card', a)}, then wins {b} more. How many cards now?"
             ans = str(a + b)
         elif pick_mode == 1:
             tot = rng.randint(8, hi)
@@ -148,7 +168,7 @@ def _build_word_problem_item(
         else:
             target = rng.randint(6, hi)
             known = rng.randint(2, target - 2)
-            prompt = f"{label} needs {target} stars and has {known}. How many more are needed?"
+            prompt = f"{label} needs {target} {_pluralize_noun('star', target)} and has {known}. How many more are needed?"
             ans = str(target - known)
 
     elif grade_tag == "Grade 2":
@@ -181,13 +201,48 @@ def _build_word_problem_item(
             prompt = f"Start with {a}, add {b}, then subtract {c}. What number do you get?"
             ans = str(a + b - c)
 
-    return {
+    out = {
         "idx": idx,
         "kind": "word_problem",
         "src": src,
-        "prompt": _safe_ascii_label(prompt, f"{label} has {a} items and gets {b} more. Total?"),
+        "prompt": _safe_ascii_label(prompt, f"{label} has 2 apples and gets 3 more. Total?"),
         "answer": str(ans),
     }
+    if visual_data:
+        out["visual"] = visual_data
+    return out
+
+
+def _ensure_word_problem_item(item: dict, idx: int) -> dict:
+    """กันไม่ให้ข้อความโจทย์หายกลายเป็น 'Solve the story problem.' หลังระบบจัดเรียงหน้า"""
+    fixed = copy.deepcopy(item)
+    prompt_now = _safe_ascii_label(str(fixed.get("prompt") or ""), "")
+    if prompt_now and prompt_now.lower() != "solve the story problem.":
+        fixed["prompt"] = prompt_now
+        return fixed
+
+    seed_val = sum(ord(ch) for ch in str(fixed.get("answer") or "")) + idx * 97
+    rng = random.Random(seed_val)
+    src = fixed.get("src")
+    label = _clean_src_name(src, rng)
+    try:
+        ans_num = int(str(fixed.get("answer") or "5").strip())
+    except Exception:
+        ans_num = rng.randint(3, 9)
+
+    if ans_num >= 2 and (idx % 2 == 0):
+        a = rng.randint(1, ans_num - 1)
+        b = ans_num - a
+        fixed["prompt"] = f"One group has {a} {_pluralize_noun(label, a)} and another has {b}. How many together?"
+        fixed["visual"] = {"op": "+", "a": a, "b": b}
+        fixed["answer"] = str(ans_num)
+    else:
+        tot = min(10, max(ans_num + 1, ans_num + rng.randint(1, 4)))
+        take = tot - ans_num
+        fixed["prompt"] = f"{label} has {tot} {_pluralize_noun('shell', tot)} and gives {take} to a friend. How many left?"
+        fixed["visual"] = {"op": "-", "total": tot, "take": take}
+        fixed["answer"] = str(ans_num)
+    return fixed
 
 
 def _build_visual_logizz_page(page, cfg, pool, rng: random.Random, variant_salt: int):
@@ -200,34 +255,16 @@ def _build_visual_logizz_page(page, cfg, pool, rng: random.Random, variant_salt:
     style_idx = (variant_salt + rng.randint(0, 2)) % 3
 
     if style_idx == 0:
-        # รูปแบบสมการบวกหลากหลาย 4 แบบ ไม่วางตำแหน่งเดิมซ้ำ
         eq_pattern = (variant_salt + rng.randint(0, 3)) % 4
         if eq_pattern == 0:
-            raw_eqs = [
-                [0, 0, 0],
-                [0, 1, 1],
-                [1, 2, 2],
-            ]
+            raw_eqs = [[0, 0, 0], [0, 1, 1], [1, 2, 2]]
         elif eq_pattern == 1:
-            raw_eqs = [
-                [0, 0],
-                [0, 1],
-                [0, 1, 2],
-            ]
+            raw_eqs = [[0, 0], [0, 1], [0, 1, 2]]
         elif eq_pattern == 2:
-            raw_eqs = [
-                [1, 1],
-                [2, 2],
-                [0, 1, 2],
-            ]
+            raw_eqs = [[1, 1], [2, 2], [0, 1, 2]]
         else:
-            raw_eqs = [
-                [1, 1, 1],
-                [0, 1],
-                [0, 2, 2],
-            ]
+            raw_eqs = [[1, 1, 1], [0, 1], [0, 2, 2]]
 
-        # สลับตำแหน่งตัวแปรภายในแต่ละสมการ (เช่น [0,1,2] -> [2,0,1]) เพื่อไม่ให้ซ้ำซาก
         eqs = []
         for slots in raw_eqs:
             shuffled_slots = list(slots)
@@ -278,12 +315,10 @@ def _build_visual_logizz_page(page, cfg, pool, rng: random.Random, variant_salt:
         ]
 
     else:
-        # รูปแบบตาชั่งสมดุล 4 โครงสร้างที่แตกต่างกัน (ทั้งจำนวนภาพฝั่งซ้าย-ขวา และลำดับการหาค่า)
         scale_pattern = (variant_salt + rng.randint(0, 3)) % 4
         base_unit = rng.randint(1, 2) if grade_tag in ("Pre-K", "Kindergarten") else rng.randint(2, 4)
 
         if scale_pattern == 0:
-            # แบบ 0: ลูกโซ่ทวีคูณ (C = n, B = C+C, A = B+B)
             val2 = base_unit
             val1 = val2 * 2
             val0 = val1 * 2
@@ -293,7 +328,6 @@ def _build_visual_logizz_page(page, cfg, pool, rng: random.Random, variant_salt:
                 {"left": [0], "right_imgs": [1, 1], "right_num": None, "note_val": val0},
             ]
         elif scale_pattern == 1:
-            # แบบ 1: คู่ฐาน + ถาดผสม (C+C = 2n, B = C+C, A = B+C)
             val2 = base_unit
             val1 = val2 * 2
             val0 = val1 + val2
@@ -303,7 +337,6 @@ def _build_visual_logizz_page(page, cfg, pool, rng: random.Random, variant_salt:
                 {"left": [0], "right_imgs": [1, 2], "right_num": None, "note_val": val0},
             ]
         elif scale_pattern == 2:
-            # แบบ 2: สองฐานอิสระรวมเป็นตัวใหญ่ (C = n, B = m, A = B+C)
             val2 = base_unit
             val1 = base_unit + rng.randint(1, 2)
             val0 = val1 + val2
@@ -313,7 +346,6 @@ def _build_visual_logizz_page(page, cfg, pool, rng: random.Random, variant_salt:
                 {"left": [0], "right_imgs": [1, 2], "right_num": None, "note_val": val0},
             ]
         else:
-            # แบบ 3: หนัก 3 เท่า + ถาดซ้ายมี 2 ชิ้น (C = n, A = C+C+C, B+C = A)
             val2 = base_unit
             val0 = val2 * 3
             val1 = val2 * 2
@@ -389,6 +421,9 @@ def _build_maze_grid(
 def _recompute_item_answer_100pct(item: dict, page_kind: str, page_extra: dict | None = None) -> dict:
     fixed = copy.deepcopy(item)
     kind = str(fixed.get("kind") or page_kind or "")
+
+    if kind == "word_problem":
+        return _ensure_word_problem_item(fixed, int(fixed.get("idx", 1)))
 
     if kind == "logic_grid" and page_extra:
         style = page_extra.get("logizz_style")
@@ -665,7 +700,6 @@ def _draw_visual_logizz(
             c.setLineWidth(1.6)
             c.roundRect(x, ry, w, row_h, radius=10, stroke=1, fill=1)
 
-            # ป้ายเลขข้อซ้ายสุด
             badge_r = 11.0
             bx_c = x + 19.0
             c.setFillColor(accent)
@@ -680,7 +714,6 @@ def _draw_visual_logizz(
             eq_sign_x = x + w - 98.0
             avail_w = max(140.0, eq_sign_x - left_start - 10.0)
             plus_w = 22.0
-            # คำนวณขนาดกรอบภาพให้ใหญ่เต็มความสูงแถวและพอดีความกว้างสมการ
             max_box_w = (avail_w - plus_w * (n_slots - 1)) / n_slots
             box_sz = max(42.0, min(row_h * 0.80, max_box_w, 66.0))
 
@@ -702,7 +735,6 @@ def _draw_visual_logizz(
                     c.drawCentredString(cur_x + plus_w / 2.0, row_mid_y - 6.0, "+")
                     cur_x += plus_w
 
-            # เครื่องหมาย = ตรงแนวกึ่งกลางภาพเป๊ะ
             c.setFillColor(colors.HexColor("#0F172A"))
             c.setFont(safe_font, 18.0)
             c.drawCentredString(eq_sign_x, row_mid_y - 6.0, "=")
@@ -717,7 +749,6 @@ def _draw_visual_logizz(
             c.setFont(safe_font, 16.0)
             c.drawCentredString(tot_bx + tot_bw / 2.0, row_mid_y - 5.5, str(eq.get("total", "")))
 
-        # แถบคำตอบ 4 ช่องด้านล่าง
         bot_top = top_y - eq_area_h - 10.0
         bot_h = max(78.0, bot_top - (top_y - h))
         c.setFillColor(accent)
@@ -779,7 +810,6 @@ def _draw_visual_logizz(
         )
 
     elif style == "grid_4x4":
-        # คงเดิมไม่เปลี่ยนแปลงตามคำสั่ง
         grid_idx = extra.get("grid_idx") or [[0] * 4] * 4
         row_sums = extra.get("row_sums") or [0, 0, 0, 0]
         col_sums = extra.get("col_sums") or [0, 0, 0, 0]
@@ -873,7 +903,6 @@ def _draw_visual_logizz(
             )
 
     else:
-        # รูปแบบตาชั่งสมดุล 2 ถาด + เครื่องหมาย = กึ่งกลางเป๊ะ + ภาพใหญ่เต็มกรอบ
         scales = extra.get("scales")
         if not scales:
             v2 = int(extra.get("val2", 2))
@@ -902,20 +931,17 @@ def _draw_visual_logizz(
             c.setLineWidth(1.6)
             c.roundRect(x, ry, w, row_h, radius=10, stroke=1, fill=1)
 
-            # ป้ายเลขข้อซ้ายบนของแต่ละตาชั่ง
             c.setFillColor(accent)
             c.circle(x + 17.0, ry + row_h - 16.0, 9.5, stroke=0, fill=1)
             c.setFillColor(colors.white)
             c.setFont(safe_font, 9.5)
             c.drawCentredString(x + 17.0, ry + row_h - 19.5, str(t_i + 1))
 
-            # โครงสร้างตาชั่ง 2 ถาดสมดุล ซ้าย - [=] - ขวา อยู่ในระดับเดียวกันเป๊ะ
             center_x = x + w * 0.44
             base_y = ry + 7.0
             pillar_top_y = base_y + 11.0
             pan_y = pillar_top_y + 3.0
 
-            # ฐานสามเหลี่ยม + เสาตั้งกลางตาชั่ง
             tri = c.beginPath()
             tri.moveTo(center_x, pillar_top_y)
             tri.lineTo(center_x - 12.0, base_y)
@@ -924,7 +950,6 @@ def _draw_visual_logizz(
             c.setFillColor(accent)
             c.drawPath(tri, stroke=0, fill=1)
 
-            # คานแนวนอนเชื่อมต่อ 2 ถาด
             left_pan_x1 = x + 32.0
             left_pan_x2 = center_x - 18.0
             right_pan_x1 = center_x + 18.0
@@ -934,7 +959,6 @@ def _draw_visual_logizz(
             c.setLineWidth(2.2)
             c.line((left_pan_x1 + left_pan_x2) / 2.0, pillar_top_y, (right_pan_x1 + right_pan_x2) / 2.0, pillar_top_y)
 
-            # ถาดซ้าย และ ถาดขวา (วาดถาดรองรับภาพให้ดูเป็นตาชั่งจริง)
             c.setStrokeColor(accent)
             c.setLineWidth(2.6)
             c.line(left_pan_x1, pan_y, left_pan_x2, pan_y)
@@ -945,7 +969,6 @@ def _draw_visual_logizz(
             right_imgs = sc.get("right_imgs", [])
             right_num = sc.get("right_num")
 
-            # ขนาดภาพบนถาดซ้ายและถาดขวาให้ใหญ่เด่นและสูงเท่ากันทั้งสองข้าง
             left_slot_w = (left_pan_x2 - left_pan_x1 - 8.0) / max(1, len(left_imgs))
             right_count = max(1, len(right_imgs))
             right_slot_w = (right_pan_x2 - right_pan_x1 - 8.0) / right_count
@@ -953,7 +976,6 @@ def _draw_visual_logizz(
             item_bottom_y = pan_y + 3.0
             item_mid_y = item_bottom_y + im_s / 2.0
 
-            # วาดภาพบนถาดซ้าย (จัดกึ่งกลางถาดซ้าย)
             left_gap = 6.0
             total_lw = len(left_imgs) * im_s + max(0, len(left_imgs) - 1) * left_gap
             lx = (left_pan_x1 + left_pan_x2 - total_lw) / 2.0
@@ -961,12 +983,10 @@ def _draw_visual_logizz(
                 _draw_framed_icon(srcs[sym_l % len(srcs)], lx, item_bottom_y, im_s, with_card=True)
                 lx += im_s + left_gap
 
-            # เครื่องหมาย = ตรงกับจุดกึ่งกลางแนวตั้งของภาพบนถาดเป๊ะ
             c.setFillColor(colors.HexColor("#0F172A"))
             c.setFont(safe_font, 18.0)
             c.drawCentredString(center_x, item_mid_y - 6.0, "=")
 
-            # วาดฝั่งขวา (จะเป็นตัวเลขค่า หรือ ภาพหลายตัวบนถาดขวาก็สูงตรงกับ = เป๊ะ)
             if right_num is not None:
                 badge_w, badge_h = 74.0, min(im_s, 42.0)
                 bx_r = (right_pan_x1 + right_pan_x2 - badge_w) / 2.0
@@ -990,7 +1010,6 @@ def _draw_visual_logizz(
                 c.setFont(safe_font, 11.5)
                 c.drawRightString(x + w - 12.0, item_mid_y - 4.0, f"(= {sc.get('note_val', '')})")
 
-        # แถบผลรวม 3 ตัวด้านล่าง ขยายภาพใหญ่สมกรอบเช่นกัน
         sy = top_y - h
         sum_mid_y = sy + sum_h / 2.0
         c.setStrokeColor(accent)
@@ -1048,7 +1067,7 @@ def _draw_word_problems(
     is_answer_overlay: bool,
     font_name: str,
 ):
-    """ขยายตัวอักษร Story Word Problems ให้ใหญ่เด่นเหมาะกับเด็กอนุบาล"""
+    """Story Word Problems สำหรับเด็กเล็ก/อนุบาล: ตัวอักษรใหญ่ + รูปประกอบนับจำนวนจริงทุกข้อ"""
     accent = colors.HexColor(page.accent_hex)
     tint = colors.HexColor(page.tint_hex)
     safe_font = font_name if font_name in ("Helvetica-Bold", "Helvetica", "Times-Bold", "Courier-Bold") else "Helvetica-Bold"
@@ -1059,7 +1078,8 @@ def _draw_word_problems(
     rh = (h - gap * max(0, rows - 1)) / rows
 
     c.saveState()
-    for idx, item in enumerate(page.items):
+    for idx, raw_item in enumerate(page.items):
+        item = _ensure_word_problem_item(raw_item, idx + 1)
         ry = top_y - (idx + 1) * rh - idx * gap
         row_mid_y = ry + rh / 2.0
 
@@ -1076,17 +1096,18 @@ def _draw_word_problems(
         c.setFont(safe_font, 14.0)
         c.drawCentredString(bx_num, row_mid_y - 4.8, str(item.get("idx", idx + 1)))
 
-        icon_sz = max(44.0, min(60.0, rh - 14.0))
+        icon_sz = max(44.0, min(58.0, rh - 16.0))
         ix = x + 42.0
         iy = row_mid_y - icon_sz / 2.0
         c.setStrokeColor(accent)
         c.setFillColor(colors.white)
         c.setLineWidth(1.2)
         c.roundRect(ix, iy, icon_sz, icon_sz, radius=8, stroke=1, fill=1)
+        src_obj = item.get("src") or page.badge_src
         try:
             wg.draw_animal_image(
                 c,
-                item.get("src") or page.badge_src,
+                src_obj,
                 ix + 3.0,
                 iy + 3.0,
                 icon_sz - 6.0,
@@ -1097,13 +1118,13 @@ def _draw_word_problems(
             pass
 
         ans_w = 84.0
-        ans_h = min(48.0, max(36.0, rh * 0.60))
+        ans_h = min(48.0, max(36.0, rh * 0.56))
         ans_x = x + w - ans_w - 14.0
         ans_y = row_mid_y - ans_h / 2.0
 
-        prompt_raw = _safe_ascii_label(str(item.get("prompt") or ""), "Solve the story problem.")
+        prompt_raw = _safe_ascii_label(str(item.get("prompt") or ""), "One group has 2 items and another has 3. Total?")
         low_p = prompt_raw.lower()
-        is_sub = any(k in low_p for k in ("gives", "leave", "stay", "left", "spend", "spends", "lose", "loses", "lends", "away", "subtract"))
+        is_sub = any(k in low_p for k in ("gives", "leave", "leaves", "stay", "left", "spend", "spends", "lose", "loses", "lends", "away", "subtract"))
         op_sym = "-" if is_sub else "+"
         op_pill_w = 32.0
         op_pill_h = 32.0
@@ -1120,18 +1141,69 @@ def _draw_word_problems(
         text_left = ix + icon_sz + 12.0
         text_right = op_pill_x - 10.0
         text_w = max(120.0, text_right - text_left)
-        font_sz = 17.0 if rh >= 82.0 else (15.5 if rh >= 68.0 else 14.0)
-        max_chars = max(16, int(text_w / (font_sz * 0.50)))
+        vis = item.get("visual") if isinstance(item.get("visual"), dict) else None
+
+        font_sz = 15.0 if vis else (17.0 if rh >= 82.0 else 15.5)
+        max_chars = max(18, int(text_w / (font_sz * 0.50)))
         wrapped_lines = textwrap.wrap(prompt_raw, width=max_chars)[:2]
 
         c.setFillColor(colors.HexColor("#0F172A"))
         c.setFont(body_font, font_sz)
-        if len(wrapped_lines) == 1:
-            c.drawString(text_left, row_mid_y - font_sz * 0.35, wrapped_lines[0])
+        if vis:
+            # วางข้อความ 2 บรรทัดด้านบน และวางแถบภาพนับจำนวนจริงให้เด็กอนุบาลด้านล่าง
+            line_step = font_sz * 1.15
+            top_text_y = ry + rh - 24.0
+            if len(wrapped_lines) == 1:
+                c.drawString(text_left, top_text_y - 6.0, wrapped_lines[0])
+            else:
+                c.drawString(text_left, top_text_y, wrapped_lines[0])
+                c.drawString(text_left, top_text_y - line_step, wrapped_lines[1])
+
+            strip_y = ry + 10.0
+            strip_h = 26.0
+            c.setStrokeColor(accent)
+            c.setFillColor(colors.white)
+            c.setLineWidth(1.0)
+            c.roundRect(text_left, strip_y, text_w, strip_h, radius=6, stroke=1, fill=1)
+
+            if vis.get("op") == "+":
+                a_cnt = max(1, min(10, int(vis.get("a", 2))))
+                b_cnt = max(1, min(10, int(vis.get("b", 2))))
+                tot_items = a_cnt + b_cnt
+                mini_sz = max(13.0, min(20.0, (text_w - 30.0) / max(1, tot_items + 1)))
+                cur_x = text_left + 8.0
+                for _ in range(a_cnt):
+                    wg.draw_animal_image(c, src_obj, cur_x, strip_y + (strip_h - mini_sz) / 2.0, mini_sz, mini_sz, max_dim=mini_sz * 1.3)
+                    cur_x += mini_sz + 1.5
+                c.setFillColor(accent)
+                c.setFont(safe_font, 14.0)
+                c.drawString(cur_x + 2.0, strip_y + 7.5, "+")
+                cur_x += 13.0
+                for _ in range(b_cnt):
+                    wg.draw_animal_image(c, src_obj, cur_x, strip_y + (strip_h - mini_sz) / 2.0, mini_sz, mini_sz, max_dim=mini_sz * 1.3)
+                    cur_x += mini_sz + 1.5
+            else:
+                tot_cnt = max(2, min(10, int(vis.get("total", 5))))
+                take_cnt = max(1, min(tot_cnt - 1, int(vis.get("take", 2))))
+                mini_sz = max(13.0, min(20.0, (text_w - 16.0) / tot_cnt))
+                cur_x = text_left + 8.0
+                for k_i in range(tot_cnt):
+                    iy_m = strip_y + (strip_h - mini_sz) / 2.0
+                    wg.draw_animal_image(c, src_obj, cur_x, iy_m, mini_sz, mini_sz, max_dim=mini_sz * 1.3)
+                    if k_i >= (tot_cnt - take_cnt):
+                        # ขีดกากบาทแดงทับตัวที่ให้เพื่อนไป เด็กอนุบาลนับตัวที่เหลือได้ทันที
+                        c.setStrokeColor(colors.HexColor("#DC2626"))
+                        c.setLineWidth(1.8)
+                        c.line(cur_x + 1.5, iy_m + 1.5, cur_x + mini_sz - 1.5, iy_m + mini_sz - 1.5)
+                        c.line(cur_x + 1.5, iy_m + mini_sz - 1.5, cur_x + mini_sz - 1.5, iy_m + 1.5)
+                    cur_x += mini_sz + 2.0
         else:
-            line_step = font_sz * 1.22
-            c.drawString(text_left, row_mid_y + line_step * 0.22, wrapped_lines[0])
-            c.drawString(text_left, row_mid_y - line_step * 0.88, wrapped_lines[1])
+            if len(wrapped_lines) == 1:
+                c.drawString(text_left, row_mid_y - font_sz * 0.35, wrapped_lines[0])
+            else:
+                line_step = font_sz * 1.22
+                c.drawString(text_left, row_mid_y + line_step * 0.22, wrapped_lines[0])
+                c.drawString(text_left, row_mid_y - line_step * 0.88, wrapped_lines[1])
 
         wg.draw_answer_box(
             c,
@@ -1166,7 +1238,7 @@ def _patch_pdf_renderer_for_new_formats():
             _draw_word_problems(c, x, top_y, w, h, page, is_answer_overlay=is_answer_overlay, font_name=safe_font)
             return
 
-        if kind in ("word_problem", "logic_grid"):
+        if kind == "logic_grid":
             rows = max(1, len(page.items))
             gap = 8.0
             rh = (h - gap * max(0, rows - 1)) / rows
@@ -1181,10 +1253,7 @@ def _patch_pdf_renderer_for_new_formats():
                 icon_sz = min(38.0, rh * 0.52)
                 wg.draw_animal_image(c, item.get("src") or page.badge_src, x + 10, ry + (rh - icon_sz) / 2.0, icon_sz, icon_sz, max_dim=icon_sz)
 
-                body_txt = _safe_ascii_label(
-                    str(item.get("prompt") if kind == "word_problem" else item.get("clue") or ""),
-                    "Solve the problem.",
-                )
+                body_txt = _safe_ascii_label(str(item.get("clue") or ""), "Solve the problem.")
                 c.setFillColor(colors.HexColor("#0F172A"))
                 c.setFont(safe_font, 9.5)
                 c.drawString(x + 18 + icon_sz, ry + rh / 2.0 - 3.0, f"{item.get('idx', idx + 1)}. {body_txt[:96]}")
@@ -1274,10 +1343,10 @@ def _patch_app_100pct_fix_and_refresh():
 
 
 def apply_studio_patches():
-    if st.session_state.get("_studio_patches_applied_v9"):
+    if st.session_state.get("_studio_patches_applied_v11"):
         return
     _patch_topics_and_new_formats()
     _patch_page_generation_and_verification()
     _patch_pdf_renderer_for_new_formats()
     _patch_app_100pct_fix_and_refresh()
-    st.session_state["_studio_patches_applied_v9"] = True
+    st.session_state["_studio_patches_applied_v11"] = True
