@@ -5,6 +5,7 @@ import random
 import re
 import textwrap
 from functools import wraps
+from pathlib import Path
 
 import streamlit as st
 from reportlab.lib import colors
@@ -16,6 +17,19 @@ _FALLBACK_NAMES = [
     "Puppy", "Kitten", "Bear", "Bunny", "Fox",
     "Owl", "Frog", "Turtle", "Duck", "Panda",
 ]
+
+_IRREGULAR_PLURALS = {
+    "sloth": "sloths",
+    "rhinoceros": "rhinoceroses",
+    "hippopotamus": "hippopotamuses",
+    "octopus": "octopuses",
+    "deer": "deer",
+    "sheep": "sheep",
+    "fish": "fish",
+    "goose": "geese",
+    "mouse": "mice",
+    "ox": "oxen",
+}
 
 
 def _grade_tag(cfg) -> str:
@@ -31,20 +45,30 @@ def _safe_ascii_label(txt: str, fallback: str = "") -> str:
 
 
 def _clean_src_name(src, rng: random.Random) -> str:
-    raw = str(src[0] if isinstance(src, (list, tuple)) and src else "").strip()
-    cleaned = re.sub(r"^(capture|img|image|photo|screenshot|untitled|scan)[_\s-]*", "", raw, flags=re.I)
+    cand_raw = ""
+    if isinstance(src, (list, tuple)):
+        if len(src) >= 1 and str(src[0] or "").strip():
+            cand_raw = str(src[0]).strip()
+        if (not cand_raw or cand_raw.lower() in {"cat", "none", "animal", "animals"}) and len(src) >= 2 and src[1]:
+            cand_raw = Path(str(src[1])).stem
+
+    cleaned = re.sub(r"^(capture|img|image|photo|screenshot|untitled|scan)[_\s-]*", "", cand_raw, flags=re.I)
+    cleaned = re.sub(r"[_\s-]*\d+$", "", cleaned)
     cleaned = re.sub(r"[_-]+", " ", cleaned).strip()
     cleaned = _safe_ascii_label(cleaned, "")
-    if not cleaned or cleaned.lower() == "none" or re.fullmatch(r"[\d\s]+", cleaned) or len(cleaned) > 16:
+    if not cleaned or cleaned.lower() in {"none", "cat", "animal", "animals"} or re.fullmatch(r"[\d\s]+", cleaned):
         return rng.choice(_FALLBACK_NAMES)
-    return cleaned.title()
+    return " ".join(w.capitalize() for w in cleaned.split())
 
 
 def _pluralize_noun(word: str, count: int) -> str:
     w = str(word or "item").strip()
-    if count == 1:
-        return w
     low = w.lower()
+    if count == 1:
+        return _IRREGULAR_PLURALS.get(low, w) if low in ("deer", "sheep", "fish") else w
+    if low in _IRREGULAR_PLURALS:
+        pl = _IRREGULAR_PLURALS[low]
+        return pl.capitalize() if w[:1].isupper() else pl
     if low.endswith("y") and len(w) > 1 and low[-2] not in "aeiou":
         return f"{w[:-1]}ies"
     if low.endswith(("s", "x", "z", "ch", "sh")):
@@ -214,21 +238,47 @@ def _build_word_problem_item(
 
 
 def _ensure_word_problem_item(item: dict, idx: int) -> dict:
-    """กันไม่ให้ข้อความโจทย์หายกลายเป็น 'Solve the story problem.' หลังระบบจัดเรียงหน้า"""
+    """กันไม่ให้ข้อความโจทย์หายกลายเป็น 'Solve the story problem.' และซิงก์ชื่อสัตว์ในโจทย์ให้ตรงกับรูปภาพ (src) เสมอ"""
     fixed = copy.deepcopy(item)
-    prompt_now = _safe_ascii_label(str(fixed.get("prompt") or ""), "")
-    if prompt_now and prompt_now.lower() != "solve the story problem.":
-        fixed["prompt"] = prompt_now
-        return fixed
-
+    src = fixed.get("src")
     seed_val = sum(ord(ch) for ch in str(fixed.get("answer") or "")) + idx * 97
     rng = random.Random(seed_val)
-    src = fixed.get("src")
     label = _clean_src_name(src, rng)
+
     try:
         ans_num = int(str(fixed.get("answer") or "5").strip())
     except Exception:
         ans_num = rng.randint(3, 9)
+
+    vis = fixed.get("visual") if isinstance(fixed.get("visual"), dict) else None
+    if vis and vis.get("op") == "+":
+        a = int(vis.get("a", max(1, ans_num // 2)))
+        b = int(vis.get("b", max(1, ans_num - a)))
+        fixed["answer"] = str(a + b)
+        fixed["prompt"] = f"One group has {a} {_pluralize_noun(label, a)} and another has {b}. How many together?"
+        return fixed
+    if vis and vis.get("op") == "-":
+        tot = int(vis.get("total", max(ans_num + 1, 4)))
+        take = int(vis.get("take", max(1, tot - ans_num)))
+        fixed["answer"] = str(tot - take)
+        fixed["prompt"] = f"{label} has {tot} {_pluralize_noun('shell', tot)} and gives {take} to a friend. How many left?"
+        return fixed
+
+    prompt_now = _safe_ascii_label(str(fixed.get("prompt") or ""), "")
+    if prompt_now and prompt_now.lower() != "solve the story problem.":
+        updated_prompt = re.sub(
+            r"^[A-Za-z][A-Za-z0-9\s-]*?(?=\s+(?:finds|has|collects|needs|scores|packs)\b)",
+            label,
+            prompt_now,
+            count=1,
+        )
+        if updated_prompt == prompt_now and "One group has " in prompt_now:
+            m = re.search(r"One group has\s+(\d+)\s+[A-Za-z]+\s+and another has\s+(\d+)", prompt_now)
+            if m:
+                n1, n2 = int(m.group(1)), int(m.group(2))
+                updated_prompt = f"One group has {n1} {_pluralize_noun(label, n1)} and another has {n2}. How many together?"
+        fixed["prompt"] = updated_prompt
+        return fixed
 
     if ans_num >= 2 and (idx % 2 == 0):
         a = rng.randint(1, ans_num - 1)
