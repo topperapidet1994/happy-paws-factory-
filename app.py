@@ -397,7 +397,7 @@ def _fallback_render_pdf(pages, cfg, custom_font_path=None, page_subset=None, in
         c.setFont("Helvetica-Bold", 15)
         c.drawString(48, h - 54, f"Page {getattr(p, 'page_num', 1)}: {getattr(p, 'title', 'Worksheet')}")
         c.setFont("Helvetica", 11)
-        c.drawString(48, h - 74, str(getattr(p, "instruction", "")))
+        c.drawString(48, h - 74, str(getattr(p, 'instruction', "")))
         y = h - 108
         for idx, it in enumerate(getattr(p, "items", []), start=1):
             eq = f"{it.get('left_n', '')} {it.get('op_sym', '+')} {it.get('right_n', '')} ="
@@ -2833,3 +2833,13 @@ else:
         st.session_state.pop("std_art_cache_key", None)
         st.success("อัปเดตชื่อเรื่องและรายละเอียดลงแพ็กเกจ ZIP เรียบร้อยแล้ว")
         st.rerun()
+
+# --- ส่วนแสดงผล TPT Subject Area, Title & Description ---
+tpt_meta = st.session_state.get("tpt_listing_meta")
+if tpt_meta:
+    st.markdown("### TPT Subject Area, Title & Description")
+    st.write("**Subject Areas (เลือกสูงสุด 3):**", ", ".join(tpt_meta["subject_areas"]))
+    for row in tpt_meta["analysis"]["details"]:
+        st.caption(f"- {row['subject']}: {row['reason']}")
+    st.text_input("TPT Title", value=tpt_meta["title"], key="tpt_title_out")
+    st.text_area("TPT Description", value=tpt_meta["description"], height=240, key="tpt_desc_out")
