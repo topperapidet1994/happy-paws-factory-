@@ -523,7 +523,6 @@ def _patch_page_generation_and_verification():
     wg.generate_single_page_data = enhanced_single_page
     wg.generate_packet_data = enhanced_packet
 
-
 def _draw_visual_logizz(
     c: canvas.Canvas,
     x: float,
@@ -547,7 +546,7 @@ def _draw_visual_logizz(
         vals = extra.get("vals") or [1, 2, 3]
         final_ans = extra.get("final_answer", sum(vals))
 
-        eq_area_h = h * 0.64
+        eq_area_h = h * 0.62
         gap = 8.0
         row_h = (eq_area_h - gap * 2) / 3.0
         for idx, eq in enumerate(eqs[:3]):
@@ -571,7 +570,15 @@ def _draw_visual_logizz(
             cur_x = x + 46.0
             step_w = (w - 155.0) / 3.0
             for s_i, sym_idx in enumerate(slots):
-                wg.draw_animal_image(c, srcs[sym_idx % len(srcs)], cur_x, ry + (row_h - im_sz) / 2.0, im_sz, im_sz, max_dim=im_sz)
+                wg.draw_animal_image(
+                    c,
+                    srcs[sym_idx % len(srcs)],
+                    cur_x,
+                    ry + (row_h - im_sz) / 2.0,
+                    im_sz,
+                    im_sz,
+                    max_dim=im_sz,
+                )
                 cur_x += im_sz + 8.0
                 if s_i < len(slots) - 1:
                     c.setFillColor(colors.HexColor("#0F172A"))
@@ -592,30 +599,38 @@ def _draw_visual_logizz(
             c.setFont(safe_font, 14.0)
             c.drawCentredString(x + w - tot_bw / 2.0 - 14.0, ry + row_h / 2.0 - 5.0, str(eq.get("total", "")))
 
-        bot_top = top_y - eq_area_h - 12.0
-        bot_h = max(62.0, bot_top - (top_y - h))
+        bot_top = top_y - eq_area_h - 10.0
+        bot_h = max(68.0, bot_top - (top_y - h))
         c.setFillColor(accent)
-        c.setFont(safe_font, 11.5)
-        c.drawString(x + 6.0, bot_top - 12.0, "The number")
+        c.setFont(safe_font, 11.0)
+        c.drawString(x + 6.0, bot_top - 11.0, "Find each value & Final Sum:")
 
-        card_top = bot_top - 20.0
-        card_h = max(44.0, bot_h - 24.0)
+        card_top = bot_top - 18.0
+        card_h = max(46.0, bot_h - 22.0)
         slot_w = (w - 18.0) / 4.0
-        im_bot = min(32.0, card_h - 10.0)
+        im_bot = min(30.0, card_h - 10.0)
         for k_i in range(3):
             sx = x + k_i * (slot_w + 6.0)
             c.setStrokeColor(accent)
             c.setFillColor(colors.white)
             c.setLineWidth(1.4)
             c.roundRect(sx, card_top - card_h, slot_w, card_h, radius=8, stroke=1, fill=1)
-            wg.draw_animal_image(c, srcs[k_i], sx + 6.0, card_top - card_h + (card_h - im_bot) / 2.0, im_bot, im_bot, max_dim=im_bot)
+            wg.draw_animal_image(
+                c,
+                srcs[k_i],
+                sx + 6.0,
+                card_top - card_h + (card_h - im_bot) / 2.0,
+                im_bot,
+                im_bot,
+                max_dim=im_bot,
+            )
 
-            ans_w = max(28.0, slot_w - im_bot - 16.0)
-            ans_h = min(32.0, card_h - 10.0)
+            ans_w = max(30.0, slot_w - im_bot - 16.0)
+            ans_h = min(28.0, max(20.0, card_h - 18.0))
             wg.draw_answer_box(
                 c,
                 sx + slot_w - ans_w - 6.0,
-                card_top - card_h + (card_h - ans_h) / 2.0,
+                card_top - card_h + 6.0,
                 ans_w,
                 ans_h,
                 accent,
@@ -630,16 +645,17 @@ def _draw_visual_logizz(
         c.setLineWidth(1.6)
         c.roundRect(fx, card_top - card_h, slot_w, card_h, radius=8, stroke=1, fill=1)
         c.setFillColor(accent)
-        c.setFont("Helvetica-Bold", 8.0)
-        c.drawCentredString(fx + slot_w / 2.0, card_top - 11.0, "Final Answer")
+        c.setFont(safe_font, 8.5)
+        c.drawCentredString(fx + slot_w / 2.0, card_top - 12.0, "Final Answer")
+        ans_sum_h = min(28.0, max(20.0, card_h - 24.0))
         wg.draw_answer_box(
             c,
             fx + 8.0,
             card_top - card_h + 6.0,
-            slot_w - 16.0,
-            max(22.0, card_h - 20.0),
+            max(28.0, slot_w - 16.0),
+            ans_sum_h,
             accent,
-            "Sum",
+            "",
             overlay_answer=str(final_ans) if is_answer_overlay else None,
             font_name=safe_font,
         )
@@ -685,7 +701,15 @@ def _draw_visual_logizz(
                 c.rect(cx, ry0, cell_sz, cell_sz, stroke=1, fill=1)
                 im_s = cell_sz * 0.66
                 sym_i = grid_idx[r_i][c_i] % len(srcs)
-                wg.draw_animal_image(c, srcs[sym_i], cx + (cell_sz - im_s) / 2.0, ry0 + (cell_sz - im_s) / 2.0, im_s, im_s, max_dim=im_s)
+                wg.draw_animal_image(
+                    c,
+                    srcs[sym_i],
+                    cx + (cell_sz - im_s) / 2.0,
+                    ry0 + (cell_sz - im_s) / 2.0,
+                    im_s,
+                    im_s,
+                    max_dim=im_s,
+                )
 
             sx = gx0 + 5 * cell_sz
             c.setStrokeColor(accent)
@@ -789,6 +813,7 @@ def _draw_visual_logizz(
                 wg.draw_animal_image(c, srcs[2], rx + 62.0, beam_y + 4.0, im_s, im_s, max_dim=im_s)
 
     c.restoreState()
+
 
 
 def _patch_pdf_renderer_for_new_formats():
