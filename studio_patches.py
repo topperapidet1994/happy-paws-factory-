@@ -79,7 +79,11 @@ def _resolve_single_topic_kind(topic_key: str, cfg) -> tuple[str, str, str]:
     if topic_key in grade_map:
         raw_title, raw_inst, raw_kind = grade_map[topic_key]
         clean_title = raw_title.split(". ", 1)[-1] if ". " in raw_title else raw_title
-        return (str(raw_kind), _safe_ascii_label(clean_title, "Math Practice"), _safe_ascii_label(raw_inst, "Solve each problem carefully."))
+        return (
+            str(raw_kind),
+            _safe_ascii_label(clean_title, "Math Practice"),
+            _safe_ascii_label(raw_inst, "Solve each problem carefully."),
+        )
 
     return ("add_row", "Math Practice", "Solve each problem carefully.")
 
@@ -520,7 +524,16 @@ def _patch_page_generation_and_verification():
     wg.generate_packet_data = enhanced_packet
 
 
-def _draw_visual_logizz(c: canvas.Canvas, x: float, top_y: float, w: float, h: float, page, is_answer_overlay: bool, font_name: str):
+def _draw_visual_logizz(
+    c: canvas.Canvas,
+    x: float,
+    top_y: float,
+    w: float,
+    h: float,
+    page,
+    is_answer_overlay: bool,
+    font_name: str,
+):
     accent = colors.HexColor(page.accent_hex)
     tint = colors.HexColor(page.tint_hex)
     extra = getattr(page, "extra", {}) or {}
@@ -807,7 +820,10 @@ def _patch_pdf_renderer_for_new_formats():
                 icon_sz = min(38.0, rh * 0.52)
                 wg.draw_animal_image(c, item.get("src") or page.badge_src, x + 10, ry + (rh - icon_sz) / 2.0, icon_sz, icon_sz, max_dim=icon_sz)
 
-                body_txt = _safe_ascii_label(str(item.get("prompt") if kind == "word_problem" else item.get("clue") or ""), "Solve the problem.")
+                body_txt = _safe_ascii_label(
+                    str(item.get("prompt") if kind == "word_problem" else item.get("clue") or ""),
+                    "Solve the problem.",
+                )
                 c.setFillColor(colors.HexColor("#0F172A"))
                 c.setFont(safe_font, 9.5)
                 c.drawString(x + 18 + icon_sz, ry + rh / 2.0 - 3.0, f"{item.get('idx', idx + 1)}. {body_txt[:96]}")
@@ -845,7 +861,11 @@ def _patch_pdf_renderer_for_new_formats():
             c.saveState()
             c.setFillColor(accent)
             c.setFont(safe_font, 10.0)
-            c.drawCentredString(x + w / 2.0, top_y - 14.0, _safe_ascii_label(str(extra.get("rule_text") or "Follow the maze path"), "Follow the maze path"))
+            c.drawCentredString(
+                x + w / 2.0,
+                top_y - 14.0,
+                _safe_ascii_label(str(extra.get("rule_text") or "Follow the maze path"), "Follow the maze path"),
+            )
 
             for r in range(rows):
                 for col in range(cols):
@@ -893,10 +913,10 @@ def _patch_app_100pct_fix_and_refresh():
 
 
 def apply_studio_patches():
-    if st.session_state.get("_studio_patches_applied_v4"):
+    if st.session_state.get("_studio_patches_applied_v5"):
         return
     _patch_topics_and_new_formats()
     _patch_page_generation_and_verification()
     _patch_pdf_renderer_for_new_formats()
     _patch_app_100pct_fix_and_refresh()
-    st.session_state["_studio_patches_applied_v4"] = True
+    st.session_state["_studio_patches_applied_v5"] = True
