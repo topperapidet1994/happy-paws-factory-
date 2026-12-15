@@ -190,7 +190,7 @@ def _build_word_problem_item(
 
 
 def _build_visual_logizz_page(page, cfg, pool, rng: random.Random, variant_salt: int):
-    """สร้างใบงาน LOGIZZ แบบภาพสมการ / ตาราง Grid Puzzle 4x4 / ตาชั่งสมดุล"""
+    """สร้างใบงาน LOGIZZ แบบภาพสมการ / ตาราง Grid Puzzle 4x4 / ตาชั่งสมดุลลูกโซ่"""
     grade_tag = _grade_tag(cfg)
     max_val = 4 if grade_tag == "Pre-K" else (6 if grade_tag == "Kindergarten" else (9 if grade_tag == "Grade 1" else 12))
     srcs = wg.pick_unique_sources(3, rng, pool)
@@ -246,22 +246,35 @@ def _build_visual_logizz_page(page, cfg, pool, rng: random.Random, variant_salt:
         ]
 
     else:
-        base_val = 2 if grade_tag in ("Pre-K", "Kindergarten") else rng.choice([2, 3, 4])
-        mult2 = 2 if grade_tag in ("Pre-K", "Kindergarten", "Grade 1") else rng.choice([2, 3])
-        mult1 = 2 if grade_tag in ("Pre-K", "Kindergarten") else rng.choice([2, 3])
-        val2 = base_val
+        # ตาชั่ง 3 ชั้นแบบเชื่อมโยงลูกโซ่:
+        # ชั้น 1: 1 รูปที่ 2 = val2 (กำหนดค่าเริ่มต้นชัดเจน)
+        # ชั้น 2: 1 รูปที่ 1 = mult2 * รูปที่ 2 -> val1 = val2 * mult2
+        # ชั้น 3: 1 รูปที่ 0 = mult1 * รูปที่ 1 -> val0 = val1 * mult1
+        # คำถามรวม: รูปที่ 0 + รูปที่ 1 + รูปที่ 2 = val0 + val1 + val2
+        if grade_tag == "Pre-K":
+            val2 = rng.randint(1, 2)
+            mult2 = 2
+            mult1 = 2
+        elif grade_tag == "Kindergarten":
+            val2 = rng.randint(1, 3)
+            mult2 = rng.choice([2, 3])
+            mult1 = rng.choice([2, 3])
+        else:
+            val2 = rng.randint(2, 5)
+            mult2 = rng.choice([2, 3])
+            mult1 = rng.choice([2, 3])
+
         val1 = val2 * mult2
         val0 = val1 * mult1
-        ans_small = val0 + val1
+        ans_small = val0 + val1 + val2
         page.extra = {
             "logizz_style": "scale",
             "srcs": srcs,
-            "base_val": base_val,
-            "mult1": mult1,
-            "mult2": mult2,
-            "val0": val0,
-            "val1": val1,
             "val2": val2,
+            "mult2": mult2,
+            "val1": val1,
+            "mult1": mult1,
+            "val0": val0,
             "ans_small": ans_small,
         }
         page.items = [
@@ -330,8 +343,16 @@ def _recompute_item_answer_100pct(item: dict, page_kind: str, page_extra: dict |
             elif style == "equation":
                 fixed["answer"] = str(sum(vals))
             return fixed
-        if style == "scale" and "ans_small" in page_extra:
-            fixed["answer"] = str(page_extra["ans_small"])
+        if style == "scale":
+            if "ans_small" in page_extra:
+                fixed["answer"] = str(page_extra["ans_small"])
+                return fixed
+            v2 = int(page_extra.get("val2", 2))
+            m2 = int(page_extra.get("mult2", 2))
+            m1 = int(page_extra.get("mult1", 2))
+            v1 = int(page_extra.get("val1", v2 * m2))
+            v0 = int(page_extra.get("val0", v1 * m1))
+            fixed["answer"] = str(v0 + v1 + v2)
             return fixed
 
     if "left_n" in fixed and "right_n" in fixed and kind not in ("word_problem", "logic_grid", "maze_path"):
@@ -763,15 +784,17 @@ def _draw_visual_logizz(
             )
 
     else:
-        base_val = int(extra.get("base_val", 2))
-        mult1 = int(extra.get("mult1", 2))
+        # ตาชั่ง 3 ชั้นเชื่อมโยงแบบลูกโซ่ ใช้ค่าจาก extra ของหน้านั้นๆ เท่านั้น
+        val2 = int(extra.get("val2", 2))
         mult2 = int(extra.get("mult2", 2))
-        val2 = int(extra.get("val2", base_val))
         val1 = int(extra.get("val1", val2 * mult2))
+        mult1 = int(extra.get("mult1", 2))
         val0 = int(extra.get("val0", val1 * mult1))
-        ans_small = int(extra.get("ans_small", val0 + val1))
+        total_sum = int(extra.get("ans_small", val0 + val1 + val2))
+
         gap = 10.0
         row_h = (h - gap * 2) / 3.0
+        im_s = min(30.0, row_h * 0.36)
 
         for t_i in range(3):
             ry = top_y - (t_i + 1) * row_h - t_i * gap
@@ -780,65 +803,95 @@ def _draw_visual_logizz(
             c.setLineWidth(1.4)
             c.roundRect(x, ry, w, row_h, radius=10, stroke=1, fill=1)
 
-            mid_x = x + w / 2.0
+            mid_x = x + w * 0.48
             beam_y = ry + row_h * 0.42
             p = c.beginPath()
             p.moveTo(mid_x, beam_y)
-            p.lineTo(mid_x - 14.0, ry + 10.0)
-            p.lineTo(mid_x + 14.0, ry + 10.0)
+            p.lineTo(mid_x - 13.0, ry + 10.0)
+            p.lineTo(mid_x + 13.0, ry + 10.0)
             p.close()
             c.setFillColor(accent)
             c.drawPath(p, stroke=0, fill=1)
 
             c.setStrokeColor(colors.HexColor("#0F172A"))
             c.setLineWidth(2.4)
-            c.line(x + 28.0, beam_y, x + w - 28.0, beam_y)
+            c.line(x + 24.0, beam_y, x + w - 24.0, beam_y)
 
-            im_s = min(30.0, row_h * 0.38)
             if t_i == 0:
-                wg.draw_animal_image(c, srcs[2], x + 42.0, beam_y + 4.0, im_s, im_s, max_dim=im_s)
+                # 1 รูปที่ 2 = val2
+                wg.draw_animal_image(c, srcs[2], x + 36.0, beam_y + 4.0, im_s, im_s, max_dim=im_s)
                 c.setFillColor(colors.HexColor("#0F172A"))
                 c.setFont(safe_font, 13.0)
                 c.drawCentredString(mid_x, beam_y + 10.0, "=")
                 c.setFillColor(accent)
-                c.setFont(safe_font, 14.0)
-                c.drawCentredString(x + w - 85.0, beam_y + 10.0, f"Value = {val2}")
+                c.setFont(safe_font, 13.5)
+                c.drawString(mid_x + 24.0, beam_y + 10.0, f"Value = {val2}")
             elif t_i == 1:
-                wg.draw_animal_image(c, srcs[1], x + 42.0, beam_y + 4.0, im_s, im_s, max_dim=im_s)
+                # 1 รูปที่ 1 = mult2 * รูปที่ 2
+                wg.draw_animal_image(c, srcs[1], x + 36.0, beam_y + 4.0, im_s, im_s, max_dim=im_s)
                 c.setFillColor(colors.HexColor("#0F172A"))
                 c.setFont(safe_font, 13.0)
                 c.drawCentredString(mid_x, beam_y + 10.0, "=")
-                rx = mid_x + 22.0
+                rx = mid_x + 24.0
                 for _ in range(mult2):
                     wg.draw_animal_image(c, srcs[2], rx, beam_y + 4.0, im_s, im_s, max_dim=im_s)
                     rx += im_s + 5.0
                 if is_answer_overlay:
                     c.setFillColor(accent)
-                    c.setFont(safe_font, 12.0)
-                    c.drawRightString(x + w - 34.0, beam_y + 10.0, f"(= {val1})")
+                    c.setFont(safe_font, 11.5)
+                    c.drawRightString(x + w - 28.0, beam_y + 10.0, f"(= {val1})")
             else:
-                wg.draw_animal_image(c, srcs[0], x + 34.0, beam_y + 4.0, im_s, im_s, max_dim=im_s)
+                # 1 รูปที่ 0 = mult1 * รูปที่ 1 -> รวมทั้ง 3 รูป (รูป0 + รูป1 + รูป2) = total_sum
+                wg.draw_animal_image(c, srcs[0], x + 36.0, beam_y + 4.0, im_s, im_s, max_dim=im_s)
                 c.setFillColor(colors.HexColor("#0F172A"))
-                c.setFont(safe_font, 11.0)
-                c.drawString(x + 38.0 + im_s, beam_y + 10.0, "+")
-                wg.draw_animal_image(c, srcs[1], x + 52.0 + im_s, beam_y + 4.0, im_s, im_s, max_dim=im_s)
                 c.setFont(safe_font, 13.0)
                 c.drawCentredString(mid_x, beam_y + 10.0, "=")
-                wg.draw_answer_box(
-                    c,
-                    mid_x + 24.0,
-                    beam_y + 2.0,
-                    72.0,
-                    max(28.0, im_s),
-                    accent,
-                    "Total",
-                    overlay_answer=str(ans_small) if is_answer_overlay else None,
-                    font_name=safe_font,
-                )
+                rx = mid_x + 24.0
+                for _ in range(mult1):
+                    wg.draw_animal_image(c, srcs[1], rx, beam_y + 4.0, im_s, im_s, max_dim=im_s)
+                    rx += im_s + 5.0
                 if is_answer_overlay:
                     c.setFillColor(accent)
-                    c.setFont(safe_font, 10.5)
-                    c.drawRightString(x + w - 32.0, beam_y + 10.0, f"({val0}+{val1})")
+                    c.setFont(safe_font, 11.5)
+                    c.drawRightString(x + w - 28.0, beam_y + 10.0, f"(= {val0})")
+
+        # แถบสรุปผลรวมทั้ง 3 รูปด้านล่างสุด
+        sum_h = 34.0
+        sy = top_y - h
+        c.setStrokeColor(accent)
+        c.setFillColor(tint)
+        c.setLineWidth(1.4)
+        c.roundRect(x, sy, w, sum_h, radius=8, stroke=1, fill=1)
+
+        cur_x = x + 14.0
+        for s_i in range(3):
+            wg.draw_animal_image(c, srcs[s_i], cur_x, sy + (sum_h - 22.0) / 2.0, 22.0, 22.0, max_dim=22.0)
+            cur_x += 26.0
+            if s_i < 2:
+                c.setFillColor(colors.HexColor("#0F172A"))
+                c.setFont(safe_font, 12.0)
+                c.drawString(cur_x, sy + 12.0, "+")
+                cur_x += 14.0
+
+        c.setFillColor(colors.HexColor("#0F172A"))
+        c.setFont(safe_font, 13.0)
+        c.drawString(cur_x + 4.0, sy + 12.0, "=")
+
+        wg.draw_answer_box(
+            c,
+            cur_x + 24.0,
+            sy + 4.0,
+            76.0,
+            26.0,
+            accent,
+            "All 3 Sum",
+            overlay_answer=str(total_sum) if is_answer_overlay else None,
+            font_name=safe_font,
+        )
+        if is_answer_overlay:
+            c.setFillColor(accent)
+            c.setFont(safe_font, 10.5)
+            c.drawRightString(x + w - 14.0, sy + 12.0, f"{val0}+{val1}+{val2}={total_sum}")
 
     c.restoreState()
 
@@ -965,10 +1018,10 @@ def _patch_app_100pct_fix_and_refresh():
 
 
 def apply_studio_patches():
-    if st.session_state.get("_studio_patches_applied_v7"):
+    if st.session_state.get("_studio_patches_applied_v8"):
         return
     _patch_topics_and_new_formats()
     _patch_page_generation_and_verification()
     _patch_pdf_renderer_for_new_formats()
     _patch_app_100pct_fix_and_refresh()
-    st.session_state["_studio_patches_applied_v7"] = True
+    st.session_state["_studio_patches_applied_v8"] = True
