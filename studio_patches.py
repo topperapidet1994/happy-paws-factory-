@@ -22,10 +22,18 @@ def _grade_tag(cfg) -> str:
     return str(meta.get("grade_tag") or "Kindergarten")
 
 
+def _safe_ascii_label(txt: str, fallback: str = "") -> str:
+    raw = wg._sanitize_text(str(txt or ""))
+    clean = "".join(ch if (32 <= ord(ch) < 127) else " " for ch in raw)
+    clean = re.sub(r"\s+", " ", clean).strip()
+    return clean if clean else fallback
+
+
 def _clean_src_name(src, rng: random.Random) -> str:
     raw = str(src[0] if isinstance(src, (list, tuple)) and src else "").strip()
     cleaned = re.sub(r"^(capture|img|image|photo|screenshot|untitled|scan)[_\s-]*", "", raw, flags=re.I)
     cleaned = re.sub(r"[_-]+", " ", cleaned).strip()
+    cleaned = _safe_ascii_label(cleaned, "")
     if not cleaned or cleaned.lower() == "none" or re.fullmatch(r"[\d\s]+", cleaned) or len(cleaned) > 16:
         return rng.choice(_FALLBACK_NAMES)
     return cleaned.title()
@@ -47,14 +55,14 @@ def _grade_bounds(grade_tag: str, difficulty: str) -> tuple[int, int]:
 def _resolve_single_topic_kind(topic_key: str, cfg) -> tuple[str, str, str]:
     """คืน (format_kind, ชื่อเรื่อง, คำสั่ง) ของหัวข้อที่เลือกโดยไม่ปนหัวข้ออื่น"""
     grade_tag = _grade_tag(cfg)
-    custom_txt = str(getattr(cfg, "custom_topic", "") or "").strip()
+    custom_txt = _safe_ascii_label(str(getattr(cfg, "custom_topic", "") or "").strip(), "")
 
     if topic_key == "CUSTOM_TOPIC" and custom_txt:
         low_t = custom_txt.lower()
         if any(k in low_t for k in ("maze", "เขาวงกต")):
             return ("maze_path", custom_txt, "Follow the maze rule from START to END.")
-        if any(k in low_t for k in ("logic", "logizz", "ตรรกะ")):
-            return ("logic_grid", custom_txt, "Solve each LOGIZZ clue puzzle and write the answer.")
+        if any(k in low_t for k in ("logic", "logizz", "puzzle", "ตรรกะ")):
+            return ("logic_grid", custom_txt, "Find the value of each picture using the logic puzzle clues.")
         if any(k in low_t for k in ("word", "story", "โจทย์ปัญหา", "เรื่องเล่า")):
             return ("word_problem", custom_txt, "Read each story problem and write the exact answer.")
         if any(k in low_t for k in ("count", "นับ")):
@@ -71,7 +79,7 @@ def _resolve_single_topic_kind(topic_key: str, cfg) -> tuple[str, str, str]:
     if topic_key in grade_map:
         raw_title, raw_inst, raw_kind = grade_map[topic_key]
         clean_title = raw_title.split(". ", 1)[-1] if ". " in raw_title else raw_title
-        return (str(raw_kind), wg._sanitize_text(clean_title), wg._sanitize_text(raw_inst))
+        return (str(raw_kind), _safe_ascii_label(clean_title, "Math Practice"), _safe_ascii_label(raw_inst, "Solve each problem carefully."))
 
     return ("add_row", "Math Practice", "Solve each problem carefully.")
 
@@ -172,57 +180,81 @@ def _build_word_problem_item(
         "idx": idx,
         "kind": "word_problem",
         "src": src,
-        "prompt": wg._sanitize_text(prompt),
+        "prompt": _safe_ascii_label(prompt, f"{label} has {a} items and gets {b} more. Total?"),
         "answer": str(ans),
     }
 
 
-def _build_logic_item(
-    idx: int,
-    src,
-    grade_tag: str,
-    difficulty: str,
-    rng: random.Random,
-    variant_salt: int = 0,
-    used_secrets: set[int] | None = None,
-) -> dict:
-    pool_vals = (
-        list(range(2, 6)) if grade_tag == "Pre-K"
-        else list(range(2, 10)) if grade_tag == "Kindergarten"
-        else list(range(4, 20)) if grade_tag == "Grade 1"
-        else list(range(12, 50)) if grade_tag == "Grade 2"
-        else list(range(20, 96))
-    )
-    avail = [v for v in pool_vals if not used_secrets or v not in used_secrets] or pool_vals
-    secret = rng.choice(avail)
-    if used_secrets is not None:
-        used_secrets.add(secret)
+def _build_visual_logizz_page(page, cfg, pool, rng: random.Random, variant_salt: int):
+    """สร้างใบงาน LOGIZZ แบบภาพสมการ / ตาราง Grid Puzzle 4x4 / ตาชั่งสมดุล"""
+    grade_tag = _grade_tag(cfg)
+    max_val = 4 if grade_tag == "Pre-K" else (6 if grade_tag == "Kindergarten" else (9 if grade_tag == "Grade 1" else 12))
+    srcs = wg.pick_unique_sources(3, rng, pool)
+    vals = rng.sample(range(1, max_val + 1), 3)
+    v0, v1, v2 = vals[0], vals[1], vals[2]
+    style_idx = (variant_salt + rng.randint(0, 2)) % 3
 
-    mode = (idx + variant_salt + rng.randint(0, 2)) % 3
-    if grade_tag in ("Pre-K", "Kindergarten"):
-        if mode == 0 and secret > min(pool_vals):
-            clue = f"1 more than {secret - 1}."
-        elif mode == 1 and secret < max(pool_vals):
-            clue = f"1 less than {secret + 1}."
-        else:
-            clue = f"Comes right after {max(1, secret - 1)}."
-    elif grade_tag == "Grade 1":
-        if secret % 2 == 0 and mode == 0:
-            clue = f"Double of {secret // 2}."
-        else:
-            clue = f"1 more than {secret - 1} and 1 less than {secret + 1}."
-    elif grade_tag == "Grade 2":
-        clue = f"{secret // 10} tens and {secret % 10} ones."
+    if style_idx == 0:
+        eqs = [
+            {"slots": [0, 0, 0], "total": v0 * 3},
+            {"slots": [0, 1, 1], "total": v0 + v1 * 2},
+            {"slots": [1, 2, 2], "total": v1 + v2 * 2},
+        ]
+        final_ans = v0 + v1 + v2
+        page.extra = {
+            "logizz_style": "equation",
+            "srcs": srcs,
+            "vals": vals,
+            "equations": eqs,
+            "final_answer": final_ans,
+        }
+        page.items = [
+            {"idx": i + 1, "kind": "logic_grid", "src": srcs[i], "answer": str(vals[i])}
+            for i in range(3)
+        ] + [{"idx": 4, "kind": "logic_grid", "src": srcs[0], "answer": str(final_ans)}]
+
+    elif style_idx == 1:
+        pattern = [
+            [0, 0, 0, 0],
+            [0, 1, 1, 0],
+            [1, 2, 2, 1],
+            [0, 1, 2, 0],
+        ]
+        row_order = [0, 1, 2, 3]
+        col_order = [0, 1, 2, 3]
+        rng.shuffle(row_order)
+        rng.shuffle(col_order)
+        grid_idx = [[pattern[r][c] for c in col_order] for r in row_order]
+        row_sums = [sum(vals[cell] for cell in r_list) for r_list in grid_idx]
+        col_sums = [sum(vals[grid_idx[r][c]] for r in range(4)) for c in range(4)]
+
+        page.extra = {
+            "logizz_style": "grid_4x4",
+            "srcs": srcs,
+            "vals": vals,
+            "grid_idx": grid_idx,
+            "row_sums": row_sums,
+            "col_sums": col_sums,
+        }
+        page.items = [
+            {"idx": i + 1, "kind": "logic_grid", "src": srcs[i], "answer": str(vals[i])}
+            for i in range(3)
+        ]
+
     else:
-        clue = f"{secret - 5} plus 5."
-
-    return {
-        "idx": idx,
-        "kind": "logic_grid",
-        "src": src,
-        "clue": wg._sanitize_text(f"LOGIZZ Clue: {clue}"),
-        "answer": str(secret),
-    }
+        mult1 = 2 if grade_tag in ("Pre-K", "Kindergarten") else rng.choice([2, 3])
+        mult2 = 2 if grade_tag in ("Pre-K", "Kindergarten", "Grade 1") else rng.choice([2, 3])
+        ans_small = mult1 * mult2 + mult2
+        page.extra = {
+            "logizz_style": "scale",
+            "srcs": srcs,
+            "mult1": mult1,
+            "mult2": mult2,
+            "ans_small": ans_small,
+        }
+        page.items = [
+            {"idx": 1, "kind": "logic_grid", "src": srcs[0], "answer": str(ans_small)}
+        ]
 
 
 def _build_maze_grid(
@@ -272,9 +304,23 @@ def _build_maze_grid(
     return grid, path, path_set, rule_text
 
 
-def _recompute_item_answer_100pct(item: dict, page_kind: str) -> dict:
+def _recompute_item_answer_100pct(item: dict, page_kind: str, page_extra: dict | None = None) -> dict:
     fixed = copy.deepcopy(item)
     kind = str(fixed.get("kind") or page_kind or "")
+
+    if kind == "logic_grid" and page_extra:
+        style = page_extra.get("logizz_style")
+        if style in ("equation", "grid_4x4") and "vals" in page_extra:
+            vals = list(page_extra["vals"])
+            idx_zero = int(fixed.get("idx", 1)) - 1
+            if 0 <= idx_zero < len(vals):
+                fixed["answer"] = str(vals[idx_zero])
+            elif style == "equation":
+                fixed["answer"] = str(sum(vals))
+            return fixed
+        if style == "scale" and "ans_small" in page_extra:
+            fixed["answer"] = str(page_extra["ans_small"])
+            return fixed
 
     if "left_n" in fixed and "right_n" in fixed and kind not in ("word_problem", "logic_grid", "maze_path"):
         ln = int(fixed["left_n"])
@@ -325,9 +371,10 @@ def _verify_and_fix_packet_100pct(pages: list) -> list:
     out = []
     for p in pages:
         pg = copy.deepcopy(p)
-        pg.title = wg._sanitize_text(getattr(pg, "title", ""))
-        pg.instruction = wg._sanitize_text(getattr(pg, "instruction", ""))
-        pg.items = [_recompute_item_answer_100pct(it, pg.format_kind) for it in getattr(pg, "items", [])]
+        pg.title = _safe_ascii_label(getattr(pg, "title", ""), "Math Worksheet")
+        pg.instruction = _safe_ascii_label(getattr(pg, "instruction", ""), "Solve each problem carefully.")
+        pg_extra = getattr(pg, "extra", None)
+        pg.items = [_recompute_item_answer_100pct(it, pg.format_kind, pg_extra) for it in getattr(pg, "items", [])]
         out.append(pg)
     return out
 
@@ -341,15 +388,15 @@ def _patch_topics_and_new_formats():
         prefix = grade_tag.lower().replace(" ", "_").replace("-", "_")
         extra_specs = [
             ("Story Word Problems", "Read each short story problem and write the exact answer.", "word_problem"),
-            ("LOGIZZ Logic Clues", "Solve each LOGIZZ clue puzzle and write the mystery number.", "logic_grid"),
+            ("LOGIZZ Logic Clues", "Use the picture equations, grid sums, or scale clues to find each secret value.", "logic_grid"),
             ("Number Maze Path", "Follow the maze rule from START to END to find the path.", "maze_path"),
         ]
         start_idx = len(base_map) + 1
         for offset, (title, inst, kind) in enumerate(extra_specs):
             key = f"{prefix}_t{start_idx + offset:02d}"
             base_map[key] = (
-                f"{start_idx + offset}. {wg._sanitize_text(title)}",
-                wg._sanitize_text(inst),
+                f"{start_idx + offset}. {_safe_ascii_label(title)}",
+                _safe_ascii_label(inst),
                 kind,
             )
         return base_map
@@ -381,7 +428,7 @@ def _patch_page_generation_and_verification():
     ):
         grade_tag = _grade_tag(cfg)
         eff_off = int(variant_offset if variant_offset is not None else getattr(cfg, "variant_offset", 0) or 0)
-        set_badge = f" • Set #{eff_off + 1}" if eff_off > 0 else ""
+        set_badge = f" - Set #{eff_off + 1}" if eff_off > 0 else ""
 
         if single_topic_mode:
             locked_kind, locked_title, locked_inst = _resolve_single_topic_kind(topic, cfg)
@@ -407,8 +454,8 @@ def _patch_page_generation_and_verification():
             )
             page.topic = topic
             page.format_kind = locked_kind
-            page.title = wg._sanitize_text(f"{locked_title} ({grade_tag}){set_badge}")
-            page.instruction = wg._sanitize_text(f"{locked_inst}  •  {cfg.difficulty}")
+            page.title = _safe_ascii_label(f"{locked_title} ({grade_tag}){set_badge}")
+            page.instruction = _safe_ascii_label(f"{locked_inst} - {cfg.difficulty}")
             for it in page.items:
                 it["kind"] = locked_kind
         else:
@@ -439,13 +486,7 @@ def _patch_page_generation_and_verification():
                 for i in range(n_q)
             ]
         elif page.format_kind == "logic_grid":
-            n_q = 4 if grade_tag in ("Pre-K", "Kindergarten") else 5
-            srcs = wg.pick_unique_sources(n_q, rng, pool)
-            used_secrets: set[int] = set()
-            page.items = [
-                _build_logic_item(i + 1, srcs[i], grade_tag, cfg.difficulty, rng, variant_salt=salt + i, used_secrets=used_secrets)
-                for i in range(n_q)
-            ]
+            _build_visual_logizz_page(page, cfg, pool, rng, variant_salt=salt)
         elif page.format_kind == "maze_path":
             rows, cols = (4, 4) if grade_tag in ("Pre-K", "Kindergarten") else (5, 5)
             grid, path, path_set, rule_text = _build_maze_grid(rows, cols, grade_tag, rng, variant_salt=salt)
@@ -467,7 +508,7 @@ def _patch_page_generation_and_verification():
                 }
             ]
 
-        page.items = [_recompute_item_answer_100pct(it, page.format_kind) for it in page.items]
+        page.items = [_recompute_item_answer_100pct(it, page.format_kind, getattr(page, "extra", None)) for it in page.items]
         return page
 
     @wraps(orig_packet)
@@ -479,6 +520,264 @@ def _patch_page_generation_and_verification():
     wg.generate_packet_data = enhanced_packet
 
 
+def _draw_visual_logizz(c: canvas.Canvas, x: float, top_y: float, w: float, h: float, page, is_answer_overlay: bool, font_name: str):
+    accent = colors.HexColor(page.accent_hex)
+    tint = colors.HexColor(page.tint_hex)
+    extra = getattr(page, "extra", {}) or {}
+    style = extra.get("logizz_style", "equation")
+    srcs = extra.get("srcs") or [page.badge_src, page.badge_src, page.badge_src]
+    safe_font = font_name if font_name in ("Helvetica-Bold", "Helvetica", "Times-Bold", "Courier-Bold") else "Helvetica-Bold"
+
+    c.saveState()
+    if style == "equation":
+        eqs = extra.get("equations") or []
+        vals = extra.get("vals") or [1, 2, 3]
+        final_ans = extra.get("final_answer", sum(vals))
+
+        eq_area_h = h * 0.64
+        gap = 8.0
+        row_h = (eq_area_h - gap * 2) / 3.0
+        for idx, eq in enumerate(eqs[:3]):
+            ry = top_y - (idx + 1) * row_h - idx * gap
+            c.setStrokeColor(accent)
+            c.setFillColor(colors.white if idx % 2 == 0 else tint)
+            c.setLineWidth(1.5)
+            c.roundRect(x, ry, w, row_h, radius=10, stroke=1, fill=1)
+
+            badge_r = 11.0
+            bx_c = x + 20.0
+            by_c = ry + row_h / 2.0
+            c.setFillColor(accent)
+            c.circle(bx_c, by_c, badge_r, stroke=0, fill=1)
+            c.setFillColor(colors.white)
+            c.setFont(safe_font, 10.5)
+            c.drawCentredString(bx_c, by_c - 3.5, str(idx + 1))
+
+            slots = eq.get("slots", [0, 0, 0])
+            im_sz = min(38.0, row_h - 14.0)
+            cur_x = x + 46.0
+            step_w = (w - 155.0) / 3.0
+            for s_i, sym_idx in enumerate(slots):
+                wg.draw_animal_image(c, srcs[sym_idx % len(srcs)], cur_x, ry + (row_h - im_sz) / 2.0, im_sz, im_sz, max_dim=im_sz)
+                cur_x += im_sz + 8.0
+                if s_i < len(slots) - 1:
+                    c.setFillColor(colors.HexColor("#0F172A"))
+                    c.setFont(safe_font, 15.0)
+                    c.drawString(cur_x, ry + row_h / 2.0 - 5.0, "+")
+                    cur_x += max(18.0, step_w - im_sz - 8.0)
+
+            c.setFillColor(colors.HexColor("#0F172A"))
+            c.setFont(safe_font, 15.0)
+            c.drawString(x + w - 98.0, ry + row_h / 2.0 - 5.0, "=")
+
+            tot_bw, tot_bh = 56.0, min(38.0, row_h - 12.0)
+            c.setStrokeColor(accent)
+            c.setFillColor(colors.white)
+            c.setLineWidth(1.6)
+            c.roundRect(x + w - tot_bw - 14.0, ry + (row_h - tot_bh) / 2.0, tot_bw, tot_bh, radius=7, stroke=1, fill=1)
+            c.setFillColor(colors.HexColor("#0F172A"))
+            c.setFont(safe_font, 14.0)
+            c.drawCentredString(x + w - tot_bw / 2.0 - 14.0, ry + row_h / 2.0 - 5.0, str(eq.get("total", "")))
+
+        bot_top = top_y - eq_area_h - 12.0
+        bot_h = max(62.0, bot_top - (top_y - h))
+        c.setFillColor(accent)
+        c.setFont(safe_font, 11.5)
+        c.drawString(x + 6.0, bot_top - 12.0, "The number")
+
+        card_top = bot_top - 20.0
+        card_h = max(44.0, bot_h - 24.0)
+        slot_w = (w - 18.0) / 4.0
+        im_bot = min(32.0, card_h - 10.0)
+        for k_i in range(3):
+            sx = x + k_i * (slot_w + 6.0)
+            c.setStrokeColor(accent)
+            c.setFillColor(colors.white)
+            c.setLineWidth(1.4)
+            c.roundRect(sx, card_top - card_h, slot_w, card_h, radius=8, stroke=1, fill=1)
+            wg.draw_animal_image(c, srcs[k_i], sx + 6.0, card_top - card_h + (card_h - im_bot) / 2.0, im_bot, im_bot, max_dim=im_bot)
+
+            ans_w = max(28.0, slot_w - im_bot - 16.0)
+            ans_h = min(32.0, card_h - 10.0)
+            wg.draw_answer_box(
+                c,
+                sx + slot_w - ans_w - 6.0,
+                card_top - card_h + (card_h - ans_h) / 2.0,
+                ans_w,
+                ans_h,
+                accent,
+                "?",
+                overlay_answer=str(vals[k_i]) if is_answer_overlay else None,
+                font_name=safe_font,
+            )
+
+        fx = x + 3 * (slot_w + 6.0)
+        c.setStrokeColor(accent)
+        c.setFillColor(tint)
+        c.setLineWidth(1.6)
+        c.roundRect(fx, card_top - card_h, slot_w, card_h, radius=8, stroke=1, fill=1)
+        c.setFillColor(accent)
+        c.setFont("Helvetica-Bold", 8.0)
+        c.drawCentredString(fx + slot_w / 2.0, card_top - 11.0, "Final Answer")
+        wg.draw_answer_box(
+            c,
+            fx + 8.0,
+            card_top - card_h + 6.0,
+            slot_w - 16.0,
+            max(22.0, card_h - 20.0),
+            accent,
+            "Sum",
+            overlay_answer=str(final_ans) if is_answer_overlay else None,
+            font_name=safe_font,
+        )
+
+    elif style == "grid_4x4":
+        grid_idx = extra.get("grid_idx") or [[0] * 4] * 4
+        row_sums = extra.get("row_sums") or [0, 0, 0, 0]
+        col_sums = extra.get("col_sums") or [0, 0, 0, 0]
+        vals = extra.get("vals") or [1, 2, 3]
+
+        key_h = 56.0
+        usable_h = max(140.0, h - key_h - 14.0)
+        cell_sz = min((w - 70.0) / 6.0, usable_h / 6.0)
+        total_grid_w = cell_sz * 6.0
+        gx0 = x + (w - total_grid_w) / 2.0
+        gy_top = top_y - 4.0
+
+        col_labels = ["A", "B", "C", "D"]
+        for c_i, lbl in enumerate(col_labels):
+            cx = gx0 + (c_i + 1) * cell_sz
+            cy = gy_top - cell_sz
+            c.setStrokeColor(accent)
+            c.setFillColor(tint)
+            c.rect(cx, cy, cell_sz, cell_sz, stroke=1, fill=1)
+            c.setFillColor(accent)
+            c.setFont(safe_font, 13.0)
+            c.drawCentredString(cx + cell_sz / 2.0, cy + cell_sz / 2.0 - 4.5, lbl)
+
+        for r_i in range(4):
+            rx0 = gx0
+            ry0 = gy_top - (r_i + 2) * cell_sz
+            c.setStrokeColor(accent)
+            c.setFillColor(tint)
+            c.rect(rx0, ry0, cell_sz, cell_sz, stroke=1, fill=1)
+            c.setFillColor(accent)
+            c.setFont(safe_font, 13.0)
+            c.drawCentredString(rx0 + cell_sz / 2.0, ry0 + cell_sz / 2.0 - 4.5, str(r_i + 1))
+
+            for c_i in range(4):
+                cx = gx0 + (c_i + 1) * cell_sz
+                c.setStrokeColor(accent)
+                c.setFillColor(colors.white)
+                c.rect(cx, ry0, cell_sz, cell_sz, stroke=1, fill=1)
+                im_s = cell_sz * 0.66
+                sym_i = grid_idx[r_i][c_i] % len(srcs)
+                wg.draw_animal_image(c, srcs[sym_i], cx + (cell_sz - im_s) / 2.0, ry0 + (cell_sz - im_s) / 2.0, im_s, im_s, max_dim=im_s)
+
+            sx = gx0 + 5 * cell_sz
+            c.setStrokeColor(accent)
+            c.setFillColor(colors.HexColor("#0F172A"))
+            c.roundRect(sx + 4, ry0 + 4, cell_sz - 8, cell_sz - 8, radius=6, stroke=1, fill=1)
+            c.setFillColor(colors.white)
+            c.setFont(safe_font, 12.0)
+            c.drawCentredString(sx + cell_sz / 2.0, ry0 + cell_sz / 2.0 - 4.5, str(row_sums[r_i]))
+
+        by_sum = gy_top - 6 * cell_sz
+        for c_i in range(4):
+            cx = gx0 + (c_i + 1) * cell_sz
+            c.setFillColor(colors.HexColor("#0F172A"))
+            c.roundRect(cx + 4, by_sum + 4, cell_sz - 8, cell_sz - 8, radius=6, stroke=1, fill=1)
+            c.setFillColor(colors.white)
+            c.setFont(safe_font, 12.0)
+            c.drawCentredString(cx + cell_sz / 2.0, by_sum + cell_sz / 2.0 - 4.5, str(col_sums[c_i]))
+
+        k_top = by_sum - 10.0
+        slot_w = (w - 12.0) / 3.0
+        im_k = 28.0
+        for k_i in range(3):
+            kx = x + k_i * (slot_w + 6.0)
+            c.setStrokeColor(accent)
+            c.setFillColor(tint)
+            c.roundRect(kx, k_top - key_h, slot_w, key_h, radius=8, stroke=1, fill=1)
+            wg.draw_animal_image(c, srcs[k_i], kx + 8.0, k_top - key_h + (key_h - im_k) / 2.0, im_k, im_k, max_dim=im_k)
+            c.setFillColor(colors.HexColor("#0F172A"))
+            c.setFont(safe_font, 13.0)
+            c.drawString(kx + 12.0 + im_k, k_top - key_h / 2.0 - 4.5, "=")
+            bw = max(32.0, slot_w - im_k - 34.0)
+            wg.draw_answer_box(
+                c,
+                kx + slot_w - bw - 8.0,
+                k_top - key_h + (key_h - 30.0) / 2.0,
+                bw,
+                30.0,
+                accent,
+                "?",
+                overlay_answer=str(vals[k_i]) if is_answer_overlay else None,
+                font_name=safe_font,
+            )
+
+    else:
+        mult1 = int(extra.get("mult1", 2))
+        mult2 = int(extra.get("mult2", 2))
+        ans_small = int(extra.get("ans_small", mult1 * mult2 + mult2))
+        gap = 10.0
+        row_h = (h - gap * 2) / 3.0
+
+        tiers = [
+            {"left": [0], "right": [1] * mult1, "ask": False},
+            {"left": [1], "right": [2] * mult2, "ask": False},
+            {"left": [0, 1], "right": [2], "ask": True},
+        ]
+        for t_i, tier in enumerate(tiers):
+            ry = top_y - (t_i + 1) * row_h - t_i * gap
+            c.setStrokeColor(accent)
+            c.setFillColor(colors.white if t_i % 2 == 0 else tint)
+            c.setLineWidth(1.4)
+            c.roundRect(x, ry, w, row_h, radius=10, stroke=1, fill=1)
+
+            mid_x = x + w / 2.0
+            beam_y = ry + row_h * 0.42
+            p = c.beginPath()
+            p.moveTo(mid_x, beam_y)
+            p.lineTo(mid_x - 14.0, ry + 10.0)
+            p.lineTo(mid_x + 14.0, ry + 10.0)
+            p.close()
+            c.setFillColor(accent)
+            c.drawPath(p, stroke=0, fill=1)
+
+            c.setStrokeColor(colors.HexColor("#0F172A"))
+            c.setLineWidth(2.4)
+            c.line(x + 28.0, beam_y, x + w - 28.0, beam_y)
+
+            im_s = min(34.0, row_h * 0.44)
+            lx = x + 36.0
+            for sym_i in tier["left"]:
+                wg.draw_animal_image(c, srcs[sym_i], lx, beam_y + 4.0, im_s, im_s, max_dim=im_s)
+                lx += im_s + 6.0
+
+            if not tier["ask"]:
+                rx = mid_x + 24.0
+                for sym_i in tier["right"]:
+                    wg.draw_animal_image(c, srcs[sym_i], rx, beam_y + 4.0, im_s, im_s, max_dim=im_s)
+                    rx += im_s + 4.0
+            else:
+                rx = mid_x + 24.0
+                wg.draw_answer_box(
+                    c,
+                    rx,
+                    beam_y + 4.0,
+                    54.0,
+                    max(26.0, im_s),
+                    accent,
+                    "How many?",
+                    overlay_answer=str(ans_small) if is_answer_overlay else None,
+                    font_name=safe_font,
+                )
+                wg.draw_animal_image(c, srcs[2], rx + 62.0, beam_y + 4.0, im_s, im_s, max_dim=im_s)
+
+    c.restoreState()
+
+
 def _patch_pdf_renderer_for_new_formats():
     orig_render_items = wg.render_page_items
 
@@ -487,6 +786,11 @@ def _patch_pdf_renderer_for_new_formats():
         kind = getattr(page, "format_kind", "")
         accent = colors.HexColor(page.accent_hex)
         tint = colors.HexColor(page.tint_hex)
+        safe_font = font_name if font_name in ("Helvetica-Bold", "Helvetica", "Times-Bold", "Courier-Bold") else "Helvetica-Bold"
+
+        if kind == "logic_grid" and (getattr(page, "extra", {}) or {}).get("logizz_style"):
+            _draw_visual_logizz(c, x, top_y, w, h, page, is_answer_overlay=is_answer_overlay, font_name=safe_font)
+            return
 
         if kind in ("word_problem", "logic_grid"):
             rows = max(1, len(page.items))
@@ -503,9 +807,9 @@ def _patch_pdf_renderer_for_new_formats():
                 icon_sz = min(38.0, rh * 0.52)
                 wg.draw_animal_image(c, item.get("src") or page.badge_src, x + 10, ry + (rh - icon_sz) / 2.0, icon_sz, icon_sz, max_dim=icon_sz)
 
-                body_txt = str(item.get("prompt") if kind == "word_problem" else item.get("clue") or "")
+                body_txt = _safe_ascii_label(str(item.get("prompt") if kind == "word_problem" else item.get("clue") or ""), "Solve the problem.")
                 c.setFillColor(colors.HexColor("#0F172A"))
-                c.setFont("Helvetica-Bold", 9.5)
+                c.setFont(safe_font, 9.5)
                 c.drawString(x + 18 + icon_sz, ry + rh / 2.0 - 3.0, f"{item.get('idx', idx + 1)}. {body_txt[:96]}")
 
                 bw, bh = 68.0, min(36.0, max(24.0, rh * 0.50))
@@ -520,7 +824,7 @@ def _patch_pdf_renderer_for_new_formats():
                     accent,
                     "Answer",
                     overlay_answer=str(item.get("answer", "")) if is_answer_overlay else None,
-                    font_name=font_name,
+                    font_name=safe_font,
                 )
                 c.restoreState()
             return
@@ -540,8 +844,8 @@ def _patch_pdf_renderer_for_new_formats():
 
             c.saveState()
             c.setFillColor(accent)
-            c.setFont("Helvetica-Bold", 10.0)
-            c.drawCentredString(x + w / 2.0, top_y - 14.0, str(extra.get("rule_text") or "Follow the maze path"))
+            c.setFont(safe_font, 10.0)
+            c.drawCentredString(x + w / 2.0, top_y - 14.0, _safe_ascii_label(str(extra.get("rule_text") or "Follow the maze path"), "Follow the maze path"))
 
             for r in range(rows):
                 for col in range(cols):
@@ -561,12 +865,12 @@ def _patch_pdf_renderer_for_new_formats():
 
                     val = str(grid[r][col])
                     c.setFillColor(colors.HexColor("#DC2626") if on_ans else colors.HexColor("#0F172A"))
-                    c.setFont(font_name, min(16.0, cell_sz * 0.36))
+                    c.setFont(safe_font, min(16.0, cell_sz * 0.36))
                     c.drawCentredString(cx + cell_sz / 2.0, cy + cell_sz / 2.0 - 5.0, val)
             c.restoreState()
             return
 
-        orig_render_items(c, x, top_y, w, h, page, is_answer_overlay=is_answer_overlay, font_name=font_name)
+        orig_render_items(c, x, top_y, w, h, page, is_answer_overlay=is_answer_overlay, font_name=safe_font)
 
     wg.render_page_items = enhanced_render_items
 
@@ -589,10 +893,10 @@ def _patch_app_100pct_fix_and_refresh():
 
 
 def apply_studio_patches():
-    if st.session_state.get("_studio_patches_applied_v3"):
+    if st.session_state.get("_studio_patches_applied_v4"):
         return
     _patch_topics_and_new_formats()
     _patch_page_generation_and_verification()
     _patch_pdf_renderer_for_new_formats()
     _patch_app_100pct_fix_and_refresh()
-    st.session_state["_studio_patches_applied_v3"] = True
+    st.session_state["_studio_patches_applied_v4"] = True
