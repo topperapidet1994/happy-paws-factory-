@@ -1,10 +1,8 @@
 from __future__ import annotations
 
 import copy
-import math
 import random
 from functools import wraps
-from pathlib import Path
 
 import streamlit as st
 from reportlab.lib import colors
@@ -18,67 +16,193 @@ def _grade_tag(cfg) -> str:
     return str(meta.get("grade_tag") or "Kindergarten")
 
 
-def _build_word_problem_item(idx: int, src, grade_tag: str, difficulty: str, rng: random.Random) -> dict:
-    label = (src[0] if isinstance(src, (list, tuple)) and src else "critter").replace("_", " ").title()
-    if grade_tag in ("Pre-K", "Kindergarten"):
-        hi = 5 if grade_tag == "Pre-K" else (8 if difficulty == "Easy" else 10)
-        a = rng.randint(1, max(2, hi - 1))
-        b = rng.randint(1, max(1, hi - a))
-        if rng.choice([True, False]):
-            q = f"{label} has {a} treats and gets {b} more. How many in all?"
+def _grade_bounds(grade_tag: str, difficulty: str) -> tuple[int, int]:
+    diff = str(difficulty or "Medium")
+    if grade_tag == "Pre-K":
+        return (1, 3 if diff == "Easy" else (4 if diff == "Medium" else 5))
+    if grade_tag == "Kindergarten":
+        return (1, 6 if diff == "Easy" else (10 if diff == "Medium" else 12))
+    if grade_tag == "Grade 1":
+        return (1, 10 if diff == "Easy" else (18 if diff == "Medium" else 20))
+    if grade_tag == "Grade 2":
+        return (5, 25 if diff == "Easy" else (45 if diff == "Medium" else 60))
+    return (10, 50 if diff == "Easy" else (85 if diff == "Medium" else 100))
+
+
+def _build_word_problem_item(
+    idx: int,
+    src,
+    grade_tag: str,
+    difficulty: str,
+    rng: random.Random,
+    variant_salt: int = 0,
+) -> dict:
+    label = (src[0] if isinstance(src, (list, tuple)) and src else "critter").replace("_", " ").strip().title() or "Critter"
+    low, high = _grade_bounds(grade_tag, difficulty)
+    pick_mode = (idx + variant_salt + rng.randint(0, 3)) % 3
+
+    if grade_tag == "Pre-K":
+        hi = min(5, max(3, high))
+        a = rng.randint(1, max(1, hi - 1))
+        b = 1 if difficulty == "Easy" else rng.randint(1, max(1, hi - a))
+        if pick_mode == 0:
+            prompt = f"{label} has {a} stickers and gets {b} more. How many in all?"
             ans = str(a + b)
-        else:
-            tot = max(3, a + b)
-            take = rng.randint(1, tot - 1)
-            q = f"There are {tot} {label}s. {take} hop away. How many are left?"
+        elif pick_mode == 1:
+            tot = max(2, min(5, a + b))
+            take = 1 if difficulty != "Challenge" else rng.randint(1, tot - 1)
+            prompt = f"There are {tot} {label}s. {take} leave. How many stay?"
             ans = str(tot - take)
+        else:
+            prompt = f"Count {a} {label}s and add {b} more. What is the total?"
+            ans = str(a + b)
+
+    elif grade_tag == "Kindergarten":
+        hi = min(10, max(5, high))
+        a = rng.randint(1, max(2, hi - 2))
+        b = rng.randint(1, max(1, hi - a))
+        if pick_mode == 0:
+            prompt = f"{label} finds {a} apples in the morning and {b} in the afternoon. Total?"
+            ans = str(a + b)
+        elif pick_mode == 1:
+            tot = rng.randint(max(4, a + 1), hi)
+            take = rng.randint(1, tot - 1)
+            prompt = f"{label} has {tot} shells and gives {take} to a friend. How many left?"
+            ans = str(tot - take)
+        else:
+            prompt = f"One group has {a} {label}s and another has {b}. How many together?"
+            ans = str(a + b)
+
     elif grade_tag == "Grade 1":
-        tot = rng.randint(8, 20)
-        part = rng.randint(2, tot - 2)
-        q = f"A basket holds {tot} {label} cards. {part} are blue and the rest are green. How many are green?"
-        ans = str(tot - part)
+        hi = min(20, max(10, high))
+        if pick_mode == 0:
+            a = rng.randint(2, max(3, hi - 2))
+            b = rng.randint(1, hi - a)
+            prompt = f"{label} collects {a} cards, then wins {b} more. How many cards now?"
+            ans = str(a + b)
+        elif pick_mode == 1:
+            tot = rng.randint(8, hi)
+            part = rng.randint(2, tot - 2)
+            prompt = f"There are {tot} {label} toys. {part} are red and the rest are blue. How many blue?"
+            ans = str(tot - part)
+        else:
+            target = rng.randint(6, hi)
+            known = rng.randint(2, target - 2)
+            prompt = f"{label} needs {target} stars and has {known}. How many more are needed?"
+            ans = str(target - known)
+
     elif grade_tag == "Grade 2":
-        a = rng.randint(12, 35)
-        b = rng.randint(8, 24)
-        c = rng.randint(3, 12)
-        q = f"Start with {a} points, earn {b} more, then spend {c}. What is the final score?"
-        ans = str(a + b - c)
+        hi = min(60, max(25, high))
+        a = rng.randint(10, max(12, hi // 2))
+        b = rng.randint(5, max(8, hi // 3))
+        c = rng.randint(2, max(4, min(15, (a + b) // 2)))
+        if pick_mode == 0:
+            prompt = f"{label} scores {a} points, gains {b} more, then loses {c}. Final score?"
+            ans = str(a + b - c)
+        elif pick_mode == 1:
+            prompt = f"A box has {a} {label} blocks. {b} are added and {c} are put away. Left?"
+            ans = str(a + b - c)
+        else:
+            prompt = f"{label} saves {a} coins, earns {b} coins, then spends {c}. Coins left?"
+            ans = str(a + b - c)
+
     else:
-        a = rng.randint(25, 65)
-        b = rng.randint(15, 34)
-        q = f"A class has {a} stickers and adds {b}, then shares 10 equally? (Total before share: {a + b}, minus 10 = ?)"
-        ans = str(a + b - 10)
-    return {"idx": idx, "kind": "word_problem", "src": src, "prompt": q, "answer": ans}
+        hi = min(100, max(50, high))
+        a = rng.randint(20, max(25, hi // 2))
+        b = rng.randint(12, max(18, hi // 3))
+        c = rng.randint(5, max(10, (a + b) // 3))
+        if pick_mode == 0:
+            prompt = f"A library has {a} {label} books, gets {b} new ones, and lends {c}. Total now?"
+            ans = str(a + b - c)
+        elif pick_mode == 1:
+            prompt = f"{label} packs {a} + {b} stickers and gives away {c} stickers. How many remain?"
+            ans = str(a + b - c)
+        else:
+            prompt = f"Start with {a}, add {b}, then subtract {c}. What number do you get?"
+            ans = str(a + b - c)
+
+    return {
+        "idx": idx,
+        "kind": "word_problem",
+        "src": src,
+        "prompt": wg._sanitize_text(prompt),
+        "answer": str(ans),
+    }
 
 
-def _build_logic_item(idx: int, src, grade_tag: str, rng: random.Random) -> dict:
-    # โจทย์ตรรกะสไตล์ LOGIZZ: ทายตัวเลขลับจากเบาะแส 2 ข้อ
+def _build_logic_item(
+    idx: int,
+    src,
+    grade_tag: str,
+    difficulty: str,
+    rng: random.Random,
+    variant_salt: int = 0,
+) -> dict:
+    mode = (idx + variant_salt + rng.randint(0, 3)) % 3
     if grade_tag == "Pre-K":
         secret = rng.randint(2, 5)
-        clue = f"Greater than {secret - 1} and less than {secret + 1}?" if secret < 5 else f"1 more than {secret - 1}?"
+        if mode == 0 and secret < 5:
+            clue = f"Between {secret - 1} and {secret + 1}."
+        elif mode == 1 and secret > 1:
+            clue = f"1 more than {secret - 1}."
+        else:
+            clue = f"Count up to {secret}."
     elif grade_tag == "Kindergarten":
-        secret = rng.randint(3, 9)
-        clue = f"1 more than {secret - 1} (and smaller than {secret + 2})?"
+        secret = rng.randint(2, 9)
+        if mode == 0:
+            clue = f"1 more than {secret - 1} and 1 less than {secret + 1}."
+        elif mode == 1:
+            clue = f"Smaller than {secret + 2} and greater than {max(1, secret - 2)}."
+        else:
+            clue = f"Comes right after {secret - 1}."
     elif grade_tag == "Grade 1":
-        secret = rng.randint(4, 18)
-        clue = f"Double of {secret // 2}?" if secret % 2 == 0 else f"1 less than {secret + 1} and 1 more than {secret - 1}?"
+        if mode == 0:
+            half_v = rng.randint(2, 9)
+            secret = half_v * 2
+            clue = f"Double of {half_v}."
+        elif mode == 1:
+            secret = rng.randint(4, 18)
+            clue = f"1 less than {secret + 1} and 2 more than {secret - 2}."
+        else:
+            secret = rng.randint(5, 19)
+            clue = f"Sum of {secret - 2} and 2."
+    elif grade_tag == "Grade 2":
+        secret = rng.randint(12, 48)
+        if mode == 0:
+            tens_v = secret // 10
+            ones_v = secret % 10
+            clue = f"{tens_v} tens and {ones_v} ones."
+        elif mode == 1:
+            clue = f"5 more than {secret - 5} and 3 less than {secret + 3}."
+        else:
+            clue = f"Start at {max(1, secret - 8)}, add 8."
     else:
-        secret = rng.randint(10, 60)
-        step = 5 if grade_tag == "Grade 2" else 10
-        base = (secret // step) * step
-        diff = secret - base
-        clue = f"Start at {base}, add {diff}, then add 0?"
+        secret = rng.randint(20, 95)
+        if mode == 0:
+            tens_v = secret // 10
+            ones_v = secret % 10
+            clue = f"{tens_v} tens + {ones_v} ones, then + 0."
+        elif mode == 1:
+            clue = f"10 more than {secret - 10} and 4 less than {secret + 4}."
+        else:
+            clue = f"{secret + 7} minus 7."
+
     return {
         "idx": idx,
         "kind": "logic_grid",
         "src": src,
-        "clue": f"LOGIZZ Clue: {clue}",
+        "clue": wg._sanitize_text(f"LOGIZZ Clue: {clue}"),
         "answer": str(secret),
     }
 
 
-def _build_maze_grid(rows: int, cols: int, rng: random.Random) -> tuple[list[list[int]], list[tuple[int, int]], set[tuple[int, int]]]:
-    # สร้างเส้นทางจาก (0, 0) ไป (rows-1, cols-1) ที่คำตอบถูกตามกฎ + ตัวเลขลวงในช่องอื่น
+def _build_maze_grid(
+    rows: int,
+    cols: int,
+    grade_tag: str,
+    rng: random.Random,
+    variant_salt: int = 0,
+) -> tuple[list[list[int]], list[tuple[int, int]], set[tuple[int, int]], str]:
     path: list[tuple[int, int]] = [(0, 0)]
     r, c = 0, 0
     while r < rows - 1 or c < cols - 1:
@@ -91,19 +215,35 @@ def _build_maze_grid(rows: int, cols: int, rng: random.Random) -> tuple[list[lis
         path.append((r, c))
 
     path_set = set(path)
+    rule_kind = (variant_salt + rng.randint(0, 2)) % 3
+    if grade_tag == "Pre-K":
+        rule_kind = 0
+
+    if rule_kind == 0:
+        good_pool = [2, 4, 6, 8] if grade_tag in ("Pre-K", "Kindergarten") else [2, 4, 6, 8, 10, 12, 14]
+        bad_pool = [1, 3, 5, 7] if grade_tag in ("Pre-K", "Kindergarten") else [1, 3, 5, 7, 9, 11, 13]
+        rule_text = "Maze Rule: Follow EVEN numbers from START to END"
+    elif rule_kind == 1:
+        good_pool = [1, 3, 5, 7, 9, 11]
+        bad_pool = [2, 4, 6, 8, 10, 12]
+        rule_text = "Maze Rule: Follow ODD numbers from START to END"
+    else:
+        threshold = 5 if grade_tag == "Kindergarten" else (10 if grade_tag == "Grade 1" else 20)
+        good_pool = [threshold + k for k in (1, 2, 3, 5, 8)]
+        bad_pool = [max(1, threshold - k) for k in (1, 2, 3, 4)]
+        rule_text = f"Maze Rule: Follow numbers GREATER than {threshold} from START to END"
+
     grid: list[list[int]] = [[0 for _ in range(cols)] for _ in range(rows)]
-    # กฎของเขาวงกต: เดินตามเลขคู่ (even) เท่านั้น (หรือเลขหาร 2 ลงตัว)
     for rr in range(rows):
         for cc in range(cols):
             if (rr, cc) in path_set:
-                grid[rr][cc] = rng.choice([2, 4, 6, 8, 10, 12])
+                grid[rr][cc] = rng.choice(good_pool)
             else:
-                grid[rr][cc] = rng.choice([1, 3, 5, 7, 9, 11])
-    return grid, path, path_set
+                grid[rr][cc] = rng.choice(bad_pool)
+    return grid, path, path_set, rule_text
 
 
 def _recompute_item_answer_100pct(item: dict, page_kind: str) -> dict:
-    """ตรวจสอบและคำนวณคำตอบของโจทย์ทุกประเภทให้ถูกต้อง 100%"""
     fixed = copy.deepcopy(item)
     kind = str(fixed.get("kind") or page_kind or "")
 
@@ -129,6 +269,8 @@ def _recompute_item_answer_100pct(item: dict, page_kind: str) -> dict:
     if kind == "seq_5_fill2" and "seq_vals" in fixed and "blank_indices" in fixed:
         vals = list(fixed["seq_vals"])
         blanks = sorted(set(int(b) for b in fixed["blank_indices"] if 0 <= int(b) < len(vals)))
+        if len(blanks) < 2 and len(vals) >= 2:
+            blanks = [0, len(vals) - 1]
         fixed["blank_indices"] = blanks
         fixed["answer"] = ", ".join(str(vals[b]) for b in blanks)
 
@@ -154,8 +296,9 @@ def _verify_and_fix_packet_100pct(pages: list) -> list:
     out = []
     for p in pages:
         pg = copy.deepcopy(p)
-        fixed_items = [_recompute_item_answer_100pct(it, pg.format_kind) for it in getattr(pg, "items", [])]
-        pg.items = fixed_items
+        pg.title = wg._sanitize_text(getattr(pg, "title", ""))
+        pg.instruction = wg._sanitize_text(getattr(pg, "instruction", ""))
+        pg.items = [_recompute_item_answer_100pct(it, pg.format_kind) for it in getattr(pg, "items", [])]
         out.append(pg)
     return out
 
@@ -168,9 +311,9 @@ def _patch_topics_and_new_formats():
         base_map = orig_builder(grade_tag)
         prefix = grade_tag.lower().replace(" ", "_").replace("-", "_")
         extra_specs = [
-            ("Story Word Problems", "Read the short story problem and write the exact answer.", "word_problem"),
-            ("LOGIZZ Logic Clues", "Solve the logic clue puzzle and write the mystery number.", "logic_grid"),
-            ("Number Maze (Even Path)", "Follow EVEN numbers from START to FINISH to solve the maze.", "maze_path"),
+            ("Story Word Problems", "Read each short story problem and write the exact answer.", "word_problem"),
+            ("LOGIZZ Logic Clues", "Solve each LOGIZZ clue puzzle and write the mystery number.", "logic_grid"),
+            ("Number Maze Path", "Follow the maze rule from START to END to find the path.", "maze_path"),
         ]
         start_idx = len(base_map) + 1
         for offset, (title, inst, kind) in enumerate(extra_specs):
@@ -221,10 +364,10 @@ def _patch_page_generation_and_verification():
         )
         grade_tag = _grade_tag(cfg)
         eff_off = int(variant_offset if variant_offset is not None else getattr(cfg, "variant_offset", 0) or 0)
+        salt = eff_off * 31 + int(variant_index or 0) * 7 + int(page_num or 1)
 
-        # อัปเดตความหลากหลายทุกครั้งที่สร้าง/รีเฟรช แม้เรื่องเดิม
         if getattr(cfg, "frame_style", "Auto (Varied)") == "Auto (Varied)":
-            page.layout_id = (page.layout_id + eff_off * 13 + page_num * 7) % 100000
+            page.layout_id = (page.layout_id + eff_off * 17 + page_num * 11) % 100000
         pal_idx = (rng.randrange(len(wg.PALETTES)) + eff_off + page_num) % len(wg.PALETTES)
         page.accent_hex, page.tint_hex = wg.PALETTES[pal_idx]
 
@@ -232,19 +375,19 @@ def _patch_page_generation_and_verification():
             n_q = 4 if grade_tag in ("Pre-K", "Kindergarten") else 5
             srcs = wg.pick_unique_sources(n_q, rng, pool)
             page.items = [
-                _build_word_problem_item(i + 1, srcs[i], grade_tag, cfg.difficulty, rng)
+                _build_word_problem_item(i + 1, srcs[i], grade_tag, cfg.difficulty, rng, variant_salt=salt + i)
                 for i in range(n_q)
             ]
         elif page.format_kind == "logic_grid":
             n_q = 4 if grade_tag in ("Pre-K", "Kindergarten") else 5
             srcs = wg.pick_unique_sources(n_q, rng, pool)
             page.items = [
-                _build_logic_item(i + 1, srcs[i], grade_tag, rng)
+                _build_logic_item(i + 1, srcs[i], grade_tag, cfg.difficulty, rng, variant_salt=salt + i)
                 for i in range(n_q)
             ]
         elif page.format_kind == "maze_path":
             rows, cols = (4, 4) if grade_tag in ("Pre-K", "Kindergarten") else (5, 5)
-            grid, path, path_set = _build_maze_grid(rows, cols, rng)
+            grid, path, path_set, rule_text = _build_maze_grid(rows, cols, grade_tag, rng, variant_salt=salt)
             badge = wg.pick_unique_sources(1, rng, pool)[0]
             page.extra = {
                 "rows": rows,
@@ -252,14 +395,14 @@ def _patch_page_generation_and_verification():
                 "grid": grid,
                 "path": path,
                 "path_set": [[r, c] for r, c in sorted(path_set)],
-                "rule_text": "Follow EVEN numbers (2, 4, 6, 8, 10, 12) from START to FINISH",
+                "rule_text": rule_text,
             }
             page.items = [
                 {
                     "idx": 1,
                     "kind": "maze_path",
                     "src": badge,
-                    "answer": f"{len(path)} steps (Even path)",
+                    "answer": f"{len(path)} steps",
                 }
             ]
 
@@ -302,7 +445,7 @@ def _patch_pdf_renderer_for_new_formats():
                 body_txt = str(item.get("prompt") if kind == "word_problem" else item.get("clue") or "")
                 c.setFillColor(colors.HexColor("#0F172A"))
                 c.setFont("Helvetica-Bold", 9.5)
-                c.drawString(x + 18 + icon_sz, ry + rh / 2.0 - 3.0, f"{item.get('idx', idx + 1)}. {body_txt[:95]}")
+                c.drawString(x + 18 + icon_sz, ry + rh / 2.0 - 3.0, f"{item.get('idx', idx + 1)}. {body_txt[:96]}")
 
                 bw, bh = 68.0, min(36.0, max(24.0, rh * 0.50))
                 bx = x + w - bw - 12.0
@@ -385,10 +528,10 @@ def _patch_app_100pct_fix_and_refresh():
 
 
 def apply_studio_patches():
-    if st.session_state.get("_studio_patches_applied_v1"):
+    if st.session_state.get("_studio_patches_applied_v2"):
         return
     _patch_topics_and_new_formats()
     _patch_page_generation_and_verification()
     _patch_pdf_renderer_for_new_formats()
     _patch_app_100pct_fix_and_refresh()
-    st.session_state["_studio_patches_applied_v1"] = True
+    st.session_state["_studio_patches_applied_v2"] = True
