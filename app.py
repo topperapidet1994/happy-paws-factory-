@@ -1658,6 +1658,8 @@ if "cat_manage_msg" not in st.session_state:
     st.session_state["cat_manage_msg"] = ""
 if "logo_manage_msg" not in st.session_state:
     st.session_state["logo_manage_msg"] = ""
+from studio_patches import apply_studio_patches
+apply_studio_patches()
 
 active_logo_bytes = _load_persistent_logo_bytes()
 
