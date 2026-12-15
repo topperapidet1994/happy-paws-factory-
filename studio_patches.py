@@ -766,7 +766,10 @@ def _draw_visual_logizz(
         base_val = int(extra.get("base_val", 2))
         mult1 = int(extra.get("mult1", 2))
         mult2 = int(extra.get("mult2", 2))
-        ans_small = int(extra.get("ans_small", 12))
+        val2 = int(extra.get("val2", base_val))
+        val1 = int(extra.get("val1", val2 * mult2))
+        val0 = int(extra.get("val0", val1 * mult1))
+        ans_small = int(extra.get("ans_small", val0 + val1))
         gap = 10.0
         row_h = (h - gap * 2) / 3.0
 
@@ -791,7 +794,7 @@ def _draw_visual_logizz(
             c.setLineWidth(2.4)
             c.line(x + 28.0, beam_y, x + w - 28.0, beam_y)
 
-            im_s = min(32.0, row_h * 0.42)
+            im_s = min(30.0, row_h * 0.38)
             if t_i == 0:
                 wg.draw_animal_image(c, srcs[2], x + 42.0, beam_y + 4.0, im_s, im_s, max_dim=im_s)
                 c.setFillColor(colors.HexColor("#0F172A"))
@@ -799,27 +802,31 @@ def _draw_visual_logizz(
                 c.drawCentredString(mid_x, beam_y + 10.0, "=")
                 c.setFillColor(accent)
                 c.setFont(safe_font, 14.0)
-                c.drawCentredString(x + w - 70.0, beam_y + 10.0, f"Value = {base_val}")
+                c.drawCentredString(x + w - 85.0, beam_y + 10.0, f"Value = {val2}")
             elif t_i == 1:
                 wg.draw_animal_image(c, srcs[1], x + 42.0, beam_y + 4.0, im_s, im_s, max_dim=im_s)
                 c.setFillColor(colors.HexColor("#0F172A"))
                 c.setFont(safe_font, 13.0)
                 c.drawCentredString(mid_x, beam_y + 10.0, "=")
-                rx = mid_x + 24.0
+                rx = mid_x + 22.0
                 for _ in range(mult2):
                     wg.draw_animal_image(c, srcs[2], rx, beam_y + 4.0, im_s, im_s, max_dim=im_s)
-                    rx += im_s + 6.0
+                    rx += im_s + 5.0
+                if is_answer_overlay:
+                    c.setFillColor(accent)
+                    c.setFont(safe_font, 12.0)
+                    c.drawRightString(x + w - 34.0, beam_y + 10.0, f"(= {val1})")
             else:
-                wg.draw_animal_image(c, srcs[0], x + 36.0, beam_y + 4.0, im_s, im_s, max_dim=im_s)
+                wg.draw_animal_image(c, srcs[0], x + 34.0, beam_y + 4.0, im_s, im_s, max_dim=im_s)
                 c.setFillColor(colors.HexColor("#0F172A"))
-                c.setFont(safe_font, 12.0)
-                c.drawString(x + 40.0 + im_s, beam_y + 10.0, "+")
-                wg.draw_animal_image(c, srcs[1], x + 56.0 + im_s, beam_y + 4.0, im_s, im_s, max_dim=im_s)
+                c.setFont(safe_font, 11.0)
+                c.drawString(x + 38.0 + im_s, beam_y + 10.0, "+")
+                wg.draw_animal_image(c, srcs[1], x + 52.0 + im_s, beam_y + 4.0, im_s, im_s, max_dim=im_s)
                 c.setFont(safe_font, 13.0)
                 c.drawCentredString(mid_x, beam_y + 10.0, "=")
                 wg.draw_answer_box(
                     c,
-                    mid_x + 26.0,
+                    mid_x + 24.0,
                     beam_y + 2.0,
                     72.0,
                     max(28.0, im_s),
@@ -828,6 +835,10 @@ def _draw_visual_logizz(
                     overlay_answer=str(ans_small) if is_answer_overlay else None,
                     font_name=safe_font,
                 )
+                if is_answer_overlay:
+                    c.setFillColor(accent)
+                    c.setFont(safe_font, 10.5)
+                    c.drawRightString(x + w - 32.0, beam_y + 10.0, f"({val0}+{val1})")
 
     c.restoreState()
 
@@ -954,10 +965,10 @@ def _patch_app_100pct_fix_and_refresh():
 
 
 def apply_studio_patches():
-    if st.session_state.get("_studio_patches_applied_v6"):
+    if st.session_state.get("_studio_patches_applied_v7"):
         return
     _patch_topics_and_new_formats()
     _patch_page_generation_and_verification()
     _patch_pdf_renderer_for_new_formats()
     _patch_app_100pct_fix_and_refresh()
-    st.session_state["_studio_patches_applied_v6"] = True
+    st.session_state["_studio_patches_applied_v7"] = True
