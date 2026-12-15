@@ -4,8 +4,10 @@ import copy
 import random
 import re
 import textwrap
+from collections import Counter
 from functools import wraps
 from pathlib import Path
+from typing import Any
 
 import streamlit as st
 from reportlab.lib import colors
@@ -29,6 +31,41 @@ _IRREGULAR_PLURALS = {
     "goose": "geese",
     "mouse": "mice",
     "ox": "oxen",
+}
+
+# หมวด Subject Area ของ TPT (อ้างอิงเมนูหมวด Math ที่ตั้งค่าบน TPT)[span_1](start_span)[span_1](end_span)[span_2](start_span)[span_2](end_span)[span_3](start_span)[span_3](end_span)
+TPT_MATH_SUBJECT_AREAS: dict[str, dict[str, Any]] = {
+    "Basic Operations": {
+        "keywords": ["together", "add", "plus", "gives", "left", "subtract", "minus", "multiply", "divide"],
+        "default_reason": "มีโจทย์การรวมกลุ่ม (บวก) และการหักออก/แจกออก (ลบ) พื้นฐาน",
+    },
+    "Numbers": {
+        "keywords": ["how many", "count", "group", "shells", "one group", "another has", "even", "odd", "greater"],
+        "default_reason": "เน้นการนับจำนวน การเปรียบเทียบจำนวน และการจัดการจำนวน",
+    },
+    "Arithmetic": {
+        "keywords": ["together", "left", "how many", "total"],
+        "default_reason": "เป็นเลขคณิตพื้นฐานสำหรับฝึกคำนวณและตีความโจทย์",
+    },
+    "Mental Math": {
+        "keywords": ["how many", "left", "together"],
+        "default_reason": "เหมาะสำหรับฝึกคิดเลขและนึกภาพตามจำนวน",
+    },
+    "Math Test Prep": {
+        "keywords": ["exact answer", "read each", "problem"],
+        "default_reason": "ฝึกอ่านจับใจความและหาคำตอบที่ถูกต้องแบบโจทย์ฝึกทักษะ",
+    },
+    "Other (Math)": {
+        "keywords": ["maze", "logic", "clue", "puzzle"],
+        "default_reason": "มีโจทย์แนวตรรกะ/เขาวงกต/ปริศนาตัวเลขที่ช่วยต่อยอดการคิดวิเคราะห์",
+    },
+    "Measurement": {"keywords": ["inch", "cm", "meter", "gram", "liter", "long", "heavy", "time"], "default_reason": "เกี่ยวกับการวัด"},
+    "Money Math": {"keywords": ["dollar", "cent", "coin", "buy", "cost", "price", "change"], "default_reason": "เกี่ยวกับเงินและการซื้อขาย"},
+    "Geometry": {"keywords": ["shape", "circle", "square", "triangle", "angle", "area", "perimeter"], "default_reason": "เกี่ยวกับรูปทรงและเรขาคณิต"},
+    "Graphing": {"keywords": ["graph", "chart", "bar", "plot", "tally"], "default_reason": "เกี่ยวกับกราฟและแผนภูมิ"},
+    "Place Value": {"keywords": ["tens", "ones", "hundreds", "place value", "digit"], "default_reason": "เกี่ยวกับค่าประจำหลัก"},
+    "Fractions": {"keywords": ["half", "quarter", "fraction", "third", "out of"], "default_reason": "เกี่ยวกับเศษส่วน"},
+    "Decimals": {"keywords": ["decimal", "point", "."], "default_reason": "เกี่ยวกับทศนิยม"},
 }
 
 
@@ -123,6 +160,226 @@ def _resolve_single_topic_kind(topic_key: str, cfg) -> tuple[str, str, str]:
         )
 
     return ("add_row", "Math Practice", "Solve each problem carefully.")
+
+
+def analyze_pages_for_tpt(pages: list, max_select: int = 3) -> dict[str, Any]:
+    """
+    วิเคราะห์รายการหน้าใบงานจริงเพื่อหา TPT Subject Area (สูงสุด 3 ตัว)[span_4](start_span)[span_4](end_span)
+    พร้อมเหตุผลว่าตรงกับส่วนไหนของใบงาน
+    """
+    add_count = 0
+    sub_count = 0
+    visual_count = 0
+    total_items = 0
+    numbers_seen: list[int] = []
+    kinds_seen: Counter[str] = Counter()
+    texts: list[str] = []
+
+    for pg in pages or []:
+        kind = str(getattr(pg, "format_kind", "") or "unknown")
+        kinds_seen[kind] += 1
+        title = str(getattr(pg, "title", "") or "")
+        inst = str(getattr(pg, "instruction", "") or "")
+        texts.append(f"{title} {inst}".lower())
+
+        extra = getattr(pg, "extra", None)
+        if isinstance(extra, dict):
+            if "grid" in extra:
+                for row in extra["grid"]:
+                    for cell in row:
+                        if isinstance(cell, int):
+                            numbers_seen.append(cell)
+            for k_num in ("val0", "val1", "val2", "final_answer", "ans_small"):
+                if isinstance(extra.get(k_num), int):
+                    numbers_seen.append(int(extra[k_num]))
+
+        for it in getattr(pg, "items", []) or []:
+            total_items += 1
+            prompt = str(it.get("prompt") or it.get("clue") or "")
+            texts.append(prompt.lower())
+
+            if isinstance(it.get("visual"), dict) or kind in ("word_problem", "logic_grid", "maze_path"):
+                visual_count += 1
+
+            vis = it.get("visual") if isinstance(it.get("visual"), dict) else {}
+            op_sym = str(vis.get("op") or it.get("op_sym") or "")
+            if op_sym == "+" or re.search(r"\btogether\b|\bplus\b|\badd\b", prompt, flags=re.I):
+                add_count += 1
+            elif op_sym == "-" or re.search(r"\bleft\b|\bgives\b|\bminus\b|\bsubtract\b", prompt, flags=re.I):
+                sub_count += 1
+
+            for fld in ("left_n", "right_n", "a", "b", "total", "take"):
+                if isinstance(it.get(fld), int):
+                    numbers_seen.append(int(it[fld]))
+            for ans_fld in ("answer",):
+                m_ans = re.search(r"-?\d+", str(it.get(ans_fld) or ""))
+                if m_ans:
+                    numbers_seen.append(abs(int(m_ans.group(0))))
+
+    full_text = " ".join(texts)
+    max_num = max(numbers_seen) if numbers_seen else 10
+    scores: Counter[str] = Counter()
+    reasons: dict[str, str] = {}
+
+    for subj, meta in TPT_MATH_SUBJECT_AREAS.items():
+        sc = 0
+        for kw in meta["keywords"]:
+            if kw in full_text:
+                sc += 1
+        reasons[subj] = meta["default_reason"]
+
+        if subj == "Basic Operations":
+            if add_count > 0 or sub_count > 0:
+                sc += 5 + (1 if add_count > 0 and sub_count > 0 else 0)
+                reasons[subj] = (
+                    f"ตรงกับโจทย์บวก ({add_count} ข้อ) และโจทย์ลบ ({sub_count} ข้อ) ที่ปรากฏในชุดใบงาน"
+                    if (add_count > 0 and sub_count > 0)
+                    else f"ตรงกับโจทย์การคำนวณพื้นฐานในชุดใบงาน ({max(add_count, sub_count)} ข้อ)"
+                )
+        elif subj == "Numbers":
+            if max_num <= 20:
+                sc += 4
+                within_cap = 10 if max_num <= 10 else 20
+                reasons[subj] = f"ตัวเลขในใบงานอยู่ในช่วงไม่เกิน {within_cap} (สูงสุด {max_num}) เหมาะกับการนับและจัดการจำนวน"
+            else:
+                sc += 2
+                reasons[subj] = f"มีการใช้ตัวเลขสูงสุด {max_num} ในโจทย์และการนับจำนวน"
+        elif subj == "Arithmetic":
+            if total_items > 0:
+                sc += 3
+                reasons[subj] = f"มีโจทย์คำนวณรวม {total_items} ข้อใน {len(pages or [])} หน้าสำหรับฝึกเลขคณิต"
+        elif subj == "Mental Math" and max_num <= 12:
+            sc += 2
+            reasons[subj] = f"ตัวเลขสูงสุด {max_num} ไม่ซับซ้อน ช่วยฝึกคิดเลขและนึกภาพตามจำนวน"
+        elif subj == "Math Test Prep" and ("exact answer" in full_text or "read each" in full_text):
+            sc += 2
+            reasons[subj] = "มีคำสั่งให้อ่านโจทย์และเขียนคำตอบที่ถูกต้องแบบใบงานฝึกทักษะ"
+        elif subj == "Other (Math)" and ("logic_grid" in kinds_seen or "maze_path" in kinds_seen):
+            sc += 3
+            reasons[subj] = "มีหน้าแบบฝึกหัดแนว Logic Clues หรือ Number Maze นอกเหนือจากโจทย์เลขทั่วไป"
+
+        scores[subj] = sc
+
+    priority_order = list(TPT_MATH_SUBJECT_AREAS.keys())
+    ranked = sorted(
+        [s for s, v in scores.items() if v > 0],
+        key=lambda s: (-scores[s], priority_order.index(s)),
+    )
+    selected = ranked[:max_select]
+    for fallback_s in ("Basic Operations", "Numbers", "Arithmetic"):
+        if len(selected) >= max_select:
+            break
+        if fallback_s not in selected:
+            selected.append(fallback_s)
+
+    return {
+        "selected": selected,
+        "details": [
+            {"subject": s, "score": scores[s], "reason": reasons[s]}
+            for s in selected
+        ],
+        "stats": {
+            "pages": len(pages or []),
+            "total_items": total_items,
+            "add_count": add_count,
+            "sub_count": sub_count,
+            "max_number": max_num,
+            "visual_count": visual_count,
+            "kinds": dict(kinds_seen),
+        },
+    }
+
+
+def build_tpt_listing_metadata(pages: list, cfg) -> dict[str, Any]:
+    """สร้าง Subject Area, Title และ Description ของ TPT จากชุด pages และ cfg ที่เจนจริง"""
+    grade_tag = _grade_tag(cfg)
+    diff = str(getattr(cfg, "difficulty", "Medium") or "Medium")
+    analysis = analyze_pages_for_tpt(pages, max_select=3)
+    st_info = analysis["stats"]
+    selected_subjects = analysis["selected"]
+
+    num_pages = max(1, int(st_info["pages"]))
+    max_n = int(st_info["max_number"])
+    within_bound = 10 if max_n <= 10 else (20 if max_n <= 20 else max_n)
+
+    grade_map_tpt = {
+        "Pre-K": "Pre-K & Kindergarten",
+        "Kindergarten": "Kindergarten & 1st Grade",
+        "Grade 1": "1st & 2nd Grade",
+        "Grade 2": "2nd & 3rd Grade",
+        "Grade 3": "3rd & 4th Grade",
+    }
+    grade_label = grade_map_tpt.get(grade_tag, f"{grade_tag}")
+
+    kinds_dict = st_info.get("kinds") or {}
+    if set(kinds_dict.keys()) == {"word_problem"}:
+        topic_noun = "Story Word Problems"
+    elif set(kinds_dict.keys()) == {"logic_grid"}:
+        topic_noun = "Logic Puzzles"
+    elif set(kinds_dict.keys()) == {"maze_path"}:
+        topic_noun = "Number Maze Worksheets"
+    else:
+        topic_noun = "Math Worksheets"
+
+    if st_info["add_count"] > 0 and st_info["sub_count"] > 0:
+        op_phrase = "Addition & Subtraction "
+    elif st_info["add_count"] > 0:
+        op_phrase = "Addition "
+    elif st_info["sub_count"] > 0:
+        op_phrase = "Subtraction "
+    else:
+        op_phrase = ""
+
+    visual_suffix = " with Visuals" if st_info["visual_count"] > 0 else ""
+    title = f"{grade_label} {op_phrase}{topic_noun} Within {within_bound}{visual_suffix} ({diff})"
+    title = _safe_ascii_label(title, f"{grade_label} Math Worksheets ({diff})")
+
+    op_line = (
+        f"- Mix of addition ({st_info['add_count']} items) and subtraction ({st_info['sub_count']} items) within {within_bound}"
+        if (st_info["add_count"] > 0 and st_info["sub_count"] > 0)
+        else f"- {op_phrase.strip() or 'Math'} practice problems within {within_bound}"
+    )
+    visual_line = (
+        "- Visual counting strips and picture supports to help students count and solve independently\n"
+        if st_info["visual_count"] > 0
+        else ""
+    )
+    subject_match_lines = "\n".join(
+        f"- {d['subject']}: {d['reason']}" for d in analysis["details"]
+    )
+
+    description = (
+        f"Support young learners with this {num_pages}-page printable packet (plus {num_pages}-page Answer Key) "
+        f"in {diff} level, tailored for {grade_label} ({grade_tag} curriculum alignment).\n\n"
+        f"What's Included:\n"
+        f"- {num_pages} Student Worksheet Pages (8.5\" x 11\", {diff} Level)\n"
+        f"- {st_info['total_items']} total practice items across {num_pages} pages\n"
+        f"{op_line}\n"
+        f"{visual_line}"
+        f"- {num_pages}-Page Complete Answer Key for quick checking\n\n"
+        f"Recommended TPT Subject Areas (Up to 3):\n"
+        f"{subject_match_lines}\n\n"
+        f"Great For:\n"
+        f"- {grade_label} Math Centers & Stations\n"
+        f"- Morning Work, Homework & Small Group Practice\n"
+        f"- No-Prep Printable Review & Sub Plans"
+    )
+
+    return {
+        "subject_areas": selected_subjects,
+        "analysis": analysis,
+        "title": title,
+        "description": description,
+    }
+
+
+def _sync_tpt_metadata_to_session(pages: list, cfg) -> dict[str, Any]:
+    meta = build_tpt_listing_metadata(pages, cfg)
+    try:
+        st.session_state["tpt_listing_meta"] = meta
+    except Exception:
+        pass
+    return meta
 
 
 def _build_word_problem_item(
@@ -687,7 +944,9 @@ def _patch_page_generation_and_verification():
     @wraps(orig_packet)
     def enhanced_packet(cfg, categories_map, variant_offset=None):
         pages = orig_packet(cfg, categories_map, variant_offset=variant_offset)
-        return _verify_and_fix_packet_100pct(pages)
+        verified_pages = _verify_and_fix_packet_100pct(pages)
+        _sync_tpt_metadata_to_session(verified_pages, cfg)
+        return verified_pages
 
     wg.generate_single_page_data = enhanced_single_page
     wg.generate_packet_data = enhanced_packet
@@ -1200,7 +1459,6 @@ def _draw_word_problems(
         c.setFillColor(colors.HexColor("#0F172A"))
         c.setFont(body_font, font_sz)
         if vis:
-            # วางข้อความ 2 บรรทัดด้านบน และวางแถบภาพนับจำนวนจริงให้เด็กอนุบาลด้านล่าง
             line_step = font_sz * 1.15
             top_text_y = ry + rh - 24.0
             if len(wrapped_lines) == 1:
@@ -1241,7 +1499,6 @@ def _draw_word_problems(
                     iy_m = strip_y + (strip_h - mini_sz) / 2.0
                     wg.draw_animal_image(c, src_obj, cur_x, iy_m, mini_sz, mini_sz, max_dim=mini_sz * 1.3)
                     if k_i >= (tot_cnt - take_cnt):
-                        # ขีดกากบาทแดงทับตัวที่ให้เพื่อนไป เด็กอนุบาลนับตัวที่เหลือได้ทันที
                         c.setStrokeColor(colors.HexColor("#DC2626"))
                         c.setLineWidth(1.8)
                         c.line(cur_x + 1.5, iy_m + 1.5, cur_x + mini_sz - 1.5, iy_m + mini_sz - 1.5)
