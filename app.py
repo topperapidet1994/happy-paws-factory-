@@ -470,14 +470,243 @@ def _fallback_patch(pages, p_target, i_target, act_choice, txt_in, n1_in, n2_in,
     return pages, "อัปเดตเรียบร้อยแล้ว"
 
 
-def _fallback_listing_kit(cfg, pages):
-    g_tag = GRADE_LEVELS.get(cfg.grade_level, {}).get("grade_tag", cfg.grade_level)
-    custom_t = str(getattr(cfg, "custom_topic", "") or "").strip()
-    topic_part = f" - {custom_t}" if getattr(cfg, "topic_choice", "") == "CUSTOM_TOPIC" and custom_t else ""
+TPT_MATH_SUB_AREAS = [
+    "Algebra",
+    "Algebra 2",
+    "Applied Math",
+    "Arithmetic",
+    "Basic Operations",
+    "Calculus",
+    "Decimals",
+    "Financial Literacy",
+    "Fractions",
+    "Geometry",
+    "Graphing",
+    "Math Test Prep",
+    "Measurement",
+    "Mental Math",
+    "Money Math",
+    "Numbers",
+    "Order of Operations",
+    "Place Value",
+    "PreCalculus",
+    "Statistics",
+    "Telling Time",
+    "Other (Math)",
+]
+
+
+def _inspect_actual_worksheet_packet(pages: list) -> dict:
+    """สแกนใบงานจริงทุกหน้าก่อน เพื่อสรุปชนิดโจทย์ หัวข้อจริง และจำนวนหน้าจริง"""
+    kind_counts: dict[str, int] = {}
+    actual_titles: list[str] = []
+    logizz_styles: list[str] = []
+    sample_clues: list[str] = []
+    total_items = 0
+
+    for p in pages or []:
+        fkind = str(getattr(p, "format_kind", "") or "add_row").strip()
+        kind_counts[fkind] = kind_counts.get(fkind, 0) + 1
+
+        raw_t = str(getattr(p, "title", "") or "").strip()
+        clean_t = re.sub(r"\s*\([^)]*\)\s*", "", raw_t).strip()
+        clean_t = re.sub(r"\s*-\s*Set\s*#\d+\s*$", "", clean_t, flags=re.I).strip()
+        if clean_t and clean_t not in actual_titles:
+            actual_titles.append(clean_t)
+
+        extra = getattr(p, "extra", None)
+        if isinstance(extra, dict):
+            st_name = str(extra.get("logizz_style") or "").strip()
+            if st_name and st_name not in logizz_styles:
+                logizz_styles.append(st_name)
+
+        p_items = getattr(p, "items", None) or []
+        total_items += len(p_items)
+        for it in p_items[:2]:
+            if isinstance(it, dict):
+                pr = str(it.get("prompt") or it.get("clue") or "").strip()
+                if pr and pr not in sample_clues:
+                    sample_clues.append(pr)
+
     return {
-        "title": f"{g_tag} US {cfg.subject}{topic_part} Worksheets ({len(pages)} Pages)",
-        "tags": "math worksheets, kindergarten math, common core math, printable math, tpt math",
-        "description": f"No-prep {g_tag} US {cfg.subject}{topic_part} practice packet with {len(pages)} worksheet pages.",
+        "page_count": len(pages or []),
+        "total_items": total_items,
+        "kind_counts": kind_counts,
+        "actual_titles": actual_titles,
+        "logizz_styles": logizz_styles,
+        "sample_clues": sample_clues[:4],
+    }
+
+
+def _analyze_tpt_listing_metadata(cfg, pages: list, listing_plan: ListingDesignPlan | None = None) -> dict:
+    """วิเคราะห์ใบงานจริงก่อน แล้วจึงเลือก Math Sub Areas (สูงสุด 3 ตามรายการ TpT จริง), Title, Tags และ Description"""
+    g_tag = GRADE_LEVELS.get(cfg.grade_level, {}).get("grade_tag", "Kindergarten")
+    diff_lbl = str(getattr(cfg, "difficulty", "Medium") or "Medium")
+    scan = _inspect_actual_worksheet_packet(pages)
+    n_pages = scan["page_count"]
+    total_items = scan["total_items"]
+    kcounts = scan["kind_counts"]
+    actual_titles = scan["actual_titles"]
+    logizz_styles = scan["logizz_styles"]
+    joined_titles_lower = " ".join(actual_titles).lower()
+
+    candidates: list[tuple[int, str, str]] = []
+
+    logic_n = kcounts.get("logic_grid", 0)
+    ops_n = (
+        kcounts.get("add_row", 0)
+        + kcounts.get("sub_row", 0)
+        + kcounts.get("g3_multi_add", 0)
+        + kcounts.get("g3_high_sub", 0)
+    )
+    num_n = (
+        kcounts.get("count_box", 0)
+        + kcounts.get("match_num", 0)
+        + kcounts.get("prek_spot_count", 0)
+        + kcounts.get("g1_tenframe_count", 0)
+        + kcounts.get("seq_5_fill2", 0)
+        + kcounts.get("prek_neighbor_1_5", 0)
+        + kcounts.get("compare_sym", 0)
+        + kcounts.get("pick_max", 0)
+        + kcounts.get("pick_min", 0)
+        + kcounts.get("maze_path", 0)
+    )
+
+    if logic_n > 0:
+        style_desc = ", ".join(logizz_styles) if logizz_styles else "logic clues"
+        candidates.append((
+            logic_n * 10 + 25,
+            "Mental Math",
+            f"พบหน้า logic_grid {logic_n} หน้า ({style_desc}) ที่ฝึกคิดคำนวณและหาค่าตัวเลขในใจจากความสัมพันธ์ของภาพ",
+        ))
+        candidates.append((
+            logic_n * 8 + 12,
+            "Arithmetic",
+            f"มีการคำนวณผลบวกและค่าตัวเลขจริงในโจทย์ {logic_n} หน้า",
+        ))
+
+    if ops_n > 0:
+        candidates.append((
+            ops_n * 10 + 20,
+            "Basic Operations",
+            f"พบหน้าโจทย์การคำนวณ/บวกลบ {ops_n} หน้าในชุดใบงานจริง",
+        ))
+        candidates.append((
+            ops_n * 7 + 10,
+            "Arithmetic",
+            f"ฝึกทักษะเลขคณิตพื้นฐานตามโจทย์จริง {ops_n} หน้า",
+        ))
+
+    if num_n > 0:
+        candidates.append((
+            num_n * 10 + 20,
+            "Numbers",
+            f"พบหน้าเกี่ยวกับจำนวน/การนับ/ลำดับตัวเลข/เปรียบเทียบ {num_n} หน้าในชุดใบงานจริง",
+        ))
+
+    if "place value" in joined_titles_lower or "tens" in joined_titles_lower or "ones" in joined_titles_lower:
+        candidates.append((35, "Place Value", "พบหัวข้อเกี่ยวกับค่าประจำหลัก (Place Value / Tens & Ones) ในใบงานจริง"))
+    if "time" in joined_titles_lower or "clock" in joined_titles_lower:
+        candidates.append((35, "Telling Time", "พบหัวข้อเกี่ยวกับการบอกเวลา (Telling Time) ในใบงานจริง"))
+    if "money" in joined_titles_lower or "coin" in joined_titles_lower:
+        candidates.append((35, "Money Math", "พบหัวข้อเกี่ยวกับเงินและเหรียญ (Money Math) ในใบงานจริง"))
+    if "fraction" in joined_titles_lower:
+        candidates.append((35, "Fractions", "พบหัวข้อเกี่ยวกับเศษส่วน (Fractions) ในใบงานจริง"))
+    if "geometry" in joined_titles_lower or "shape" in joined_titles_lower:
+        candidates.append((35, "Geometry", "พบหัวข้อเกี่ยวกับรูปทรงเรขาคณิต (Geometry) ในใบงานจริง"))
+    if "measure" in joined_titles_lower:
+        candidates.append((35, "Measurement", "พบหัวข้อเกี่ยวกับการวัด (Measurement) ในใบงานจริง"))
+    if "graph" in joined_titles_lower or "tally" in joined_titles_lower:
+        candidates.append((35, "Graphing", "พบหัวข้อเกี่ยวกับแผนภูมิ/การนับข้อมูล (Graphing) ในใบงานจริง"))
+
+    if not candidates:
+        candidates.append((10, "Arithmetic", f"ชุดใบงานคณิตศาสตร์ระดับ {g_tag} จำนวน {n_pages} หน้า"))
+
+    candidates.sort(key=lambda x: x[0], reverse=True)
+    picked_details: list[dict[str, str]] = []
+    picked_names: list[str] = []
+    for _, sub_name, reason in candidates:
+        if sub_name in TPT_MATH_SUB_AREAS and sub_name not in picked_names:
+            picked_names.append(sub_name)
+            picked_details.append({"subject": sub_name, "reason": reason})
+        if len(picked_names) >= 3:
+            break
+
+    if len(actual_titles) == 1:
+        focus_topic = actual_titles[0]
+    elif len(actual_titles) >= 2:
+        focus_topic = f"{actual_titles[0]} & {actual_titles[1]}"
+    else:
+        focus_topic = "Math Practice"
+    focus_topic = re.sub(r"\s+", " ", focus_topic).strip()
+    auto_title = f"{g_tag} {focus_topic} ({n_pages} Pages, {diff_lbl}) - Printable Math"[:100].strip()
+
+    tags_list = [
+        f"{g_tag.lower()} math",
+        f"{g_tag.lower()} math worksheets",
+        f"{diff_lbl.lower()} math",
+        "printable math worksheets",
+        "no prep math",
+        "answer key included",
+        "happy paws learning",
+    ]
+    for sub_n in picked_names:
+        tags_list.append(sub_n.lower())
+    for t_name in actual_titles[:5]:
+        tags_list.append(t_name.lower()[:40])
+    if logic_n > 0:
+        tags_list.extend(["logic clues", "picture equations", "number puzzles"])
+    if ops_n > 0:
+        tags_list.extend(["addition and subtraction", "basic math operations"])
+    if num_n > 0:
+        tags_list.extend(["number sense", "counting and numbers"])
+
+    dedup_tags: list[str] = []
+    for tg in tags_list:
+        t_clean = re.sub(r"\s+", " ", tg).strip()
+        if t_clean and t_clean not in dedup_tags:
+            dedup_tags.append(t_clean)
+    auto_tags = ", ".join(dedup_tags[:18])
+
+    included_lines = "\n".join(f"• {t}" for t in actual_titles[:12])
+    if not included_lines:
+        included_lines = f"• {focus_topic} ({n_pages} pages)"
+
+    sub_area_summary = ", ".join(picked_names)
+    auto_desc = (
+        f"Worksheet Packet Overview ({g_tag} • {diff_lbl} • {n_pages} Pages • {total_items} Problems)\n"
+        f"TpT Math Sub Areas: {sub_area_summary}\n\n"
+        f"WHAT IS INCLUDED IN THIS {n_pages}-PAGE PACKET:\n"
+        f"{included_lines}\n"
+        f"• {n_pages} Printable Student Worksheet Pages (US Letter 8.5\" x 11\" PDF)\n"
+        f"• Complete {n_pages}-Page Answer Key included for fast grading\n\n"
+        f"PERFECT FOR:\n"
+        f"• Morning Work & Daily Math Warm-Ups\n"
+        f"• Math Centers & Small Group Practice\n"
+        f"• Independent Work, Homework & Homeschool ({g_tag})\n\n"
+        f"Thank you for visiting Happy Paws Learning!"
+    )
+
+    final_title = (getattr(listing_plan, "title", "") or auto_title).strip()[:100]
+    final_tags = (getattr(listing_plan, "tags", "") or auto_tags).strip()
+    final_desc = (getattr(listing_plan, "description", "") or auto_desc).strip()
+
+    return {
+        "subject_areas": picked_names,
+        "analysis": {"details": picked_details, "scan": scan},
+        "title": final_title,
+        "tags": final_tags,
+        "description": final_desc,
+    }
+
+
+def _fallback_listing_kit(cfg, pages):
+    meta = _analyze_tpt_listing_metadata(cfg, pages, None)
+    return {
+        "subject_areas": meta["subject_areas"],
+        "title": meta["title"],
+        "tags": meta["tags"],
+        "description": meta["description"],
     }
 
 
@@ -488,6 +717,13 @@ def _fallback_zip(full_pdf, preview_pdf, cover_png, preview_pngs, listing_dict, 
         zf.writestr("tpt_preview_4_pages.pdf", preview_pdf or b"")
         zf.writestr("cover_1x1_square.png", cover_png or b"")
         zf.writestr("tpt_listing.json", json.dumps(listing_dict, ensure_ascii=False, indent=2))
+        txt_summary = (
+            f"MATH SUB AREAS (Max 3):\n{', '.join(listing_dict.get('subject_areas', []))}\n\n"
+            f"TITLE:\n{listing_dict.get('title', '')}\n\n"
+            f"TAGS:\n{listing_dict.get('tags', '')}\n\n"
+            f"DESCRIPTION:\n{listing_dict.get('description', '')}\n"
+        )
+        zf.writestr("tpt_listing_copy_paste.txt", txt_summary)
     return buf.getvalue()
 
 
@@ -1709,7 +1945,9 @@ def _build_standard_artifacts(
         except Exception:
             preview_pngs = []
 
+    tpt_meta_now = st.session_state.get("tpt_listing_meta") or _analyze_tpt_listing_metadata(cfg, pages_data, listing_plan)
     listing_dict = {
+        "subject_areas": tpt_meta_now.get("subject_areas", ["Arithmetic"]),
         "title": getattr(listing_plan, "title", ""),
         "tags": getattr(listing_plan, "tags", ""),
         "description": getattr(listing_plan, "description", ""),
@@ -2059,7 +2297,6 @@ if "std_pages_data" not in st.session_state or st.session_state.get("std_last_cf
 pages_data = st.session_state["std_pages_data"]
 
 grade_short = GRADE_LEVELS.get(cfg.grade_level, {}).get("grade_tag", cfg.grade_level)
-fallback_listing_raw = build_tpt_listing_kit(cfg, pages_data)
 
 if "cover_plan" not in st.session_state or st.session_state.get("cover_plan_grade") != grade_short:
     st.session_state["cover_plan"] = CoverDesignPlan(
@@ -2071,14 +2308,24 @@ if "cover_plan" not in st.session_state or st.session_state.get("cover_plan_grad
     )
     st.session_state["cover_plan_grade"] = grade_short
 
-if "listing_plan" not in st.session_state or st.session_state.get("listing_plan_key") != (grade_short, cfg.difficulty, len(pages_data)):
+listing_sig = (
+    grade_short,
+    cfg.difficulty,
+    cfg.topic_choice,
+    cfg.custom_topic,
+    len(pages_data),
+    tuple((getattr(p, "format_kind", ""), getattr(p, "title", "")) for p in pages_data),
+)
+if "listing_plan" not in st.session_state or st.session_state.get("listing_plan_key") != listing_sig:
+    analyzed_meta = _analyze_tpt_listing_metadata(cfg, pages_data, None)
     st.session_state["listing_plan"] = ListingDesignPlan(
-        title=fallback_listing_raw["title"],
-        tags=fallback_listing_raw["tags"],
-        description=fallback_listing_raw["description"],
-        source="Standard Local Design",
+        title=analyzed_meta["title"],
+        tags=analyzed_meta["tags"],
+        description=analyzed_meta["description"],
+        source="Analyzed From Actual Pages",
     )
-    st.session_state["listing_plan_key"] = (grade_short, cfg.difficulty, len(pages_data))
+    st.session_state["tpt_listing_meta"] = analyzed_meta
+    st.session_state["listing_plan_key"] = listing_sig
 
 cover_plan: CoverDesignPlan = st.session_state["cover_plan"]
 listing_plan: ListingDesignPlan = st.session_state["listing_plan"]
@@ -2391,6 +2638,7 @@ art_cache_key = (
     bool(st.session_state.get("ai_cover_png_bytes")),
     len(st.session_state.get("ai_cover_png_bytes") or b""),
     len(active_logo_bytes or b""),
+    tuple((st.session_state.get("tpt_listing_meta") or {}).get("subject_areas", [])),
     getattr(listing_plan, "title", ""),
     getattr(listing_plan, "tags", ""),
     getattr(listing_plan, "description", ""),
@@ -2699,6 +2947,7 @@ if selected_section == section_labels[0]:
                 )
                 st.session_state["cover_plan"] = new_cov
                 st.session_state["listing_plan"] = new_lst
+                st.session_state["tpt_listing_meta"] = _analyze_tpt_listing_metadata(cfg, pages_data, new_lst)
                 st.session_state["ai_cover_png_bytes"] = None
                 st.session_state.pop("std_art_cache_key", None)
                 st.rerun()
@@ -2820,18 +3069,62 @@ elif selected_section == section_labels[2]:
 
 else:
     st.session_state["current_section"] = section_labels[3]
-    st.caption(f"แหล่งข้อมูลปัจจุบัน: {getattr(listing_plan, 'source', 'Standard Local Design')}")
-    edited_title = st.text_input("TpT Title (มาตรฐานสูงสุด 100 ตัวอักษร)", value=listing_plan.title, key="lst_title_in")
+    st.caption(f"แหล่งข้อมูลปัจจุบัน: {getattr(listing_plan, 'source', 'Analyzed From Actual Pages')}")
+
+    if "tpt_listing_meta" not in st.session_state or not st.session_state.get("tpt_listing_meta"):
+        st.session_state["tpt_listing_meta"] = _analyze_tpt_listing_metadata(cfg, pages_data, listing_plan)
+    tpt_meta = st.session_state["tpt_listing_meta"]
+
+    c_tpt1, c_tpt2 = st.columns([2.2, 1.0])
+    with c_tpt1:
+        st.markdown("### 🏷️ Math Sub Areas (วิเคราะห์จากใบงานจริง • สูงสุด 3 หมวด)")
+    with c_tpt2:
+        if st.button("🔍 วิเคราะห์ใบงานใหม่ทั้งหมด", key="reanalyze_tpt_meta_btn", use_container_width=True):
+            re_meta = _analyze_tpt_listing_metadata(cfg, pages_data, None)
+            st.session_state["tpt_listing_meta"] = re_meta
+            listing_plan.title = re_meta["title"]
+            listing_plan.tags = re_meta["tags"]
+            listing_plan.description = re_meta["description"]
+            listing_plan.source = "Analyzed From Actual Pages"
+            st.session_state["listing_plan"] = listing_plan
+            st.session_state.pop("std_art_cache_key", None)
+            st.rerun()
+
+    default_subs = [s for s in tpt_meta.get("subject_areas", []) if s in TPT_MATH_SUB_AREAS][:3]
+    selected_subs = st.multiselect(
+        "Math Sub Areas (ตรงตามตัวเลือกหมวด Math บน TpT สูงสุด 3 หมวด)",
+        options=TPT_MATH_SUB_AREAS,
+        default=default_subs or ["Arithmetic"],
+        max_selections=3,
+        key="tpt_subject_areas_select",
+    )
+
+    for row in tpt_meta.get("analysis", {}).get("details", []):
+        st.caption(f"• **{row['subject']}**: {row['reason']}")
+
+    st.divider()
+    edited_title = st.text_input(
+        f"TpT Title (มาตรฐานสูงสุด 100 ตัวอักษร • ปัจจุบัน {len(listing_plan.title)}/100)",
+        value=listing_plan.title,
+        max_chars=100,
+        key="lst_title_in",
+    )
     edited_tags = st.text_area("TpT Tags", value=listing_plan.tags, height=80, key="lst_tags_in")
     edited_desc = st.text_area("TpT Description", value=listing_plan.description, height=280, key="lst_desc_in")
-    if st.button("บันทึกชื่อเรื่อง & รายละเอียดนี้ลงไฟล์ ZIP", key="lst_save_btn"):
+    if st.button("บันทึก Sub Areas, ชื่อเรื่อง & รายละเอียดนี้ลงไฟล์ ZIP", type="primary", key="lst_save_btn"):
+        clean_subs = list(selected_subs)[:3] if selected_subs else ["Arithmetic"]
         listing_plan.title = edited_title.strip()[:100] or listing_plan.title
         listing_plan.tags = edited_tags.strip() or listing_plan.tags
         listing_plan.description = edited_desc.strip() or listing_plan.description
         listing_plan.source = "Custom Edited"
+        tpt_meta["subject_areas"] = clean_subs
+        tpt_meta["title"] = listing_plan.title
+        tpt_meta["tags"] = listing_plan.tags
+        tpt_meta["description"] = listing_plan.description
         st.session_state["listing_plan"] = listing_plan
+        st.session_state["tpt_listing_meta"] = tpt_meta
         st.session_state.pop("std_art_cache_key", None)
-        st.success("อัปเดตชื่อเรื่องและรายละเอียดลงแพ็กเกจ ZIP เรียบร้อยแล้ว")
+        st.success(f"อัปเดต Math Sub Areas ({', '.join(clean_subs)}), ชื่อเรื่อง และรายละเอียดลงแพ็กเกจ ZIP เรียบร้อยแล้ว")
         st.rerun()
 
 # --- ส่วนแสดงผล TPT Subject Area, Title & Description ---
