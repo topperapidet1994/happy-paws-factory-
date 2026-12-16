@@ -497,14 +497,16 @@ TPT_MATH_SUB_AREAS = [
 
 
 def _inspect_actual_worksheet_packet(pages: list) -> dict:
-    """สแกนใบงานจริงทุกหน้าก่อน เพื่อสรุปชนิดโจทย์ หัวข้อจริง และจำนวนหน้าจริง"""
+    """สแกนใบงานจริงทุกหน้าอย่างละเอียด เพื่อสรุปชนิดโจทย์ หัวข้อจริง รูปแบบเลย์เอาต์ และตัวอย่างโจทย์"""
     kind_counts: dict[str, int] = {}
     actual_titles: list[str] = []
     logizz_styles: list[str] = []
     sample_clues: list[str] = []
+    page_breakdowns: list[dict] = []
     total_items = 0
 
-    for p in pages or []:
+    for idx_p, p in enumerate(pages or [], start=1):
+        p_num = int(getattr(p, "page_num", idx_p) or idx_p)
         fkind = str(getattr(p, "format_kind", "") or "add_row").strip()
         kind_counts[fkind] = kind_counts.get(fkind, 0) + 1
 
@@ -514,19 +516,63 @@ def _inspect_actual_worksheet_packet(pages: list) -> dict:
         if clean_t and clean_t not in actual_titles:
             actual_titles.append(clean_t)
 
+        inst_t = str(getattr(p, "instruction", "") or "").strip()
+        lay_id = getattr(p, "layout_id", 0)
+        acc_hex = str(getattr(p, "accent_hex", "") or "").strip()
+
         extra = getattr(p, "extra", None)
+        st_name = ""
         if isinstance(extra, dict):
             st_name = str(extra.get("logizz_style") or "").strip()
             if st_name and st_name not in logizz_styles:
                 logizz_styles.append(st_name)
 
         p_items = getattr(p, "items", None) or []
-        total_items += len(p_items)
-        for it in p_items[:2]:
-            if isinstance(it, dict):
-                pr = str(it.get("prompt") or it.get("clue") or "").strip()
-                if pr and pr not in sample_clues:
-                    sample_clues.append(pr)
+        item_cnt = len(p_items)
+        total_items += item_cnt
+
+        first_sample = ""
+        last_sample = ""
+        for i_pos, it in enumerate(p_items):
+            if not isinstance(it, dict):
+                continue
+            pr = str(it.get("prompt") or it.get("clue") or "").strip()
+            if pr and pr not in sample_clues and len(sample_clues) < 6:
+                sample_clues.append(pr)
+
+            if "left_n" in it and "right_n" in it:
+                op_s = str(it.get("op_sym") or it.get("kind") or "+").strip()
+                desc_it = f"{it.get('left_n')} {op_s} {it.get('right_n')} = {it.get('answer', '?')}"
+            elif "count" in it:
+                src_lbl = it.get("src", ("item", ""))
+                src_name = src_lbl[0] if isinstance(src_lbl, (list, tuple)) and src_lbl else "item"
+                desc_it = f"{src_name} x{it.get('count')} -> {it.get('answer', '?')}"
+            elif pr:
+                desc_it = f"{pr} [ans: {it.get('answer', '?')}]"
+            elif "tokens" in it and isinstance(it["tokens"], list):
+                tok_txt = " ".join(str(v) for _, v in it["tokens"] if str(v).strip())
+                desc_it = f"{tok_txt} [ans: {it.get('answer', '?')}]"
+            else:
+                desc_it = f"Q{i_pos + 1} [ans: {it.get('answer', '?')}]"
+
+            if i_pos == 0:
+                first_sample = desc_it
+            if i_pos == len(p_items) - 1:
+                last_sample = desc_it
+
+        page_breakdowns.append({
+            "page_num": p_num,
+            "raw_title": raw_t or clean_t or "Math Worksheet",
+            "clean_title": clean_t or "Math Worksheet",
+            "instruction": inst_t,
+            "format_kind": fkind,
+            "layout_id": lay_id,
+            "accent_hex": acc_hex,
+            "logizz_style": st_name,
+            "item_count": item_cnt,
+            "first_sample": first_sample,
+            "last_sample": last_sample,
+        })
 
     return {
         "page_count": len(pages or []),
@@ -534,20 +580,29 @@ def _inspect_actual_worksheet_packet(pages: list) -> dict:
         "kind_counts": kind_counts,
         "actual_titles": actual_titles,
         "logizz_styles": logizz_styles,
-        "sample_clues": sample_clues[:4],
+        "sample_clues": sample_clues[:6],
+        "page_breakdowns": page_breakdowns,
     }
 
 
 def _analyze_tpt_listing_metadata(cfg, pages: list, listing_plan: ListingDesignPlan | None = None) -> dict:
-    """วิเคราะห์ใบงานจริงก่อน แล้วจึงเลือก Math Sub Areas (สูงสุด 3 ตามรายการ TpT จริง), Title, Tags และ Description"""
-    g_tag = GRADE_LEVELS.get(cfg.grade_level, {}).get("grade_tag", "Kindergarten")
+    """วิเคราะห์ใบงานจริงทุกหน้าอย่างละเอียด แล้วสร้าง Math Sub Areas (สูงสุด 3), Title, Tags และ Description แบบละเอียดยิบ"""
+    g_tag = GRADE_LEVELS.get(cfg.grade_level, GRADE_LEVELS["Kindergarten (Ages 5-6)"]).get("grade_tag", "Kindergarten")
     diff_lbl = str(getattr(cfg, "difficulty", "Medium") or "Medium")
+    order_mode = str(getattr(cfg, "topic_order_mode", "Varied Every Page") or "Varied Every Page")
+    frame_lbl = str(getattr(cfg, "frame_style", "Auto (Varied)") or "Auto (Varied)")
+    font_lbl = str(getattr(cfg, "font_choice", "Auto (Default)") or "Auto (Default)")
+    has_ak = bool(getattr(cfg, "include_answer_key", True))
+    seed_val = getattr(cfg, "seed", "")
+
     scan = _inspect_actual_worksheet_packet(pages)
     n_pages = scan["page_count"]
     total_items = scan["total_items"]
     kcounts = scan["kind_counts"]
     actual_titles = scan["actual_titles"]
     logizz_styles = scan["logizz_styles"]
+    sample_clues = scan["sample_clues"]
+    page_breakdowns = scan["page_breakdowns"]
     joined_titles_lower = " ".join(actual_titles).lower()
 
     candidates: list[tuple[int, str, str]] = []
@@ -652,8 +707,10 @@ def _analyze_tpt_listing_metadata(cfg, pages: list, listing_plan: ListingDesignP
     ]
     for sub_n in picked_names:
         tags_list.append(sub_n.lower())
-    for t_name in actual_titles[:5]:
+    for t_name in actual_titles[:6]:
         tags_list.append(t_name.lower()[:40])
+    for f_kind in kcounts.keys():
+        tags_list.append(f_kind.replace("_", " ").lower()[:40])
     if logic_n > 0:
         tags_list.extend(["logic clues", "picture equations", "number puzzles"])
     if ops_n > 0:
@@ -666,25 +723,71 @@ def _analyze_tpt_listing_metadata(cfg, pages: list, listing_plan: ListingDesignP
         t_clean = re.sub(r"\s+", " ", tg).strip()
         if t_clean and t_clean not in dedup_tags:
             dedup_tags.append(t_clean)
-    auto_tags = ", ".join(dedup_tags[:18])
+    auto_tags = ", ".join(dedup_tags[:20])
 
-    included_lines = "\n".join(f"• {t}" for t in actual_titles[:12])
-    if not included_lines:
-        included_lines = f"• {focus_topic} ({n_pages} pages)"
+    format_summary_lines = [
+        f"• {fk}: {cnt} page(s) ({round(cnt * 100 / max(1, n_pages), 1)}% of packet)"
+        for fk, cnt in sorted(kcounts.items(), key=lambda x: (-x[1], x[0]))
+    ]
+    format_summary_block = "\n".join(format_summary_lines) if format_summary_lines else "• Standard Math Layout"
+
+    page_detail_lines = []
+    for pb in page_breakdowns:
+        extra_bits = []
+        if pb["logizz_style"]:
+            extra_bits.append(f"style={pb['logizz_style']}")
+        if pb["layout_id"] is not None:
+            extra_bits.append(f"layout={pb['layout_id']}")
+        if pb["first_sample"]:
+            extra_bits.append(f"start: {pb['first_sample']}")
+        if pb["last_sample"] and pb["last_sample"] != pb["first_sample"]:
+            extra_bits.append(f"end: {pb['last_sample']}")
+        meta_tail = f" [{' | '.join(extra_bits)}]" if extra_bits else ""
+        inst_part = f" — Instruction: \"{pb['instruction']}\"" if pb["instruction"] else ""
+        page_detail_lines.append(
+            f"Page {pb['page_num']}: {pb['clean_title']} ({pb['format_kind']}, {pb['item_count']} problems){inst_part}{meta_tail}"
+        )
+    page_detail_block = "\n".join(page_detail_lines) if page_detail_lines else "• No worksheet pages detected."
+
+    clue_block = ""
+    if sample_clues:
+        clue_lines = "\n".join(f"  - {c}" for c in sample_clues)
+        clue_block = f"\nSAMPLE CLUES / PROMPTS FROM ACTUAL PAGES:\n{clue_lines}\n"
+
+    ak_line = (
+        f"• Complete {n_pages}-Page Answer Key included (matches Page 1–{n_pages} problem-by-problem)"
+        if has_ak
+        else "• Student worksheet packet (Answer Key disabled in current export)"
+    )
 
     sub_area_summary = ", ".join(picked_names)
     auto_desc = (
-        f"Worksheet Packet Overview ({g_tag} • {diff_lbl} • {n_pages} Pages • {total_items} Problems)\n"
-        f"TpT Math Sub Areas: {sub_area_summary}\n\n"
-        f"WHAT IS INCLUDED IN THIS {n_pages}-PAGE PACKET:\n"
-        f"{included_lines}\n"
-        f"• {n_pages} Printable Student Worksheet Pages (US Letter 8.5\" x 11\" PDF)\n"
-        f"• Complete {n_pages}-Page Answer Key included for fast grading\n\n"
-        f"PERFECT FOR:\n"
-        f"• Morning Work & Daily Math Warm-Ups\n"
-        f"• Math Centers & Small Group Practice\n"
-        f"• Independent Work, Homework & Homeschool ({g_tag})\n\n"
-        f"Thank you for visiting Happy Paws Learning!"
+        f"====================================================\n"
+        f"HAPPY PAWS LEARNING — DETAILED WORKSHEET PACKET GUIDE\n"
+        f"====================================================\n"
+        f"• Grade Level: {g_tag} ({cfg.grade_level})\n"
+        f"• Difficulty Level: {diff_lbl}\n"
+        f"• Total Student Pages: {n_pages}\n"
+        f"• Total Problems Across Packet: {total_items}\n"
+        f"• Page Ordering Mode: {order_mode}\n"
+        f"• Visual Frame Style: {frame_lbl} | Font: {font_lbl}\n"
+        f"• Packet Seed ID: {seed_val}\n"
+        f"• TpT Math Sub Areas (Max 3): {sub_area_summary}\n\n"
+        f"PROBLEM FORMAT BREAKDOWN (BY ACTUAL PAGES):\n"
+        f"{format_summary_block}\n"
+        f"{clue_block}\n"
+        f"PAGE-BY-PAGE CONTENTS & PROBLEM DETAILS (PAGES 1–{n_pages}):\n"
+        f"{page_detail_block}\n\n"
+        f"WHAT IS INCLUDED IN THIS DOWNLOAD:\n"
+        f"• {n_pages} Printable US Letter (8.5\" x 11\") Student Worksheet Pages\n"
+        f"• {total_items} Practice Items total across all {n_pages} pages\n"
+        f"{ak_line}\n"
+        f"• Ready-to-print PDF format (No Prep required)\n\n"
+        f"CLASSROOM & HOME USE IDEAS:\n"
+        f"• Morning work, bell ringers, and daily math warm-ups for {g_tag}\n"
+        f"• Math centers, stations, partner work, and small-group intervention\n"
+        f"• Early finisher tasks, homework packets, and homeschool practice\n\n"
+        f"Thank you for supporting Happy Paws Learning!"
     )
 
     final_title = (getattr(listing_plan, "title", "") or auto_title).strip()[:100]
@@ -2313,8 +2416,13 @@ listing_sig = (
     cfg.difficulty,
     cfg.topic_choice,
     cfg.custom_topic,
+    cfg.topic_order_mode,
+    cfg.frame_style,
+    cfg.font_choice,
+    cfg.include_answer_key,
+    cfg.seed,
     len(pages_data),
-    tuple((getattr(p, "format_kind", ""), getattr(p, "title", "")) for p in pages_data),
+    tuple((getattr(p, "format_kind", ""), getattr(p, "title", ""), len(getattr(p, "items", []) or [])) for p in pages_data),
 )
 if "listing_plan" not in st.session_state or st.session_state.get("listing_plan_key") != listing_sig:
     analyzed_meta = _analyze_tpt_listing_metadata(cfg, pages_data, None)
@@ -3110,7 +3218,7 @@ else:
         key="lst_title_in",
     )
     edited_tags = st.text_area("TpT Tags", value=listing_plan.tags, height=80, key="lst_tags_in")
-    edited_desc = st.text_area("TpT Description", value=listing_plan.description, height=280, key="lst_desc_in")
+    edited_desc = st.text_area("TpT Description", value=listing_plan.description, height=340, key="lst_desc_in")
     if st.button("บันทึก Sub Areas, ชื่อเรื่อง & รายละเอียดนี้ลงไฟล์ ZIP", type="primary", key="lst_save_btn"):
         clean_subs = list(selected_subs)[:3] if selected_subs else ["Arithmetic"]
         listing_plan.title = edited_title.strip()[:100] or listing_plan.title
@@ -3135,4 +3243,4 @@ if tpt_meta:
     for row in tpt_meta["analysis"]["details"]:
         st.caption(f"- {row['subject']}: {row['reason']}")
     st.text_input("TPT Title", value=tpt_meta["title"], key="tpt_title_out")
-    st.text_area("TPT Description", value=tpt_meta["description"], height=240, key="tpt_desc_out")
+    st.text_area("TPT Description", value=tpt_meta["description"], height=320, key="tpt_desc_out")
