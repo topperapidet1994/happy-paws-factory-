@@ -12,6 +12,7 @@ import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import requests
 import streamlit as st
 from PIL import Image, ImageDraw, ImageFont
 
@@ -37,6 +38,21 @@ from gemini_studio_qa import (
     verify_worksheet_packet,
 )
 from github_image_manager import GitHubImageManager
+from github_sync_store import (
+    delete_logo_from_github,
+    download_category_to_local_dir,
+    load_remote_categories_manifest,
+    sync_category_files_to_github,
+    sync_logo_to_github,
+)
+from print_mode import (
+    PRINT_MODE_COLOR,
+    PRINT_MODES,
+    apply_print_mode_to_pages,
+    apply_print_mode_to_preview_pngs,
+    image_bytes_to_bw_line_art,
+    is_bw_mode,
+)
 
 try:
     from google import genai
@@ -92,6 +108,7 @@ class _FallbackConfig:
     include_answer_key: bool = True
     frame_style: str = "Auto (Varied)"
     font_choice: str = "Auto (Default)"
+    print_mode: str = PRINT_MODE_COLOR
 
 
 GRADE_LEVELS = _wg(
@@ -393,7 +410,6 @@ TPT_MATH_SUB_AREAS = [
 
 
 def _inspect_actual_worksheet_packet(pages: list) -> dict:
-    """สแกนใบงานจริงทุกหน้าอย่างละเอียด เพื่อสรุปชนิดโจทย์ หัวข้อจริง รูปแบบเลย์เอาต์ และตัวอย่างโจทย์"""
     kind_counts: dict[str, int] = {}
     actual_titles: list[str] = []
     logizz_styles: list[str] = []
@@ -482,12 +498,12 @@ def _inspect_actual_worksheet_packet(pages: list) -> dict:
 
 
 def _analyze_tpt_listing_metadata(cfg, pages: list, listing_plan: ListingDesignPlan | None = None) -> dict:
-    """วิเคราะห์ใบงานจริงทุกหน้าอย่างละเอียด แล้วสร้าง Math Sub Areas (สูงสุด 3), Title, Tags และ Description แบบละเอียดยิบ"""
     g_tag = GRADE_LEVELS.get(cfg.grade_level, GRADE_LEVELS["Kindergarten (Ages 5-6)"]).get("grade_tag", "Kindergarten")
     diff_lbl = str(getattr(cfg, "difficulty", "Medium") or "Medium")
     order_mode = str(getattr(cfg, "topic_order_mode", "Varied Every Page") or "Varied Every Page")
     frame_lbl = str(getattr(cfg, "frame_style", "Auto (Varied)") or "Auto (Varied)")
     font_lbl = str(getattr(cfg, "font_choice", "Auto (Default)") or "Auto (Default)")
+    mode_lbl = str(getattr(cfg, "print_mode", PRINT_MODE_COLOR) or PRINT_MODE_COLOR)
     has_ak = bool(getattr(cfg, "include_answer_key", True))
     seed_val = getattr(cfg, "seed", "")
 
@@ -525,51 +541,27 @@ def _analyze_tpt_listing_metadata(cfg, pages: list, listing_plan: ListingDesignP
 
     if logic_n > 0:
         style_desc = ", ".join(logizz_styles) if logizz_styles else "logic clues"
-        candidates.append((
-            logic_n * 10 + 25,
-            "Mental Math",
-            f"พบหน้า logic_grid {logic_n} หน้า ({style_desc}) ที่ฝึกคิดคำนวณและหาค่าตัวเลขในใจจากความสัมพันธ์ของภาพ",
-        ))
-        candidates.append((
-            logic_n * 8 + 12,
-            "Arithmetic",
-            f"มีการคำนวณผลบวกและค่าตัวเลขจริงในโจทย์ {logic_n} หน้า",
-        ))
-
+        candidates.append((logic_n * 10 + 25, "Mental Math", f"พบหน้า logic_grid {logic_n} หน้า ({style_desc})"))
+        candidates.append((logic_n * 8 + 12, "Arithmetic", f"มีการคำนวณผลบวกและค่าตัวเลขจริงในโจทย์ {logic_n} หน้า"))
     if ops_n > 0:
-        candidates.append((
-            ops_n * 10 + 20,
-            "Basic Operations",
-            f"พบหน้าโจทย์การคำนวณ/บวกลบ {ops_n} หน้าในชุดใบงานจริง",
-        ))
-        candidates.append((
-            ops_n * 7 + 10,
-            "Arithmetic",
-            f"ฝึกทักษะเลขคณิตพื้นฐานตามโจทย์จริง {ops_n} หน้า",
-        ))
-
+        candidates.append((ops_n * 10 + 20, "Basic Operations", f"พบหน้าโจทย์การคำนวณ/บวกลบ {ops_n} หน้า"))
+        candidates.append((ops_n * 7 + 10, "Arithmetic", f"ฝึกทักษะเลขคณิตพื้นฐาน {ops_n} หน้า"))
     if num_n > 0:
-        candidates.append((
-            num_n * 10 + 20,
-            "Numbers",
-            f"พบหน้าเกี่ยวกับจำนวน/การนับ/ลำดับตัวเลข/เปรียบเทียบ {num_n} หน้าในชุดใบงานจริง",
-        ))
-
+        candidates.append((num_n * 10 + 20, "Numbers", f"พบหน้าเกี่ยวกับจำนวน/การนับ/ลำดับตัวเลข {num_n} หน้า"))
     if "place value" in joined_titles_lower or "tens" in joined_titles_lower or "ones" in joined_titles_lower:
-        candidates.append((35, "Place Value", "พบหัวข้อเกี่ยวกับค่าประจำหลัก (Place Value / Tens & Ones) ในใบงานจริง"))
+        candidates.append((35, "Place Value", "พบหัวข้อค่าประจำหลัก"))
     if "time" in joined_titles_lower or "clock" in joined_titles_lower:
-        candidates.append((35, "Telling Time", "พบหัวข้อเกี่ยวกับการบอกเวลา (Telling Time) ในใบงานจริง"))
+        candidates.append((35, "Telling Time", "พบหัวข้อการบอกเวลา"))
     if "money" in joined_titles_lower or "coin" in joined_titles_lower:
-        candidates.append((35, "Money Math", "พบหัวข้อเกี่ยวกับเงินและเหรียญ (Money Math) ในใบงานจริง"))
+        candidates.append((35, "Money Math", "พบหัวข้อเงินและเหรียญ"))
     if "fraction" in joined_titles_lower:
-        candidates.append((35, "Fractions", "พบหัวข้อเกี่ยวกับเศษส่วน (Fractions) ในใบงานจริง"))
+        candidates.append((35, "Fractions", "พบหัวข้อเศษส่วน"))
     if "geometry" in joined_titles_lower or "shape" in joined_titles_lower:
-        candidates.append((35, "Geometry", "พบหัวข้อเกี่ยวกับรูปทรงเรขาคณิต (Geometry) ในใบงานจริง"))
+        candidates.append((35, "Geometry", "พบหัวข้อรูปทรงเรขาคณิต"))
     if "measure" in joined_titles_lower:
-        candidates.append((35, "Measurement", "พบหัวข้อเกี่ยวกับการวัด (Measurement) ในใบงานจริง"))
+        candidates.append((35, "Measurement", "พบหัวข้อการวัด"))
     if "graph" in joined_titles_lower or "tally" in joined_titles_lower:
-        candidates.append((35, "Graphing", "พบหัวข้อเกี่ยวกับแผนภูมิ/การนับข้อมูล (Graphing) ในใบงานจริง"))
-
+        candidates.append((35, "Graphing", "พบหัวข้อแผนภูมิ"))
     if not candidates:
         candidates.append((10, "Arithmetic", f"ชุดใบงานคณิตศาสตร์ระดับ {g_tag} จำนวน {n_pages} หน้า"))
 
@@ -583,12 +575,11 @@ def _analyze_tpt_listing_metadata(cfg, pages: list, listing_plan: ListingDesignP
         if len(picked_names) >= 3:
             break
 
-    if len(actual_titles) == 1:
-        focus_topic = actual_titles[0]
-    elif len(actual_titles) >= 2:
-        focus_topic = f"{actual_titles[0]} & {actual_titles[1]}"
-    else:
-        focus_topic = "Math Practice"
+    focus_topic = (
+        actual_titles[0] if len(actual_titles) == 1
+        else f"{actual_titles[0]} & {actual_titles[1]}" if len(actual_titles) >= 2
+        else "Math Practice"
+    )
     focus_topic = re.sub(r"\s+", " ", focus_topic).strip()
     auto_title = f"{g_tag} {focus_topic} ({n_pages} Pages, {diff_lbl}) - Printable Math"[:100].strip()
 
@@ -607,56 +598,23 @@ def _analyze_tpt_listing_metadata(cfg, pages: list, listing_plan: ListingDesignP
         tags_list.append(t_name.lower()[:40])
     for f_kind in kcounts.keys():
         tags_list.append(f_kind.replace("_", " ").lower()[:40])
-    if logic_n > 0:
-        tags_list.extend(["logic clues", "picture equations", "number puzzles"])
-    if ops_n > 0:
-        tags_list.extend(["addition and subtraction", "basic math operations"])
-    if num_n > 0:
-        tags_list.extend(["number sense", "counting and numbers"])
-
-    dedup_tags: list[str] = []
-    for tg in tags_list:
-        t_clean = re.sub(r"\s+", " ", tg).strip()
-        if t_clean and t_clean not in dedup_tags:
-            dedup_tags.append(t_clean)
+    dedup_tags = list(dict.fromkeys(re.sub(r"\s+", " ", tg).strip() for tg in tags_list if tg.strip()))
     auto_tags = ", ".join(dedup_tags[:20])
 
-    format_summary_lines = [
+    format_summary_block = "\n".join(
         f"• {fk}: {cnt} page(s) ({round(cnt * 100 / max(1, n_pages), 1)}% of packet)"
         for fk, cnt in sorted(kcounts.items(), key=lambda x: (-x[1], x[0]))
-    ]
-    format_summary_block = "\n".join(format_summary_lines) if format_summary_lines else "• Standard Math Layout"
+    ) or "• Standard Math Layout"
 
-    page_detail_lines = []
-    for pb in page_breakdowns:
-        extra_bits = []
-        if pb["logizz_style"]:
-            extra_bits.append(f"style={pb['logizz_style']}")
-        if pb["layout_id"] is not None:
-            extra_bits.append(f"layout={pb['layout_id']}")
-        if pb["first_sample"]:
-            extra_bits.append(f"start: {pb['first_sample']}")
-        if pb["last_sample"] and pb["last_sample"] != pb["first_sample"]:
-            extra_bits.append(f"end: {pb['last_sample']}")
-        meta_tail = f" [{' | '.join(extra_bits)}]" if extra_bits else ""
-        inst_part = f" — Instruction: \"{pb['instruction']}\"" if pb["instruction"] else ""
-        page_detail_lines.append(
-            f"Page {pb['page_num']}: {pb['clean_title']} ({pb['format_kind']}, {pb['item_count']} problems){inst_part}{meta_tail}"
-        )
-    page_detail_block = "\n".join(page_detail_lines) if page_detail_lines else "• No worksheet pages detected."
+    page_detail_block = "\n".join(
+        f"Page {pb['page_num']}: {pb['clean_title']} ({pb['format_kind']}, {pb['item_count']} problems)"
+        for pb in page_breakdowns
+    ) or "• No worksheet pages detected."
 
-    clue_block = ""
-    if sample_clues:
-        clue_lines = "\n".join(f"  - {c}" for c in sample_clues)
-        clue_block = f"\nSAMPLE CLUES / PROMPTS FROM ACTUAL PAGES:\n{clue_lines}\n"
-
-    ak_line = (
-        f"• Complete {n_pages}-Page Answer Key included (matches Page 1–{n_pages} problem-by-problem)"
-        if has_ak
-        else "• Student worksheet packet (Answer Key disabled in current export)"
-    )
-
+    clue_block = f"\nSAMPLE CLUES:\n" + "\n".join(f"  - {c}" for c in sample_clues) + "\n" if sample_clues else ""
+    ak_line = f"• Complete {n_pages}-Page Answer Key included" if has_ak else "• Student worksheet packet"
     sub_area_summary = ", ".join(picked_names)
+
     auto_desc = (
         f"====================================================\n"
         f"HAPPY PAWS LEARNING — DETAILED WORKSHEET PACKET GUIDE\n"
@@ -666,36 +624,22 @@ def _analyze_tpt_listing_metadata(cfg, pages: list, listing_plan: ListingDesignP
         f"• Total Student Pages: {n_pages}\n"
         f"• Total Problems Across Packet: {total_items}\n"
         f"• Page Ordering Mode: {order_mode}\n"
+        f"• Print Mode: {mode_lbl}\n"
         f"• Visual Frame Style: {frame_lbl} | Font: {font_lbl}\n"
         f"• Packet Seed ID: {seed_val}\n"
         f"• TpT Math Sub Areas (Max 3): {sub_area_summary}\n\n"
-        f"PROBLEM FORMAT BREAKDOWN (BY ACTUAL PAGES):\n"
-        f"{format_summary_block}\n"
-        f"{clue_block}\n"
-        f"PAGE-BY-PAGE CONTENTS & PROBLEM DETAILS (PAGES 1–{n_pages}):\n"
-        f"{page_detail_block}\n\n"
-        f"WHAT IS INCLUDED IN THIS DOWNLOAD:\n"
-        f"• {n_pages} Printable US Letter (8.5\" x 11\") Student Worksheet Pages\n"
-        f"• {total_items} Practice Items total across all {n_pages} pages\n"
-        f"{ak_line}\n"
-        f"• Ready-to-print PDF format (No Prep required)\n\n"
-        f"CLASSROOM & HOME USE IDEAS:\n"
-        f"• Morning work, bell ringers, and daily math warm-ups for {g_tag}\n"
-        f"• Math centers, stations, partner work, and small-group intervention\n"
-        f"• Early finisher tasks, homework packets, and homeschool practice\n\n"
+        f"PROBLEM FORMAT BREAKDOWN:\n{format_summary_block}\n{clue_block}\n"
+        f"PAGE-BY-PAGE CONTENTS:\n{page_detail_block}\n\n"
+        f"WHAT IS INCLUDED:\n• {n_pages} Printable US Letter (8.5\" x 11\") Pages\n{ak_line}\n"
         f"Thank you for supporting Happy Paws Learning!"
     )
-
-    final_title = (getattr(listing_plan, "title", "") or auto_title).strip()[:100]
-    final_tags = (getattr(listing_plan, "tags", "") or auto_tags).strip()
-    final_desc = (getattr(listing_plan, "description", "") or auto_desc).strip()
 
     return {
         "subject_areas": picked_names,
         "analysis": {"details": picked_details, "scan": scan},
-        "title": final_title,
-        "tags": final_tags,
-        "description": final_desc,
+        "title": (getattr(listing_plan, "title", "") or auto_title).strip()[:100],
+        "tags": (getattr(listing_plan, "tags", "") or auto_tags).strip(),
+        "description": (getattr(listing_plan, "description", "") or auto_desc).strip(),
     }
 
 
@@ -741,9 +685,7 @@ select_4_preview_pages = _wg("select_4_preview_pages", lambda pages: [1, 2, 3, 4
 def apply_real_patch_to_pages(pages, p_target, i_target, act_choice, txt_in, n1_in, n2_in, cfg, categories_map):
     if callable(_wg_apply_real_patch):
         try:
-            return _wg_apply_real_patch(
-                pages, p_target, i_target, act_choice, txt_in, n1_in, n2_in, cfg, categories_map
-            )
+            return _wg_apply_real_patch(pages, p_target, i_target, act_choice, txt_in, n1_in, n2_in, cfg, categories_map)
         except TypeError:
             try:
                 return _wg_apply_real_patch(pages, p_target, i_target, act_choice, txt_in, n1_in, n2_in)
@@ -788,12 +730,7 @@ def _randomize_images_across_pages(pages_list, categories_map, selected_categori
                 it["right_src"] = s1 if getattr(p, "format_kind", "") == "sub_row" else s2
             if getattr(p, "format_kind", "") == "pattern_abc":
                 ptype = idx_i % 3
-                if ptype == 0:
-                    seq, correct = [s1, s2, s1, s2], s1
-                elif ptype == 1:
-                    seq, correct = [s1, s1, s2, s1], s1
-                else:
-                    seq, correct = [s1, s2, s2, s1], s2
+                seq, correct = ([s1, s2, s1, s2], s1) if ptype == 0 else ([s1, s1, s2, s1], s1) if ptype == 1 else ([s1, s2, s2, s1], s2)
                 choices = [s1, s2, s3]
                 rng.shuffle(choices)
                 c_idx = choices.index(correct)
@@ -811,10 +748,7 @@ def generate_packet_data(cfg, categories_map):
     if callable(_wg_generate_packet_data):
         try:
             sig_params = inspect.signature(_wg_generate_packet_data).parameters
-            if "variant_offset" in sig_params:
-                res = _wg_generate_packet_data(cfg, categories_map, variant_offset=v_off)
-            else:
-                res = _wg_generate_packet_data(cfg, categories_map)
+            res = _wg_generate_packet_data(cfg, categories_map, variant_offset=v_off) if "variant_offset" in sig_params else _wg_generate_packet_data(cfg, categories_map)
         except Exception:
             res = None
     if not res:
@@ -823,10 +757,12 @@ def generate_packet_data(cfg, categories_map):
 
 
 def render_pdf_from_pages(pages, cfg, custom_font_path=None, page_subset=None, include_answer_key=True):
+    mode = getattr(cfg, "print_mode", PRINT_MODE_COLOR)
+    prepared_pages = apply_print_mode_to_pages(pages, mode)
     if callable(_wg_render_pdf_from_pages):
         try:
             pdf_b = _wg_render_pdf_from_pages(
-                pages,
+                prepared_pages,
                 cfg,
                 custom_font_path=custom_font_path,
                 page_subset=page_subset,
@@ -837,7 +773,7 @@ def render_pdf_from_pages(pages, cfg, custom_font_path=None, page_subset=None, i
         except Exception:
             pass
     return _fallback_render_pdf(
-        pages,
+        prepared_pages,
         cfg,
         custom_font_path=custom_font_path,
         page_subset=page_subset,
@@ -847,18 +783,14 @@ def render_pdf_from_pages(pages, cfg, custom_font_path=None, page_subset=None, i
 
 UPLOAD_TEMP_DIR = Path(tempfile.gettempdir()) / "happy_paws_uploads"
 UPLOAD_TEMP_DIR.mkdir(parents=True, exist_ok=True)
-
 PERSISTENT_CAT_ROOT = Path(tempfile.gettempdir()) / "happy_paws_persistent_categories"
 PERSISTENT_CAT_ROOT.mkdir(parents=True, exist_ok=True)
 PERSISTENT_CAT_META_FILE = PERSISTENT_CAT_ROOT / "categories_meta.json"
-
 PERSISTENT_LOGO_DIR = Path(tempfile.gettempdir()) / "happy_paws_persistent_logo"
 PERSISTENT_LOGO_DIR.mkdir(parents=True, exist_ok=True)
 PERSISTENT_LOGO_FILE = PERSISTENT_LOGO_DIR / "active_logo.png"
-
 FONT_CACHE_DIR = Path(tempfile.gettempdir()) / "happy_paws_tpt_fonts"
 FONT_CACHE_DIR.mkdir(parents=True, exist_ok=True)
-
 PERSIST_STATE_FILE = Path(tempfile.gettempdir()) / "happy_paws_persisted_session.json"
 
 DEFAULT_LOGO_CANDIDATES = [
@@ -931,23 +863,18 @@ def _clear_persistent_logo():
             PERSISTENT_LOGO_FILE.unlink()
     except Exception:
         pass
-    _save_persisted_state({
-        "logo_removed": True,
-        "logo_b64": "",
-    })
+    _save_persisted_state({"logo_removed": True, "logo_b64": ""})
 
 
 def _load_persistent_logo_bytes() -> bytes | None:
     persisted = _load_persisted_state()
     if persisted.get("logo_removed") is True:
         return None
-
     try:
         if PERSISTENT_LOGO_FILE.exists() and PERSISTENT_LOGO_FILE.stat().st_size > 100:
             return PERSISTENT_LOGO_FILE.read_bytes()
     except Exception:
         pass
-
     b64_str = str(persisted.get("logo_b64") or "").strip()
     if b64_str:
         try:
@@ -958,7 +885,6 @@ def _load_persistent_logo_bytes() -> bytes | None:
                 return decoded
         except Exception:
             pass
-
     for cand in DEFAULT_LOGO_CANDIDATES:
         try:
             if cand.exists() and cand.is_file():
@@ -968,7 +894,6 @@ def _load_persistent_logo_bytes() -> bytes | None:
                     return data
         except Exception:
             continue
-
     return None
 
 
@@ -1027,13 +952,12 @@ def _save_files_to_persistent_category(uploaded_files, cat_name: str) -> int:
     saved_n = 0
     for uf in uploaded_files:
         safe_name = re.sub(r"[^A-Za-z0-9._-]", "_", uf.name)
-        dest = target_dir / safe_name
-        dest.write_bytes(uf.getvalue())
+        (target_dir / safe_name).write_bytes(uf.getvalue())
         saved_n += 1
     return saved_n
 
 
-def _load_bold_font(font_path: Path | None, size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+def _load_bold_font(font_path: Path | None, size: int):
     candidates = []
     if font_path and Path(font_path).exists():
         candidates.append(str(font_path))
@@ -1045,7 +969,6 @@ def _load_bold_font(font_path: Path | None, size: int) -> ImageFont.FreeTypeFont
     ]:
         if Path(sys_p).exists():
             candidates.append(sys_p)
-
     for fp in candidates:
         try:
             return ImageFont.truetype(fp, size=max(16, int(size)))
@@ -1054,15 +977,7 @@ def _load_bold_font(font_path: Path | None, size: int) -> ImageFont.FreeTypeFont
     return ImageFont.load_default()
 
 
-def _draw_outlined_text(
-    draw: ImageDraw.ImageDraw,
-    xy: tuple[int, int],
-    text: str,
-    font,
-    fill=(255, 255, 255),
-    stroke_fill=(24, 48, 92),
-    stroke_width: int = 5,
-):
+def _draw_outlined_text(draw, xy, text, font, fill=(255, 255, 255), stroke_fill=(24, 48, 92), stroke_width=5):
     x, y = xy
     if stroke_width > 0:
         for dx in range(-stroke_width, stroke_width + 1):
@@ -1074,14 +989,7 @@ def _draw_outlined_text(
     draw.text((x, y), text, font=font, fill=fill)
 
 
-def _paste_circular_logo(
-    canvas: Image.Image,
-    logo_bytes: bytes | None,
-    cx: int,
-    cy: int,
-    diameter: int = 98,
-    border_rgb: tuple[int, int, int] = (20, 46, 96),
-) -> bool:
+def _paste_circular_logo(canvas, logo_bytes, cx, cy, diameter=98, border_rgb=(20, 46, 96)) -> bool:
     if not isinstance(logo_bytes, (bytes, bytearray)) or len(logo_bytes) <= 100:
         return False
     try:
@@ -1089,32 +997,20 @@ def _paste_circular_logo(
             rgba = im.convert("RGBA")
         iw, ih = rgba.size
         side = min(iw, ih)
-        left = (iw - side) // 2
-        top = (ih - side) // 2
-        sq = rgba.crop((left, top, left + side, top + side)).resize(
+        sq = rgba.crop(((iw - side) // 2, (ih - side) // 2, (iw + side) // 2, (ih + side) // 2)).resize(
             (diameter, diameter), Image.Resampling.LANCZOS
         )
-
         mask = Image.new("L", (diameter, diameter), 0)
-        mdraw = ImageDraw.Draw(mask)
-        mdraw.ellipse([0, 0, diameter - 1, diameter - 1], fill=255)
-
+        ImageDraw.Draw(mask).ellipse([0, 0, diameter - 1, diameter - 1], fill=255)
         badge_bg = Image.new("RGBA", (diameter, diameter), (255, 255, 255, 255))
         badge_bg.paste(sq, (0, 0), sq)
         badge_bg.putalpha(mask)
 
-        x0 = cx - diameter // 2
-        y0 = cy - diameter // 2
-
+        x0, y0 = cx - diameter // 2, cy - diameter // 2
         shadow_layer = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
         sdraw = ImageDraw.Draw(shadow_layer)
         sdraw.ellipse([x0 - 4, y0 + 2, x0 + diameter + 4, y0 + diameter + 8], fill=(15, 23, 42, 55))
-        sdraw.ellipse(
-            [x0 - 5, y0 - 5, x0 + diameter + 5, y0 + diameter + 5],
-            fill=(255, 255, 255, 255),
-            outline=(*border_rgb, 255),
-            width=5,
-        )
+        sdraw.ellipse([x0 - 5, y0 - 5, x0 + diameter + 5, y0 + diameter + 5], fill=(255, 255, 255, 255), outline=(*border_rgb, 255), width=5)
         canvas.alpha_composite(shadow_layer)
         canvas.alpha_composite(badge_bg, (x0, y0))
         return True
@@ -1131,14 +1027,16 @@ def _render_bold_tpt_cover_png(
     subheadline_scale: float = 1.1,
     size_px: int = 1200,
     logo_bytes: bytes | None = None,
+    print_mode: str = PRINT_MODE_COLOR,
 ) -> bytes:
     w = h = int(size_px)
     canvas = Image.new("RGBA", (w, h), (222, 245, 255, 255))
     draw = ImageDraw.Draw(canvas)
 
-    top_c = getattr(cover_plan, "bg_top_rgb", None) or (214, 243, 255)
-    bot_c = getattr(cover_plan, "bg_bot_rgb", None) or (255, 246, 224)
-    acc_c = getattr(cover_plan, "accent_rgb", None) or (20, 110, 150)
+    bw = is_bw_mode(print_mode)
+    top_c = (242, 244, 248) if bw else (getattr(cover_plan, "bg_top_rgb", None) or (214, 243, 255))
+    bot_c = (255, 255, 255) if bw else (getattr(cover_plan, "bg_bot_rgb", None) or (255, 246, 224))
+    acc_c = (17, 24, 39) if bw else (getattr(cover_plan, "accent_rgb", None) or (20, 110, 150))
 
     for y in range(h):
         t = y / max(1, h - 1)
@@ -1148,13 +1046,7 @@ def _render_bold_tpt_cover_png(
         draw.line([(0, y), (w, y)], fill=(r, g, b, 255))
 
     pad = 32
-    draw.rounded_rectangle(
-        [pad, pad, w - pad, h - pad],
-        radius=46,
-        fill=(255, 255, 255, 228),
-        outline=(*acc_c, 255),
-        width=10,
-    )
+    draw.rounded_rectangle([pad, pad, w - pad, h - pad], radius=46, fill=(255, 255, 255, 228), outline=(*acc_c, 255), width=10)
 
     h1_size = int(84 * headline_scale)
     h2_size = int(38 * subheadline_scale)
@@ -1178,80 +1070,38 @@ def _render_bold_tpt_cover_png(
 
     h1_x, h1_y = 70, 50
     _draw_outlined_text(
-        draw,
-        (h1_x, h1_y),
-        headline_txt,
-        font=font_h1,
-        fill=(255, 214, 46, 255),
-        stroke_fill=(20, 46, 96, 255),
+        draw, (h1_x, h1_y), headline_txt, font=font_h1,
+        fill=(255, 255, 255) if bw else (255, 214, 46, 255),
+        stroke_fill=(17, 24, 39, 255) if bw else (20, 46, 96, 255),
         stroke_width=7,
     )
     h1_box = draw.textbbox((h1_x, h1_y), headline_txt, font=font_h1)
 
-    h2_x = 74
-    h2_y = int(h1_box[3]) + 16
+    h2_x, h2_y = 74, int(h1_box[3]) + 16
     _draw_outlined_text(
-        draw,
-        (h2_x, h2_y),
-        sub_txt,
-        font=font_h2,
-        fill=(255, 255, 255, 255),
-        stroke_fill=(30, 68, 122, 255),
+        draw, (h2_x, h2_y), sub_txt, font=font_h2,
+        fill=(17, 24, 39, 255) if bw else (255, 255, 255, 255),
+        stroke_fill=(255, 255, 255, 255) if bw else (30, 68, 122, 255),
         stroke_width=5,
     )
     h2_box = draw.textbbox((h2_x, h2_y), sub_txt, font=font_h2)
 
     bar_y0 = max(225, int(h2_box[3]) + 16)
     bar_y1 = bar_y0 + 70
-    draw.rounded_rectangle(
-        [70, bar_y0, 742, bar_y1],
-        radius=18,
-        fill=(255, 86, 86, 255),
-        outline=(255, 255, 255, 255),
-        width=5,
-    )
+    draw.rounded_rectangle([70, bar_y0, 742, bar_y1], radius=18, fill=(31, 41, 55, 255) if bw else (255, 86, 86, 255), outline=(255, 255, 255, 255), width=5)
     nb = draw.textbbox((0, 0), noprep_txt, font=font_noprep)
-    draw.text(
-        (70 + (742 - 70 - (nb[2] - nb[0])) // 2, bar_y0 + (bar_y1 - bar_y0 - (nb[3] - nb[1])) // 2 - 3),
-        noprep_txt,
-        font=font_noprep,
-        fill=(255, 255, 255, 255),
-    )
+    draw.text((70 + (742 - 70 - (nb[2] - nb[0])) // 2, bar_y0 + (bar_y1 - bar_y0 - (nb[3] - nb[1])) // 2 - 3), noprep_txt, font=font_noprep, fill=(255, 255, 255, 255))
 
-    draw.rounded_rectangle(
-        [764, bar_y0, w - 70, bar_y1],
-        radius=18,
-        fill=(22, 163, 74, 255),
-        outline=(255, 255, 255, 255),
-        width=5,
-    )
+    draw.rounded_rectangle([764, bar_y0, w - 70, bar_y1], radius=18, fill=(75, 85, 99, 255) if bw else (22, 163, 74, 255), outline=(255, 255, 255, 255), width=5)
     pb = draw.textbbox((0, 0), pages_txt, font=font_pages)
-    draw.text(
-        (764 + ((w - 70) - 764 - (pb[2] - pb[0])) // 2, bar_y0 + (bar_y1 - bar_y0 - (pb[3] - pb[1])) // 2 - 4),
-        pages_txt,
-        font=font_pages,
-        fill=(255, 255, 255, 255),
-    )
+    draw.text((764 + ((w - 70) - 764 - (pb[2] - pb[0])) // 2, bar_y0 + (bar_y1 - bar_y0 - (pb[3] - pb[1])) // 2 - 4), pages_txt, font=font_pages, fill=(255, 255, 255, 255))
 
-    footer_x0 = 185
-    footer_x1 = w - 185
-    footer_y0 = 1024
-    footer_y1 = 1144
-    footer_w = footer_x1 - footer_x0
-    footer_h = footer_y1 - footer_y0
+    footer_x0, footer_x1, footer_y0, footer_y1 = 185, w - 185, 1024, 1144
+    footer_w, footer_h = footer_x1 - footer_x0, footer_y1 - footer_y0
+    draw.rounded_rectangle([footer_x0, footer_y0, footer_x1, footer_y1], radius=26, fill=(255, 252, 240, 248), outline=(17, 24, 39, 255) if bw else (20, 46, 96, 255), width=5)
 
-    draw.rounded_rectangle(
-        [footer_x0, footer_y0, footer_x1, footer_y1],
-        radius=26,
-        fill=(255, 252, 240, 248),
-        outline=(20, 46, 96, 255),
-        width=5,
-    )
-
-    logo_diam = 88
-    gap_between = 20
+    logo_diam, gap_between = 88, 20
     has_raw_logo = isinstance(logo_bytes, (bytes, bytearray)) and len(logo_bytes) > 100
-
     max_text_w = (footer_w - 60 - (logo_diam + gap_between)) if has_raw_logo else (footer_w - 60)
     while getattr(font_brand, "size", 44) > 26:
         bb = draw.textbbox((0, 0), brand_txt, font=font_brand)
@@ -1260,125 +1110,58 @@ def _render_bold_tpt_cover_png(
         font_brand = _load_bold_font(font_path, int(getattr(font_brand, "size", 44) * 0.92))
 
     bb = draw.textbbox((0, 0), brand_txt, font=font_brand)
-    brand_w = bb[2] - bb[0]
-    brand_h = bb[3] - bb[1]
-
+    brand_w, brand_h = bb[2] - bb[0], bb[3] - bb[1]
+    group_w = brand_w + gap_between + logo_diam if has_raw_logo else brand_w
+    brand_x = footer_x0 + (footer_w - group_w) // 2
+    brand_y = footer_y0 + (footer_h - brand_h) // 2 - 3
+    _draw_outlined_text(draw, (brand_x, brand_y), brand_txt, font=font_brand, fill=(17, 24, 39, 255), stroke_fill=(255, 255, 255, 255), stroke_width=4)
     if has_raw_logo:
-        group_w = brand_w + gap_between + logo_diam
-        group_start_x = footer_x0 + (footer_w - group_w) // 2
-        brand_x = group_start_x
-        brand_y = footer_y0 + (footer_h - brand_h) // 2 - 3
-        _draw_outlined_text(
-            draw,
-            (brand_x, brand_y),
-            brand_txt,
-            font=font_brand,
-            fill=(20, 46, 96, 255),
-            stroke_fill=(255, 255, 255, 255),
-            stroke_width=4,
-        )
-        logo_cx = group_start_x + brand_w + gap_between + (logo_diam // 2)
-        logo_cy = footer_y0 + footer_h // 2
-        _paste_circular_logo(canvas, logo_bytes, cx=logo_cx, cy=logo_cy, diameter=logo_diam)
-    else:
-        brand_x = footer_x0 + (footer_w - brand_w) // 2
-        brand_y = footer_y0 + (footer_h - brand_h) // 2 - 3
-        _draw_outlined_text(
-            draw,
-            (brand_x, brand_y),
-            brand_txt,
-            font=font_brand,
-            fill=(20, 46, 96, 255),
-            stroke_fill=(255, 255, 255, 255),
-            stroke_width=4,
-        )
+        _paste_circular_logo(canvas, logo_bytes, cx=brand_x + brand_w + gap_between + (logo_diam // 2), cy=footer_y0 + footer_h // 2, diameter=logo_diam)
 
     letter_ratio = 8.5 / 11.0
     back_h = max(560, min(610, (footer_y0 - 22) - (bar_y1 + 40)))
     back_w = int(back_h * letter_ratio)
-    back_y0 = bar_y1 + 36
-    back_y1 = back_y0 + back_h
+    back_y0, back_y1 = bar_y1 + 36, bar_y1 + 36 + back_h
 
     back_slots = [
         (74, back_y0, 74 + back_w, back_y1, "PAGE 1", 5),
         (w - 74 - back_w, back_y0, w - 74, back_y1, "PAGE 2", 5),
     ]
-
-    for idx, (x0, y0, x1, y1, fallback_lbl, bw) in enumerate(back_slots):
-        draw.rounded_rectangle(
-            [x0 - 5, y0 + 5, x1 + 5, y1 + 5],
-            radius=18,
-            fill=(15, 23, 42, 45),
-        )
-        draw.rounded_rectangle(
-            [x0, y0, x1, y1],
-            radius=16,
-            fill=(255, 255, 255, 255),
-            outline=(51, 85, 135, 255),
-            width=bw,
-        )
+    for idx, (x0, y0, x1, y1, fallback_lbl, b_w) in enumerate(back_slots):
+        draw.rounded_rectangle([x0 - 5, y0 + 5, x1 + 5, y1 + 5], radius=18, fill=(15, 23, 42, 45))
+        draw.rounded_rectangle([x0, y0, x1, y1], radius=16, fill=(255, 255, 255, 255), outline=(17, 24, 39, 255) if bw else (51, 85, 135, 255), width=b_w)
         placed = False
         if idx < len(preview_pngs):
             try:
                 p_im = Image.open(io.BytesIO(preview_pngs[idx][1])).convert("RGBA")
-                target_box = p_im.resize((x1 - x0 - 12, y1 - y0 - 12), Image.Resampling.LANCZOS)
-                canvas.alpha_composite(target_box, (x0 + 6, y0 + 6))
+                canvas.alpha_composite(p_im.resize((x1 - x0 - 12, y1 - y0 - 12), Image.Resampling.LANCZOS), (x0 + 6, y0 + 6))
                 placed = True
             except Exception:
                 placed = False
-
         if not placed:
             f_s = _load_bold_font(font_path, 34)
             sb = draw.textbbox((0, 0), fallback_lbl, font=f_s)
-            draw.text(
-                (x0 + ((x1 - x0) - (sb[2] - sb[0])) // 2, y0 + ((y1 - y0) - (sb[3] - sb[1])) // 2),
-                fallback_lbl,
-                font=f_s,
-                fill=(51, 85, 135, 255),
-            )
+            draw.text((x0 + ((x1 - x0) - (sb[2] - sb[0])) // 2, y0 + ((y1 - y0) - (sb[3] - sb[1])) // 2), fallback_lbl, font=f_s, fill=(51, 85, 135, 255))
 
     hero_h = back_h + 24
     hero_w = int(hero_h * letter_ratio)
-    hero_x0 = (w - hero_w) // 2
-    hero_x1 = hero_x0 + hero_w
-    hero_y0 = back_y0 - 22
-    hero_y1 = hero_y0 + hero_h
-
-    draw.rounded_rectangle(
-        [hero_x0 - 8, hero_y0 + 10, hero_x1 + 8, hero_y1 + 12],
-        radius=22,
-        fill=(15, 23, 42, 85),
-    )
-    draw.rounded_rectangle(
-        [hero_x0 - 6, hero_y0 - 6, hero_x1 + 6, hero_y1 + 6],
-        radius=20,
-        fill=(255, 214, 46, 255),
-        outline=(20, 46, 96, 255),
-        width=7,
-    )
-
-    hero_placed = False
+    hero_x0, hero_x1 = (w - hero_w) // 2, (w + hero_w) // 2
+    hero_y0, hero_y1 = back_y0 - 22, back_y0 - 22 + hero_h
+    draw.rounded_rectangle([hero_x0 - 8, hero_y0 + 10, hero_x1 + 8, hero_y1 + 12], radius=22, fill=(15, 23, 42, 85))
+    draw.rounded_rectangle([hero_x0 - 6, hero_y0 - 6, hero_x1 + 6, hero_y1 + 6], radius=20, fill=(243, 244, 246, 255) if bw else (255, 214, 46, 255), outline=(17, 24, 39, 255) if bw else (20, 46, 96, 255), width=7)
     if len(preview_pngs) >= 3:
         try:
             h_im = Image.open(io.BytesIO(preview_pngs[2][1])).convert("RGBA")
-            h_box = h_im.resize((hero_w - 14, hero_h - 14), Image.Resampling.LANCZOS)
-            canvas.alpha_composite(h_box, (hero_x0 + 7, hero_y0 + 7))
-            hero_placed = True
+            canvas.alpha_composite(h_im.resize((hero_w - 14, hero_h - 14), Image.Resampling.LANCZOS), (hero_x0 + 7, hero_y0 + 7))
         except Exception:
-            hero_placed = False
-
-    if not hero_placed:
-        f_h = _load_bold_font(font_path, 42)
-        hb = draw.textbbox((0, 0), "PAGE 3", font=f_h)
-        draw.text(
-            (hero_x0 + (hero_w - (hb[2] - hb[0])) // 2, hero_y0 + (hero_h - (hb[3] - hb[1])) // 2),
-            "PAGE 3",
-            font=f_h,
-            fill=(20, 46, 96, 255),
-        )
+            pass
 
     out_buf = io.BytesIO()
-    canvas.convert("RGB").save(out_buf, format="PNG")
+    rgb_img = canvas.convert("RGB")
+    if bw:
+        raw_bw = image_bytes_to_bw_line_art(rgb_img_to_bytes := (lambda img: (b := io.BytesIO(), img.save(b, format="PNG"), b.getvalue())[2])(rgb_img), threshold=215)
+        return raw_bw
+    rgb_img.save(out_buf, format="PNG")
     return out_buf.getvalue()
 
 
@@ -1391,12 +1174,13 @@ def _generate_real_ai_cover_image(
     mascot_img_bytes: bytes | None = None,
     font_path: Path | None = None,
     logo_bytes: bytes | None = None,
+    print_mode: str = PRINT_MODE_COLOR,
 ) -> tuple[bytes | None, str]:
     local_plan = copy.deepcopy(cover_plan)
     if custom_prompt and custom_prompt.strip():
         local_plan.subheadline = custom_prompt.strip()[:48]
     active_model = normalize_gemini_model(model_name or get_primary_model())
-    local_plan.source = f"Gemini Free Mode ({active_model} • 3-Sheet + Happy Paws Learning)"
+    local_plan.source = f"Gemini Free Mode ({active_model} • {print_mode})"
 
     preview_list: list[tuple[int, bytes]] = []
     cur_art = st.session_state.get("std_artifacts")
@@ -1416,8 +1200,9 @@ def _generate_real_ai_cover_image(
         subheadline_scale=float(st.session_state.get("cover_subheadline_scale", 1.1)),
         size_px=1200,
         logo_bytes=effective_logo,
+        print_mode=print_mode,
     )
-    return rendered_png, f"สร้างภาพปก 1:1 สำเร็จ (Happy Paws Learning + โลโก้มุมล่างขวา • {pages_cnt} PAGES)"
+    return rendered_png, f"สร้างภาพปก 1:1 สำเร็จ ({print_mode} • {pages_cnt} PAGES)"
 
 
 def _ensure_valid_image_bytes(
@@ -1426,12 +1211,14 @@ def _ensure_valid_image_bytes(
     fallback_sub: str = "US Curriculum • Medium",
     font_path: Path | None = None,
     logo_bytes: bytes | None = None,
+    print_mode: str = PRINT_MODE_COLOR,
 ) -> bytes:
     if isinstance(raw_bytes, (bytes, bytearray)) and len(raw_bytes) > 100:
         try:
             with Image.open(io.BytesIO(raw_bytes)) as im:
                 im.verify()
-            return bytes(raw_bytes)
+            data = bytes(raw_bytes)
+            return image_bytes_to_bw_line_art(data, threshold=215) if is_bw_mode(print_mode) else data
         except Exception:
             pass
     return _render_bold_tpt_cover_png(
@@ -1439,50 +1226,33 @@ def _ensure_valid_image_bytes(
         preview_pngs=[],
         font_path=font_path,
         logo_bytes=logo_bytes,
+        print_mode=print_mode,
     )
 
 
 def _download_tpt_font_ttf(label: str, css_family: str) -> Path | None:
     try:
-        import requests
-
         safe_stem = re.sub(r"[^A-Za-z0-9_-]+", "_", label).strip("_") or "tpt_font"
         dest = FONT_CACHE_DIR / f"{safe_stem}.ttf"
         if dest.exists() and dest.stat().st_size > 8000:
             return dest
-
         css_url = f"https://fonts.googleapis.com/css2?family={css_family}&display=swap"
-        resp = requests.get(
-            css_url,
-            headers={
-                "User-Agent": "Mozilla/5.0 (Windows NT 6.1; WOW64; rv:40.0) Gecko/20100101 Firefox/40.0"
-            },
-            timeout=8,
-        )
+        resp = requests.get(css_url, headers={"User-Agent": "Mozilla/5.0"}, timeout=8)
         if resp.status_code != 200:
             return None
-        css_text = resp.text
-
         ttf_url = None
-        for line in css_text.splitlines():
+        for line in resp.text.splitlines():
             if "src:" in line and "https://fonts.gstatic.com/" in line:
                 start = line.find("https://fonts.gstatic.com/")
                 end = line.find(")", start)
                 if start != -1 and end != -1:
-                    cand = line[start:end].strip("'\"")
-                    if cand:
-                        ttf_url = cand
-                        break
-
+                    ttf_url = line[start:end].strip("'\"")
+                    break
         if not ttf_url:
             return None
-
         f_resp = requests.get(ttf_url, headers={"User-Agent": "Mozilla/5.0"}, timeout=10)
-        if f_resp.status_code != 200:
-            return None
-        content = f_resp.content
-        if len(content) > 8000:
-            dest.write_bytes(content)
+        if f_resp.status_code == 200 and len(f_resp.content) > 8000:
+            dest.write_bytes(f_resp.content)
             return dest
     except Exception:
         return None
@@ -1493,17 +1263,10 @@ def _download_tpt_font_ttf(label: str, css_family: str) -> Path | None:
 def _prepare_tpt_15_fonts_cached() -> dict[str, str]:
     ready: dict[str, str] = {}
     local_fonts = discover_available_fonts()
-    local_norm = {
-        re.sub(r"[^a-z0-9]+", "", k.lower()): v
-        for k, v in local_fonts.items()
-    }
+    local_norm = {re.sub(r"[^a-z0-9]+", "", k.lower()): v for k, v in local_fonts.items()}
     for label, css_fam in TPT_15_FONTS:
         fam_key = re.sub(r"[^a-z0-9]+", "", css_fam.split(":")[0].lower())
-        matched = None
-        for nk, npath in local_norm.items():
-            if fam_key and fam_key in nk and Path(npath).exists():
-                matched = npath
-                break
+        matched = next((npath for nk, npath in local_norm.items() if fam_key and fam_key in nk and Path(npath).exists()), None)
         if matched:
             ready[label] = matched
             continue
@@ -1513,11 +1276,7 @@ def _prepare_tpt_15_fonts_cached() -> dict[str, str]:
     return ready
 
 
-def _resolve_font_override(
-    font_choice: str,
-    custom_font_path: Path | None,
-    tpt_ready_map: dict[str, str],
-) -> Path | None:
+def _resolve_font_override(font_choice: str, custom_font_path: Path | None, tpt_ready_map: dict[str, str]) -> Path | None:
     if custom_font_path and Path(custom_font_path).exists():
         return Path(custom_font_path)
     if font_choice in tpt_ready_map and Path(tpt_ready_map[font_choice]).exists():
@@ -1548,6 +1307,7 @@ def _render_pdf_to_png_bytes_list(
     pdf_bytes: bytes,
     zoom: float = 1.2,
     page_indices: list[int] | None = None,
+    print_mode: str = PRINT_MODE_COLOR,
 ) -> list[tuple[int, bytes]]:
     if not fitz or not pdf_bytes:
         return []
@@ -1562,7 +1322,7 @@ def _render_pdf_to_png_bytes_list(
     for idx in indices:
         if 0 <= idx < total:
             pix = doc[idx].get_pixmap(matrix=mat, alpha=False)
-            out.append((idx + 1, _ensure_valid_image_bytes(pix.tobytes("png"), fallback_title=f"Page {idx + 1}")))
+            out.append((idx + 1, _ensure_valid_image_bytes(pix.tobytes("png"), fallback_title=f"Page {idx + 1}", print_mode=print_mode)))
     doc.close()
     return out
 
@@ -1588,8 +1348,7 @@ def _get_github_manager(folder: str = "assets/animals") -> GitHubImageManager | 
 
 
 def _gh_folder_path(mgr: GitHubImageManager, folder: str | None = None) -> str:
-    target = getattr(mgr, "base_folder", "") if folder is None else folder
-    return str(target or "").strip("/")
+    return str((getattr(mgr, "base_folder", "") if folder is None else folder) or "").strip("/")
 
 
 def _gh_join_path(folder: str, filename: str) -> str:
@@ -1632,15 +1391,7 @@ def _item_sig(page_kind: str, item: dict) -> str:
     return f"{page_kind}:raw={json.dumps(compact, ensure_ascii=False, sort_keys=True)}"
 
 
-def _mutate_item_non_duplicate(
-    page,
-    item: dict,
-    cfg,
-    rng: random.Random,
-    forbidden_in_page: set[str],
-    forbidden_global: set[str],
-    attempt_salt: int = 1,
-) -> tuple[dict, bool]:
+def _mutate_item_non_duplicate(page, item, cfg, rng, forbidden_in_page, forbidden_global, attempt_salt=1):
     grade_tag = GRADE_LEVELS.get(cfg.grade_level, GRADE_LEVELS["Kindergarten (Ages 5-6)"])["grade_tag"]
     max_num = 5 if grade_tag == "Pre-K" else (10 if grade_tag == "Kindergarten" else 25)
     kind = str(getattr(page, "format_kind", "add_row"))
@@ -1658,20 +1409,15 @@ def _mutate_item_non_duplicate(
                 if op == "-":
                     hi = rng.randint(3, max(5, max_num))
                     lo = rng.randint(1, max(1, hi - 1))
-                    cand["left_n"] = hi
-                    cand["right_n"] = lo
-                    cand["answer"] = str(hi - lo)
+                    cand["left_n"], cand["right_n"], cand["answer"] = hi, lo, str(hi - lo)
                 elif op == "+":
                     a = rng.randint(1, max(1, max_num - 1))
                     b = rng.randint(1, max(1, max_num - a))
-                    cand["left_n"] = a
-                    cand["right_n"] = b
-                    cand["answer"] = str(a + b)
+                    cand["left_n"], cand["right_n"], cand["answer"] = a, b, str(a + b)
                 else:
                     a = rng.randint(1, max_num)
                     b = rng.randint(1, max_num)
-                    cand["left_n"] = a
-                    cand["right_n"] = b
+                    cand["left_n"], cand["right_n"] = a, b
                     if kind == "compare_sym":
                         cand["answer"] = ">" if a > b else ("<" if a < b else "=")
                     elif kind in ("pick_max", "prek_more_less"):
@@ -1679,150 +1425,16 @@ def _mutate_item_non_duplicate(
                         cand["answer"] = str(max(a, b) if ask_max else min(a, b))
                     elif kind == "pick_min":
                         cand["answer"] = str(min(a, b))
-            elif "tokens" in cand and isinstance(cand["tokens"], list):
-                toks = list(cand["tokens"])
-                if len(toks) == 2 and toks[0][0] == "txt" and toks[1][0] == "box":
-                    m_op = re.match(r"^\s*(\d+)\s*([+-])\s*(\d+)\s*=\s*$", str(toks[0][1]))
-                    m_after = re.match(r"^\s*(\d+)\s*,\s*$", str(toks[0][1]))
-                    m_eo = re.match(r"^\s*(\d+)\s*->\s*$", str(toks[0][1]))
-                    if m_op:
-                        op_ch = m_op.group(2)
-                        if op_ch == "+":
-                            a = rng.randint(1, max(1, max_num - 1))
-                            b = rng.randint(1, max(1, max_num - a))
-                            toks[0] = ("txt", f"{a} + {b} =")
-                            cand["answer"] = str(a + b)
-                        else:
-                            hi = rng.randint(3, max(5, max_num))
-                            lo = rng.randint(1, max(1, hi - 1))
-                            toks[0] = ("txt", f"{hi} - {lo} =")
-                            cand["answer"] = str(hi - lo)
-                    elif m_after:
-                        n_after = rng.randint(1, max(2, max_num - 1))
-                        toks[0] = ("txt", f"{n_after},")
-                        cand["answer"] = str(n_after + 1)
-                    elif m_eo:
-                        n_eo = rng.randint(1, max_num)
-                        toks[0] = ("txt", f"{n_eo} ->")
-                        cand["answer"] = "EVEN" if n_eo % 2 == 0 else "ODD"
-                    else:
-                        v1 = rng.randint(1, max(4, max_num))
-                        toks[0] = ("txt", f"{v1} =")
-                        cand["answer"] = str(v1)
-                elif len(toks) == 2 and toks[0][0] == "box" and toks[1][0] == "txt":
-                    m_bef = re.match(r"^\s*,\s*(\d+)\s*$", str(toks[1][1]))
-                    if m_bef:
-                        n_bef = rng.randint(2, max(3, max_num))
-                        toks[1] = ("txt", f", {n_bef}")
-                        cand["answer"] = str(n_bef - 1)
-                    else:
-                        v2 = rng.randint(2, max(4, max_num))
-                        toks[1] = ("txt", f" = {v2}")
-                        cand["answer"] = str(v2)
-                elif len(toks) == 3 and toks[1][0] == "box":
-                    m_add_p = re.match(r"^\s*(\d+)\s*\+\s*$", str(toks[0][1]))
-                    m_eq_p = re.match(r"^\s*=\s*(\d+)\s*$", str(toks[2][1]))
-                    m_sub_p = re.match(r"^\s*(\d+)\s*-\s*$", str(toks[0][1]))
-                    if m_add_p and m_eq_p:
-                        pa = rng.randint(1, max(1, max_num - 2))
-                        pb = rng.randint(1, max(1, max_num - pa))
-                        toks[0] = ("txt", f"{pa} +")
-                        toks[2] = ("txt", f"= {pa + pb}")
-                        cand["answer"] = str(pb)
-                    elif m_sub_p and m_eq_p:
-                        hi = rng.randint(3, max(5, max_num))
-                        sub_v = rng.randint(1, max(1, hi - 1))
-                        toks[0] = ("txt", f"{hi} -")
-                        toks[2] = ("txt", f"= {hi - sub_v}")
-                        cand["answer"] = str(sub_v)
-                    else:
-                        pa = rng.randint(1, max(2, max_num))
-                        pb = rng.randint(1, max(2, max_num))
-                        toks[0] = ("txt", f"{pa} +")
-                        toks[2] = ("txt", f"= {pa + pb}")
-                        cand["answer"] = str(pb)
-                cand["tokens"] = toks
-            elif kind in ("pattern_abc", "prek_ab_copy") and "seq" in cand and "choices" in cand:
-                seq = list(cand["seq"])
-                if len(seq) >= 2:
-                    seq.reverse()
-                    cand["seq"] = seq
-                    correct = seq[0]
-                    choices = list(cand["choices"])
-                    if correct not in choices and choices:
-                        choices[0] = correct
-                    rng.shuffle(choices)
-                    c_idx = choices.index(correct)
-                    cand["choices"] = choices
-                    cand["correct_idx"] = c_idx
-                    labels = ["A", "B"] if kind == "prek_ab_copy" else ["A", "B", "C"]
-                    cand["answer"] = f"{labels[c_idx]} ({str(correct[0])[:8]})"
-
             best_cand = cand
             sig = _item_sig(kind, cand)
             g_sig = f"{kind}|{sig}"
-            in_page_dup = sig in forbidden_in_page
-            in_glob_dup = (not allow_global_dup) and (g_sig in forbidden_global)
-            if not in_page_dup and not in_glob_dup:
+            if sig not in forbidden_in_page and (allow_global_dup or g_sig not in forbidden_global):
                 return cand, True
-
     return best_cand, True
 
 
-def _enforce_strict_dedup(
-    pages: list,
-    cfg,
-    categories_map: dict[str, list[Path]],
-    seed_val: int,
-) -> tuple[list, int]:
-    rng = random.Random(int(seed_val) + 9091)
-    changed_count = 0
-
-    for round_i in range(6):
-        seen_global: set[str] = set()
-        round_changes = 0
-
-        for p in pages:
-            seen_in_page: set[str] = set()
-            for i, it in enumerate(getattr(p, "items", [])):
-                sig = _item_sig(p.format_kind, it)
-                g_sig = f"{p.format_kind}|{sig}"
-                if sig in seen_in_page or g_sig in seen_global:
-                    fixed_it, _ = _mutate_item_non_duplicate(
-                        p,
-                        it,
-                        cfg,
-                        rng,
-                        forbidden_in_page=seen_in_page,
-                        forbidden_global=seen_global,
-                        attempt_salt=round_i + 1,
-                    )
-                    p.items[i] = fixed_it
-                    round_changes += 1
-                    changed_count += 1
-                    sig = _item_sig(p.format_kind, fixed_it)
-                    g_sig = f"{p.format_kind}|{sig}"
-                seen_in_page.add(sig)
-                seen_global.add(g_sig)
-
-            if getattr(p, "format_kind", "") == "match_num" and getattr(p, "items", []):
-                if not isinstance(p.extra, dict):
-                    p.extra = {}
-                p.extra["right_nums"] = [it.get("count", idx + 1) for idx, it in enumerate(p.items)]
-                rng.shuffle(p.extra["right_nums"])
-
-        w_now, c_now = _count_duplicate_issues(pages)
-        if w_now == 0 and c_now == 0:
-            break
-        if round_changes == 0 and round_i >= 2:
-            break
-
-    return pages, changed_count
-
-
 def _count_duplicate_issues(pages: list) -> tuple[int, int]:
-    within_page_dups = 0
-    cross_page_dups = 0
+    within_page_dups = cross_page_dups = 0
     seen_all: set[str] = set()
     for p in pages:
         seen_in_page: set[str] = set()
@@ -1832,7 +1444,6 @@ def _count_duplicate_issues(pages: list) -> tuple[int, int]:
                 within_page_dups += 1
             else:
                 seen_in_page.add(sig)
-
             g_sig = f"{p.format_kind}|{sig}"
             if g_sig in seen_all:
                 cross_page_dups += 1
@@ -1841,19 +1452,44 @@ def _count_duplicate_issues(pages: list) -> tuple[int, int]:
     return within_page_dups, cross_page_dups
 
 
+def _enforce_strict_dedup(pages: list, cfg, categories_map: dict[str, list[Path]], seed_val: int) -> tuple[list, int]:
+    rng = random.Random(int(seed_val) + 9091)
+    changed_count = 0
+    for round_i in range(6):
+        seen_global: set[str] = set()
+        round_changes = 0
+        for p in pages:
+            seen_in_page: set[str] = set()
+            for i, it in enumerate(getattr(p, "items", [])):
+                sig = _item_sig(p.format_kind, it)
+                g_sig = f"{p.format_kind}|{sig}"
+                if sig in seen_in_page or g_sig in seen_global:
+                    fixed_it, _ = _mutate_item_non_duplicate(p, it, cfg, rng, seen_in_page, seen_global, round_i + 1)
+                    p.items[i] = fixed_it
+                    round_changes += 1
+                    changed_count += 1
+                    sig = _item_sig(p.format_kind, fixed_it)
+                    g_sig = f"{p.format_kind}|{sig}"
+                seen_in_page.add(sig)
+                seen_global.add(g_sig)
+            if getattr(p, "format_kind", "") == "match_num" and getattr(p, "items", []):
+                p.extra = p.extra if isinstance(p.extra, dict) else {}
+                p.extra["right_nums"] = [it.get("count", idx + 1) for idx, it in enumerate(p.items)]
+                rng.shuffle(p.extra["right_nums"])
+        w_now, c_now = _count_duplicate_issues(pages)
+        if (w_now == 0 and c_now == 0) or (round_changes == 0 and round_i >= 2):
+            break
+    return pages, changed_count
+
+
 def _audit_packet_full(pages: list) -> dict:
     seen_all: set[str] = set()
-    total_items = 0
-    unique_items = 0
-    within_page_dups = 0
-    cross_page_dups = 0
+    total_items = unique_items = within_page_dups = cross_page_dups = 0
     per_page_rows: list[dict] = []
-
     for p in pages:
         seen_in_page: set[str] = set()
         p_items = getattr(p, "items", []) or []
-        p_w_dup = 0
-        p_c_dup = 0
+        p_w_dup = p_c_dup = 0
         for it in p_items:
             total_items += 1
             sig = _item_sig(p.format_kind, it)
@@ -1862,7 +1498,6 @@ def _audit_packet_full(pages: list) -> dict:
                 p_w_dup += 1
             else:
                 seen_in_page.add(sig)
-
             g_sig = f"{p.format_kind}|{sig}"
             if g_sig in seen_all:
                 cross_page_dups += 1
@@ -1870,7 +1505,6 @@ def _audit_packet_full(pages: list) -> dict:
             else:
                 seen_all.add(g_sig)
                 unique_items += 1
-
         per_page_rows.append({
             "หน้า": getattr(p, "page_num", 0),
             "หัวข้อ": getattr(p, "title", ""),
@@ -1879,7 +1513,6 @@ def _audit_packet_full(pages: list) -> dict:
             "ซ้ำในหน้า": p_w_dup,
             "ซ้ำข้ามหน้า": p_c_dup,
         })
-
     return {
         "total_pages": len(pages),
         "total_items": total_items,
@@ -1904,34 +1537,16 @@ def _build_standard_artifacts(
     headline_scale: float = 1.15,
     subheadline_scale: float = 1.1,
     logo_bytes: bytes | None = None,
+    print_mode: str = PRINT_MODE_COLOR,
 ) -> dict:
-    full_pdf = render_pdf_from_pages(
-        pages_data,
-        cfg,
-        custom_font_path=effective_font_path,
-        include_answer_key=include_answer_key,
-    )
-    ws_only_pdf = render_pdf_from_pages(
-        pages_data,
-        cfg,
-        custom_font_path=effective_font_path,
-        include_answer_key=False,
-    )
+    full_pdf = render_pdf_from_pages(pages_data, cfg, custom_font_path=effective_font_path, include_answer_key=include_answer_key)
+    ws_only_pdf = render_pdf_from_pages(pages_data, cfg, custom_font_path=effective_font_path, include_answer_key=False)
     preview_page_nums = select_4_preview_pages(pages_data)
-    preview_pdf = render_pdf_from_pages(
-        pages_data,
-        cfg,
-        custom_font_path=effective_font_path,
-        page_subset=preview_page_nums,
-        include_answer_key=False,
-    )
-    cover_first_3 = _render_pdf_to_png_bytes_list(ws_only_pdf, zoom=1.2, page_indices=[0, 1, 2])
+    preview_pdf = render_pdf_from_pages(pages_data, cfg, custom_font_path=effective_font_path, page_subset=preview_page_nums, include_answer_key=False)
+
+    cover_first_3 = _render_pdf_to_png_bytes_list(ws_only_pdf, zoom=1.2, page_indices=[0, 1, 2], print_mode=print_mode)
     if ai_cover_bytes:
-        cover_png = _ensure_valid_image_bytes(
-            ai_cover_bytes,
-            font_path=effective_font_path,
-            logo_bytes=logo_bytes,
-        )
+        cover_png = _ensure_valid_image_bytes(ai_cover_bytes, font_path=effective_font_path, logo_bytes=logo_bytes, print_mode=print_mode)
     else:
         raw_cover = _render_bold_tpt_cover_png(
             cover_plan=cover_plan,
@@ -1942,6 +1557,7 @@ def _build_standard_artifacts(
             subheadline_scale=subheadline_scale,
             size_px=1200,
             logo_bytes=logo_bytes,
+            print_mode=print_mode,
         )
         cover_png = _ensure_valid_image_bytes(
             raw_cover,
@@ -1949,6 +1565,7 @@ def _build_standard_artifacts(
             fallback_sub=getattr(cover_plan, "subheadline", "US Curriculum • Medium"),
             font_path=effective_font_path,
             logo_bytes=logo_bytes,
+            print_mode=print_mode,
         )
 
     preview_pngs: list[tuple[int, bytes]] = []
@@ -1958,10 +1575,11 @@ def _build_standard_artifacts(
             for p_num in preview_page_nums:
                 if 1 <= p_num <= len(doc_full):
                     pix = doc_full[p_num - 1].get_pixmap(matrix=fitz.Matrix(1.3, 1.3), alpha=False)
-                    preview_pngs.append((p_num, _ensure_valid_image_bytes(pix.tobytes("png"), fallback_title=f"Page {p_num}")))
+                    preview_pngs.append((p_num, _ensure_valid_image_bytes(pix.tobytes("png"), fallback_title=f"Page {p_num}", print_mode=print_mode)))
             doc_full.close()
         except Exception:
             preview_pngs = []
+    preview_pngs = apply_print_mode_to_preview_pngs(preview_pngs, print_mode)
 
     tpt_meta_now = st.session_state.get("tpt_listing_meta") or _analyze_tpt_listing_metadata(cfg, pages_data, listing_plan)
     listing_dict = {
@@ -1985,138 +1603,91 @@ def _build_standard_artifacts(
 persisted_init = _load_persisted_state()
 secret_gemini_key = _get_secret("GEMINI_API_KEY", "").strip()
 saved_gemini_key = str(persisted_init.get("gemini_api_key") or "").strip()
-saved_gemini_model = normalize_gemini_model(
-    str(persisted_init.get("gemini_model") or get_primary_model() or LATEST_GEMINI_MODEL).strip()
-)
+saved_gemini_model = normalize_gemini_model(str(persisted_init.get("gemini_model") or get_primary_model() or LATEST_GEMINI_MODEL).strip())
 saved_gemini_ok = bool(persisted_init.get("gemini_connected") and (saved_gemini_key or secret_gemini_key))
 
-if "std_seed_val" not in st.session_state:
-    st.session_state["std_seed_val"] = _generate_fresh_seed()
-if "auto_run_counter" not in st.session_state:
-    st.session_state["auto_run_counter"] = 1
-if "topic_variant_offsets" not in st.session_state:
-    st.session_state["topic_variant_offsets"] = {}
-if "active_font_choice" not in st.session_state:
-    saved_font = str(persisted_init.get("active_font_choice") or TPT_15_FONTS[0][0])
-    st.session_state["active_font_choice"] = saved_font
-if "active_frame_choice" not in st.session_state:
-    saved_frame = str(persisted_init.get("active_frame_choice") or list(FRAME_OPTIONS.keys())[0])
-    st.session_state["active_frame_choice"] = saved_frame if saved_frame in FRAME_OPTIONS else list(FRAME_OPTIONS.keys())[0]
+for k, v in [
+    ("std_seed_val", _generate_fresh_seed()),
+    ("auto_run_counter", 1),
+    ("topic_variant_offsets", {}),
+    ("active_font_choice", str(persisted_init.get("active_font_choice") or TPT_15_FONTS[0][0])),
+    ("active_frame_choice", str(persisted_init.get("active_frame_choice") or list(FRAME_OPTIONS.keys())[0])),
+    ("active_print_mode", str(persisted_init.get("active_print_mode") or PRINT_MODE_COLOR)),
+    ("ai_cover_png_bytes", None),
+    ("ai_cover_msg", ""),
+    ("cover_headline_scale", 1.15),
+    ("cover_subheadline_scale", 1.1),
+    ("dedup_status_msg", ""),
+    ("idea_mix_msg", ""),
+    ("gemini_pack_msg", ""),
+    ("cat_manage_msg", ""),
+    ("logo_manage_msg", ""),
+    ("gh_manage_msg", ""),
+]:
+    if k not in st.session_state:
+        st.session_state[k] = v
+
+if st.session_state["active_frame_choice"] not in FRAME_OPTIONS:
+    st.session_state["active_frame_choice"] = list(FRAME_OPTIONS.keys())[0]
+if st.session_state["active_print_mode"] not in PRINT_MODES:
+    st.session_state["active_print_mode"] = PRINT_MODE_COLOR
+
 if "gemini_conn_state" not in st.session_state:
     initial_key = saved_gemini_key or secret_gemini_key
     st.session_state["gemini_conn_state"] = {
         "connected": saved_gemini_ok,
         "api_key": initial_key,
         "model": saved_gemini_model,
-        "message": (
-            f"เชื่อมต่อ {saved_gemini_model} สำเร็จแล้ว (จำค่าไว้ข้ามเซสชัน)"
-            if saved_gemini_ok
-            else "ยังไม่เชื่อมต่อ Gemini API"
-        ),
+        "message": f"เชื่อมต่อ {saved_gemini_model} สำเร็จแล้ว" if saved_gemini_ok else "ยังไม่เชื่อมต่อ Gemini API",
     }
-if "ai_cover_png_bytes" not in st.session_state:
-    st.session_state["ai_cover_png_bytes"] = None
-if "ai_cover_msg" not in st.session_state:
-    st.session_state["ai_cover_msg"] = ""
-if "cover_headline_scale" not in st.session_state:
-    st.session_state["cover_headline_scale"] = 1.15
-if "cover_subheadline_scale" not in st.session_state:
-    st.session_state["cover_subheadline_scale"] = 1.1
-if "dedup_status_msg" not in st.session_state:
-    st.session_state["dedup_status_msg"] = ""
-if "idea_mix_msg" not in st.session_state:
-    st.session_state["idea_mix_msg"] = ""
-if "gemini_pack_msg" not in st.session_state:
-    st.session_state["gemini_pack_msg"] = ""
-if "cat_manage_msg" not in st.session_state:
-    st.session_state["cat_manage_msg"] = ""
-if "logo_manage_msg" not in st.session_state:
-    st.session_state["logo_manage_msg"] = ""
-if "gh_manage_msg" not in st.session_state:
-    st.session_state["gh_manage_msg"] = ""
 
 from studio_patches import apply_studio_patches
 apply_studio_patches()
 
 active_logo_bytes = _load_persistent_logo_bytes()
+active_print_mode = st.session_state["active_print_mode"]
 
 st.markdown("## 🐾 Happy Paws Learning — Worksheet Studio")
-st.caption(
-    '8.5" x 11" US Letter • เปิดหน้าหรือเปลี่ยนเรื่อง/ตั้งค่าเมื่อไร โจทย์และภาพสุ่มเปลี่ยนใหม่เสมอไม่ซ้ำของเก่า • '
-    "หน้าปกแสดงใบงานใหญ่ 3 ภาพเรียงไม่ทับกัน + Happy Paws Learning ซ้ายและโลโก้มุมล่างขวา"
-)
+st.caption('8.5" x 11" US Letter • รองรับโหมดสีและ B&W Print-Friendly • ซิงก์โลโก้/หมวดหมู่ขึ้น GitHub ได้ถาวร')
 
 initial_key_input = st.session_state["gemini_conn_state"]["api_key"] or secret_gemini_key
 
 with st.sidebar:
-    st.header("1. เชื่อมต่อ Gemini API (จำถาวรข้ามการเข้าออกเว็บ)")
-    user_gemini_key = st.text_input(
-        "GEMINI_API_KEY",
-        value=initial_key_input,
-        type="password",
-        key="gemini_key_input",
-    )
+    st.header("1. เชื่อมต่อ Gemini API")
+    user_gemini_key = st.text_input("GEMINI_API_KEY", value=initial_key_input, type="password", key="gemini_key_input")
     active_gemini_key = (user_gemini_key or secret_gemini_key).strip()
     conn_state = st.session_state["gemini_conn_state"]
 
     if active_gemini_key and (not conn_state["connected"] or conn_state["api_key"] != active_gemini_key):
         ok, mdl, msg = test_and_cache_gemini_connection(active_gemini_key)
         mdl = normalize_gemini_model(mdl)
-        st.session_state["gemini_conn_state"] = {
-            "connected": ok,
-            "api_key": active_gemini_key,
-            "model": mdl,
-            "message": msg,
-        }
+        st.session_state["gemini_conn_state"] = {"connected": ok, "api_key": active_gemini_key, "model": mdl, "message": msg}
         conn_state = st.session_state["gemini_conn_state"]
         if ok:
-            _save_persisted_state({
-                "gemini_api_key": active_gemini_key,
-                "gemini_model": mdl,
-                "gemini_connected": True,
-            })
+            _save_persisted_state({"gemini_api_key": active_gemini_key, "gemini_model": mdl, "gemini_connected": True})
 
     c_conn1, c_conn2 = st.columns([2, 1])
     with c_conn1:
-        if conn_state["connected"]:
-            st.success(f"✅ {conn_state['model']}")
-        else:
-            st.caption(conn_state["message"])
+        st.success(f"✅ {conn_state['model']}") if conn_state["connected"] else st.caption(conn_state["message"])
     with c_conn2:
         if st.button("รีเช็ก", key="recheck_gemini_btn"):
             ok, mdl, msg = test_and_cache_gemini_connection(active_gemini_key)
             mdl = normalize_gemini_model(mdl)
-            st.session_state["gemini_conn_state"] = {
-                "connected": ok,
-                "api_key": active_gemini_key,
-                "model": mdl,
-                "message": msg,
-            }
+            st.session_state["gemini_conn_state"] = {"connected": ok, "api_key": active_gemini_key, "model": mdl, "message": msg}
             if ok:
-                _save_persisted_state({
-                    "gemini_api_key": active_gemini_key,
-                    "gemini_model": mdl,
-                    "gemini_connected": True,
-                })
+                _save_persisted_state({"gemini_api_key": active_gemini_key, "gemini_model": mdl, "gemini_connected": True})
             st.rerun()
 
     st.divider()
-    st.header("2. เพิ่มหมวดหมู่ก่อน & อัปโหลดภาพ (บันทึกถาวร)")
-
+    st.header("2. หมวดหมู่ภาพ & ซิงก์ GitHub")
     persisted_cats_meta = _load_persistent_categories_meta()
-    new_cat_name = st.text_input(
-        "พิมพ์ชื่อหมวดหมู่ใหม่ก่อน",
-        value="",
-        placeholder="เช่น Animals, Fruits, Dinosaurs",
-        key="new_cat_name_input",
-    )
+    new_cat_name = st.text_input("พิมพ์ชื่อหมวดหมู่ใหม่ก่อน", value="", placeholder="เช่น Animals, Fruits, Dinosaurs", key="new_cat_name_input")
     if st.button("➕ เพิ่มหมวดหมู่และบันทึกถาวร", key="add_cat_btn", use_container_width=True):
-        ok_cat, msg_cat = _create_persistent_category(new_cat_name)
+        _, msg_cat = _create_persistent_category(new_cat_name)
         st.session_state["cat_manage_msg"] = msg_cat
-        if ok_cat and new_cat_name.strip():
+        if new_cat_name.strip():
             st.session_state["selected_upload_cat"] = new_cat_name.strip()
         st.rerun()
-
     if st.session_state["cat_manage_msg"]:
         st.caption(st.session_state["cat_manage_msg"])
 
@@ -2125,119 +1696,94 @@ with st.sidebar:
         _create_persistent_category("General Uploaded")
         persisted_cats_meta = _load_persistent_categories_meta()
         cat_names_list = list(persisted_cats_meta.keys())
-
     if st.session_state.get("selected_upload_cat") not in cat_names_list:
         st.session_state["selected_upload_cat"] = cat_names_list[0]
 
-    target_upload_cat = st.selectbox(
-        "เลือกหมวดหมู่ที่ต้องการอัปโหลดรูปเข้า",
-        cat_names_list,
-        key="selected_upload_cat",
-    )
-
+    target_upload_cat = st.selectbox("เลือกหมวดหมู่ที่ต้องการอัปโหลดรูปเข้า", cat_names_list, key="selected_upload_cat")
     uploaded_imgs = st.file_uploader(
-        f"อัปโหลดรูปภาพลงหมวด '{target_upload_cat}' (บันทึกถาวร)",
+        f"อัปโหลดรูปภาพลงหมวด '{target_upload_cat}'",
         type=["png", "jpg", "jpeg", "webp"],
         accept_multiple_files=True,
         key=f"uploader_for_{target_upload_cat}",
     )
     if uploaded_imgs:
         saved_cnt = _save_files_to_persistent_category(uploaded_imgs, target_upload_cat)
+        gh_sync_mgr = _get_github_manager(folder="assets/categories")
+        sync_res = sync_category_files_to_github(gh_sync_mgr, target_upload_cat, [(uf.name, uf.getvalue()) for uf in uploaded_imgs])
+        sync_note = f" (ซิงก์ GitHub {len(sync_res.get('uploaded', []))} ไฟล์)" if sync_res.get("ok") else ""
         if saved_cnt > 0:
-            st.session_state["cat_manage_msg"] = f"บันทึกรูปภาพ {saved_cnt} ไฟล์ลงหมวด '{target_upload_cat}' แบบถาวรแล้ว"
+            st.session_state["cat_manage_msg"] = f"บันทึกรูป {saved_cnt} ไฟล์ลงหมวด '{target_upload_cat}' แล้ว{sync_note}"
             st.session_state["std_seed_val"] = _generate_fresh_seed()
             st.session_state["auto_run_counter"] += 1
             st.session_state.pop("std_art_cache_key", None)
             st.rerun()
 
-    uploaded_fonts = st.file_uploader(
-        "อัปโหลดฟอนต์เพิ่มเติม (.ttf)",
-        type=["ttf"],
-        accept_multiple_files=True,
-    )
+    if st.button("☁️ ดึงหมวดหมู่จาก GitHub กลับมาแคช", key="pull_gh_cats_btn", use_container_width=True):
+        gh_sync_mgr = _get_github_manager(folder="assets/categories")
+        manifest_map = load_remote_categories_manifest(gh_sync_mgr)
+        pulled_total = 0
+        for cname in manifest_map.keys():
+            _create_persistent_category(cname)
+            pulled_total += download_category_to_local_dir(gh_sync_mgr, cname, PERSISTENT_CAT_ROOT)
+        st.session_state["cat_manage_msg"] = f"ดึงรูปจาก GitHub กลับมาแคช {pulled_total} ไฟล์"
+        st.session_state.pop("std_art_cache_key", None)
+        st.rerun()
 
+    uploaded_fonts = st.file_uploader("อัปโหลดฟอนต์เพิ่มเติม (.ttf)", type=["ttf"], accept_multiple_files=True)
     saved_user_fonts = _save_uploaded_files(uploaded_fonts, "custom_fonts")
     custom_font_path: Path | None = saved_user_fonts[0] if saved_user_fonts else None
 
-    extra_cat_dirs: dict[str, Path] = {cname: Path(dpath) for cname, dpath in persisted_cats_meta.items()}
+    extra_cat_dirs = {cname: Path(dpath) for cname, dpath in persisted_cats_meta.items()}
     categories_map = scan_categorized_images(extra_category_dirs=extra_cat_dirs or None)
     all_cats = list(categories_map.keys())
-    selected_categories = st.multiselect(
-        "หมวดรูปภาพโจทย์ (ปล่อยว่าง = ใช้ทุกหมวด)",
-        all_cats,
-        default=all_cats,
-    )
+    selected_categories = st.multiselect("หมวดรูปภาพโจทย์ (ปล่อยว่าง = ใช้ทุกหมวด)", all_cats, default=all_cats)
 
     st.divider()
-    st.header("3. ตั้งค่าชุดใบงาน (US Curriculum) & กรอบ")
+    st.header("3. ตั้งค่าชุดใบงาน (US Curriculum)")
     grade_level = st.selectbox("ระดับชั้น (US Grade Level)", list(GRADE_LEVELS.keys()), index=1)
     subject = st.selectbox("วิชา (Subject)", ["Math"], index=0)
     grade_topic_map = get_topics_for_grade(grade_level)
 
     topic_mode_ui = st.radio(
         "โหมดเลือกหัวข้อ",
-        [
-            "ใช้ทุกหัวข้อในระดับชั้น (All 30)",
-            "เลือกผสมหลายหัวข้อ (Mix Topics)",
-            "เลือกหัวข้อเดียว (Single Topic)",
-            "✏️ พิมพ์หัวข้อเอง (Custom Topic)",
-        ],
+        ["ใช้ทุกหัวข้อในระดับชั้น (All 30)", "เลือกผสมหลายหัวข้อ (Mix Topics)", "เลือกหัวข้อเดียว (Single Topic)", "✏️ พิมพ์หัวข้อเอง (Custom Topic)"],
         index=0,
     )
-    custom_topic_text = st.text_input(
-        "พิมพ์หัวข้อที่ต้องการ (เมื่อเลือก Custom Topic)",
-        value="",
-        placeholder="เช่น Missing Numbers 1-20, Subtraction Within 10, Skip Counting by 5s",
-        key="custom_topic_input_box",
-    )
+    custom_topic_text = st.text_input("พิมพ์หัวข้อที่ต้องการ (เมื่อเลือก Custom Topic)", value="", key="custom_topic_input_box")
 
     all_t_keys = list(grade_topic_map.keys())
     if topic_mode_ui == "✏️ พิมพ์หัวข้อเอง (Custom Topic)" and custom_topic_text.strip():
-        topic_choice = "CUSTOM_TOPIC"
-        selected_topics = ["CUSTOM_TOPIC"]
+        topic_choice, selected_topics = "CUSTOM_TOPIC", ["CUSTOM_TOPIC"]
     elif topic_mode_ui == "เลือกหัวข้อเดียว (Single Topic)":
         topic_choice = "SINGLE_TOPIC"
         single_t = st.selectbox("เลือกหัวข้อ", all_t_keys, format_func=lambda k: grade_topic_map[k][0])
         selected_topics = [single_t]
     elif topic_mode_ui == "เลือกผสมหลายหัวข้อ (Mix Topics)":
         topic_choice = "MIX_TOPICS"
-        selected_topics = st.multiselect(
-            "เลือกหัวข้อที่ต้องการผสม",
-            all_t_keys,
-            default=all_t_keys[:6],
-            format_func=lambda k: grade_topic_map[k][0],
-        )
-        if not selected_topics:
-            selected_topics = all_t_keys
+        selected_topics = st.multiselect("เลือกหัวข้อที่ต้องการผสม", all_t_keys, default=all_t_keys[:6], format_func=lambda k: grade_topic_map[k][0]) or all_t_keys
     else:
-        topic_choice = "ALL_IN_GRADE"
-        selected_topics = all_t_keys
+        topic_choice, selected_topics = "ALL_IN_GRADE", all_t_keys
 
     if "frame_dropdown_main" not in st.session_state:
         st.session_state["frame_dropdown_main"] = st.session_state["active_frame_choice"]
-
-    frame_style = st.selectbox(
-        "สไตล์กรอบ (Frame Style — แสดงผลทันที)",
-        list(FRAME_OPTIONS.keys()),
-        key="frame_dropdown_main",
-    )
+    frame_style = st.selectbox("สไตล์กรอบ (Frame Style)", list(FRAME_OPTIONS.keys()), key="frame_dropdown_main")
     if frame_style != st.session_state["active_frame_choice"]:
         st.session_state["active_frame_choice"] = frame_style
         _save_persisted_state({"active_frame_choice": frame_style})
         st.session_state.pop("std_art_cache_key", None)
 
+    print_mode = st.selectbox("🖨️ โหมดการพิมพ์ (Print Mode)", PRINT_MODES, index=PRINT_MODES.index(active_print_mode), key="print_mode_select")
+    if print_mode != st.session_state["active_print_mode"]:
+        st.session_state["active_print_mode"] = print_mode
+        _save_persisted_state({"active_print_mode": print_mode})
+        st.session_state["ai_cover_png_bytes"] = None
+        st.session_state.pop("std_art_cache_key", None)
+        st.rerun()
+
     difficulty = st.selectbox("ระดับความยาก (Difficulty)", list(DIFFICULTY_PROFILES.keys()), index=1)
     total_pages = st.slider("จำนวนหน้าใบงาน (สูงสุด 100 หน้า)", min_value=1, max_value=100, value=25)
 
-    selection_signature = (
-        grade_level,
-        difficulty,
-        topic_choice,
-        custom_topic_text.strip(),
-        tuple(selected_topics),
-        tuple(selected_categories),
-        int(total_pages),
-    )
+    selection_signature = (grade_level, difficulty, topic_choice, custom_topic_text.strip(), tuple(selected_topics), tuple(selected_categories), int(total_pages))
     if st.session_state.get("last_selection_signature") != selection_signature:
         st.session_state["last_selection_signature"] = selection_signature
         st.session_state["std_seed_val"] = _generate_fresh_seed()
@@ -2247,10 +1793,7 @@ with st.sidebar:
     active_cycle_key = _topic_cycle_key(grade_level, topic_choice, custom_topic_text, selected_topics)
     active_variant_offset = _get_variant_offset(active_cycle_key)
     seed = int(st.session_state["std_seed_val"])
-    st.caption(
-        f"🎲 รหัสชุดโจทย์ปัจจุบัน: `{seed}` • รอบรูปแบบเรื่องนี้: `#{active_variant_offset + 1}` "
-        "(เปลี่ยนใหม่ทุกครั้งที่เปิดหน้าหรือเลือกเรื่อง/ตั้งค่าใหม่)"
-    )
+    st.caption(f"🎲 Seed: `{seed}` • รอบ: `#{active_variant_offset + 1}`")
 
     topic_order_mode = st.selectbox("การเรียงลำดับหน้า", ["Varied Every Page", "Grouped by Topic"], index=0)
     include_answer_key = st.checkbox("รวมหน้าเฉลย (Answer Key Overlay)", value=True)
@@ -2258,21 +1801,8 @@ with st.sidebar:
 
 tpt_15_map = _prepare_tpt_15_fonts_cached()
 other_fonts_map = discover_available_fonts(extra_font_path=custom_font_path)
-combined_font_names: list[str] = []
-for lbl, _ in TPT_15_FONTS:
-    if lbl not in combined_font_names:
-        combined_font_names.append(lbl)
-for k in other_fonts_map.keys():
-    if k not in combined_font_names:
-        combined_font_names.append(k)
-if "Auto (Default)" not in combined_font_names:
-    combined_font_names.append("Auto (Default)")
-
-current_font_choice = st.session_state["active_font_choice"]
-if current_font_choice not in combined_font_names:
-    current_font_choice = combined_font_names[0]
-    st.session_state["active_font_choice"] = current_font_choice
-
+combined_font_names = list(dict.fromkeys([lbl for lbl, _ in TPT_15_FONTS] + list(other_fonts_map.keys()) + ["Auto (Default)"]))
+current_font_choice = st.session_state["active_font_choice"] if st.session_state["active_font_choice"] in combined_font_names else combined_font_names[0]
 effective_font_path = _resolve_font_override(current_font_choice, custom_font_path, tpt_15_map)
 
 cfg = _build_safe_config(
@@ -2290,19 +1820,13 @@ cfg = _build_safe_config(
     include_answer_key=include_answer_key,
     frame_style=frame_style,
     font_choice=current_font_choice,
+    print_mode=active_print_mode,
 )
 
 cfg_key = (
-    cfg.grade_level,
-    cfg.difficulty,
-    cfg.topic_choice,
-    cfg.custom_topic,
-    tuple(cfg.selected_topics),
-    tuple(cfg.selected_categories),
-    cfg.total_pages,
-    cfg.seed,
-    int(getattr(cfg, "variant_offset", 0) or 0),
-    cfg.topic_order_mode,
+    cfg.grade_level, cfg.difficulty, cfg.topic_choice, cfg.custom_topic,
+    tuple(cfg.selected_topics), tuple(cfg.selected_categories), cfg.total_pages,
+    cfg.seed, int(getattr(cfg, "variant_offset", 0) or 0), cfg.topic_order_mode,
     st.session_state["auto_run_counter"],
 )
 
@@ -2315,7 +1839,6 @@ if "std_pages_data" not in st.session_state or st.session_state.get("std_last_cf
     st.session_state.pop("std_art_cache_key", None)
 
 pages_data = st.session_state["std_pages_data"]
-
 grade_short = GRADE_LEVELS.get(cfg.grade_level, {}).get("grade_tag", cfg.grade_level)
 
 if "cover_plan" not in st.session_state or st.session_state.get("cover_plan_grade") != grade_short:
@@ -2329,24 +1852,13 @@ if "cover_plan" not in st.session_state or st.session_state.get("cover_plan_grad
     st.session_state["cover_plan_grade"] = grade_short
 
 listing_sig = (
-    grade_short,
-    cfg.difficulty,
-    cfg.topic_choice,
-    cfg.custom_topic,
-    cfg.topic_order_mode,
-    cfg.frame_style,
-    cfg.font_choice,
-    cfg.include_answer_key,
-    cfg.seed,
-    len(pages_data),
-    tuple((getattr(p, "format_kind", ""), getattr(p, "title", ""), len(getattr(p, "items", []) or [])) for p in pages_data),
+    grade_short, cfg.difficulty, cfg.topic_choice, cfg.custom_topic, cfg.topic_order_mode,
+    cfg.frame_style, cfg.font_choice, active_print_mode, cfg.include_answer_key, cfg.seed, len(pages_data),
 )
 if "listing_plan" not in st.session_state or st.session_state.get("listing_plan_key") != listing_sig:
     analyzed_meta = _analyze_tpt_listing_metadata(cfg, pages_data, None)
     st.session_state["listing_plan"] = ListingDesignPlan(
-        title=analyzed_meta["title"],
-        tags=analyzed_meta["tags"],
-        description=analyzed_meta["description"],
+        title=analyzed_meta["title"], tags=analyzed_meta["tags"], description=analyzed_meta["description"],
         source="Analyzed From Actual Pages",
     )
     st.session_state["tpt_listing_meta"] = analyzed_meta
@@ -2356,11 +1868,10 @@ cover_plan: CoverDesignPlan = st.session_state["cover_plan"]
 listing_plan: ListingDesignPlan = st.session_state["listing_plan"]
 
 
-def _force_mutate_duplicates_and_refresh(current_pages: list) -> tuple[list, int, str]:
-    pgs = copy.deepcopy(current_pages)
+def _run_one_click_dedup():
+    pgs = copy.deepcopy(st.session_state["std_pages_data"])
     rng = random.SystemRandom()
     changed = 0
-
     for round_i in range(8):
         seen_global: set[str] = set()
         round_changes = 0
@@ -2370,15 +1881,7 @@ def _force_mutate_duplicates_and_refresh(current_pages: list) -> tuple[list, int
                 sig = _item_sig(p.format_kind, it)
                 g_sig = f"{p.format_kind}|{sig}"
                 if sig in seen_in_page or g_sig in seen_global:
-                    mutated, _ = _mutate_item_non_duplicate(
-                        p,
-                        it,
-                        cfg,
-                        rng,
-                        forbidden_in_page=seen_in_page,
-                        forbidden_global=seen_global,
-                        attempt_salt=round_i * 100 + idx + 1,
-                    )
+                    mutated, _ = _mutate_item_non_duplicate(p, it, cfg, rng, seen_in_page, seen_global, round_i * 100 + idx + 1)
                     p.items[idx] = mutated
                     round_changes += 1
                     changed += 1
@@ -2386,814 +1889,196 @@ def _force_mutate_duplicates_and_refresh(current_pages: list) -> tuple[list, int
                     g_sig = f"{p.format_kind}|{sig}"
                 seen_in_page.add(sig)
                 seen_global.add(g_sig)
-
-            if getattr(p, "format_kind", "") == "match_num" and getattr(p, "items", []):
-                if not isinstance(p.extra, dict):
-                    p.extra = {}
-                p.extra["right_nums"] = [it.get("count", k + 1) for k, it in enumerate(p.items)]
-                rng.shuffle(p.extra["right_nums"])
-
         w_chk, c_chk = _count_duplicate_issues(pgs)
-        if w_chk == 0 and c_chk == 0:
+        if (w_chk == 0 and c_chk == 0) or (round_changes == 0 and round_i >= 2):
             break
-        if round_changes == 0 and round_i >= 2:
-            break
-
     pgs = _randomize_images_across_pages(pgs, categories_map, selected_categories, rng.randint(1, 9999999))
     w_after, c_after = _count_duplicate_issues(pgs)
-    msg = f"แก้ไขโจทย์ซ้ำและสุ่มภาพ/ตัวเลขใหม่แล้ว ({changed} ข้อ) — ซ้ำในหน้าเดียวกัน: {w_after} จุด, ซ้ำข้ามหน้า: {c_after} จุด"
-    return pgs, changed, msg
-
-
-def _run_one_click_dedup():
-    new_pgs, _, msg = _force_mutate_duplicates_and_refresh(st.session_state["std_pages_data"])
-    st.session_state["std_pages_data"] = new_pgs
+    st.session_state["std_pages_data"] = pgs
     st.session_state.pop("std_art_cache_key", None)
-    st.session_state["dedup_status_msg"] = msg
+    st.session_state["dedup_status_msg"] = f"แก้ไขโจทย์ซ้ำ {changed} ข้อ — ซ้ำในหน้า {w_after} / ข้ามหน้า {c_after}"
 
 
 col_a1, col_a2, col_a3, col_a4 = st.columns([1.05, 1.15, 1.05, 1.95])
 with col_a1:
     if st.button("🎲 สร้างชุดโจทย์ใหม่ทั้งหมด", use_container_width=True):
-        next_seed = _generate_fresh_seed()
-        next_offset = _advance_variant_offset(active_cycle_key, step=1)
-        st.session_state["std_seed_val"] = next_seed
+        st.session_state["std_seed_val"] = _generate_fresh_seed()
+        _advance_variant_offset(active_cycle_key, step=1)
         st.session_state["auto_run_counter"] += 1
-        cfg.seed = next_seed
-        cfg.variant_offset = next_offset
-        new_cfg_key = (
-            cfg.grade_level,
-            cfg.difficulty,
-            cfg.topic_choice,
-            cfg.custom_topic,
-            tuple(cfg.selected_topics),
-            tuple(cfg.selected_categories),
-            cfg.total_pages,
-            cfg.seed,
-            next_offset,
-            cfg.topic_order_mode,
-            st.session_state["auto_run_counter"],
-        )
-        fresh = generate_packet_data(cfg, categories_map)
-        fresh, _ = _enforce_strict_dedup(fresh, cfg, categories_map, seed_val=next_seed + next_offset * 17)
-        st.session_state["std_pages_data"] = fresh
-        st.session_state["std_last_cfg_key"] = new_cfg_key
-        st.session_state["dedup_status_msg"] = ""
-        st.session_state["idea_mix_msg"] = ""
         st.session_state.pop("std_art_cache_key", None)
         st.rerun()
-
 with col_a2:
     if st.button("✨ Idea Mix / Surprise Mode", type="primary", use_container_width=True):
         sys_rng = random.SystemRandom()
         grade_keys_now = list(get_topics_for_grade(cfg.grade_level).keys())
-        mix_count = sys_rng.randint(min(2, len(grade_keys_now)), len(grade_keys_now))
-        mixed_topics = sys_rng.sample(grade_keys_now, mix_count)
-        sys_rng.shuffle(mixed_topics)
-        next_seed = _generate_fresh_seed()
-        mix_cycle_key = _topic_cycle_key(cfg.grade_level, "MIX_TOPICS", cfg.custom_topic, mixed_topics)
-        next_offset = _advance_variant_offset(mix_cycle_key, step=1)
-
-        st.session_state["std_seed_val"] = next_seed
+        mixed_topics = sys_rng.sample(grade_keys_now, sys_rng.randint(min(2, len(grade_keys_now)), len(grade_keys_now)))
+        st.session_state["std_seed_val"] = _generate_fresh_seed()
         st.session_state["auto_run_counter"] += 1
-        cfg.seed = next_seed
-        cfg.variant_offset = next_offset
         cfg.topic_choice = "MIX_TOPICS"
         cfg.selected_topics = mixed_topics
-        cfg.topic_order_mode = "Varied Every Page"
-
-        mix_cfg_key = (
-            cfg.grade_level,
-            cfg.difficulty,
-            cfg.topic_choice,
-            cfg.custom_topic,
-            tuple(cfg.selected_topics),
-            tuple(cfg.selected_categories),
-            cfg.total_pages,
-            cfg.seed,
-            next_offset,
-            cfg.topic_order_mode,
-            st.session_state["auto_run_counter"],
-        )
-        fresh_mix = generate_packet_data(cfg, categories_map)
-        fresh_mix, _ = _enforce_strict_dedup(fresh_mix, cfg, categories_map, seed_val=next_seed + next_offset * 17)
-        st.session_state["std_pages_data"] = fresh_mix
-        st.session_state["std_last_cfg_key"] = mix_cfg_key
-        st.session_state["dedup_status_msg"] = ""
-        st.session_state["idea_mix_msg"] = (
-            f"โหมด Idea Mix / Surprise Mode: สุ่มผสม {len(mixed_topics)} รูปแบบโจทย์ในระดับ {grade_short} "
-            f"(รอบที่ #{next_offset + 1} • Seed {next_seed}) เรียบร้อยแล้ว"
-        )
+        st.session_state["std_pages_data"] = generate_packet_data(cfg, categories_map)
         st.session_state.pop("std_art_cache_key", None)
         st.rerun()
-
 with col_a3:
     if st.button("🖼️ เปลี่ยนภาพโจทย์ทั้งชุด", use_container_width=True):
-        st.session_state["std_pages_data"] = [
-            rebind_page_to_categories(p, categories_map, selected_categories, seed_salt=random.SystemRandom().randint(10, 9999999))
-            for p in pages_data
-        ]
+        st.session_state["std_pages_data"] = [rebind_page_to_categories(p, categories_map, selected_categories, random.SystemRandom().randint(10, 9999999)) for p in pages_data]
         st.session_state.pop("std_art_cache_key", None)
         st.rerun()
-
 with col_a4:
-    with st.expander("✏️ แก้ไขหน้าใบงาน / กรอบ / โจทย์ แบบเรียลไทม์ & ให้ Gemini คิดโจทย์อิสระ"):
+    with st.expander("✏️ แก้ไขหน้าใบงานแบบเรียลไทม์ & Gemini"):
         p_target = st.number_input("เลือกหน้าใบงาน", min_value=1, max_value=max(1, len(pages_data)), value=1, key="rt_page_num")
         current_pg = pages_data[int(p_target) - 1] if pages_data else None
-        st.caption(
-            f"หน้า {int(p_target)} ปัจจุบัน: **{getattr(current_pg, 'title', '-')}** | "
-            f"กรอบ: `{cfg.frame_style}` | ฟอนต์: `{cfg.font_choice}`"
-        )
-
-        st.markdown("**ให้ Gemini คิดชื่อเรื่องและชุดโจทย์บวก-ลบตามแนว US Math อย่างอิสระ**")
-        ai_math_prompt = st.text_input(
-            "บอกแนวโจทย์หรือธีมที่อยากให้ Gemini คิด (เว้นว่างได้)",
-            value="",
-            key="ai_free_math_prompt",
-        )
+        ai_math_prompt = st.text_input("แนวโจทย์ให้ Gemini คิด", value="", key="ai_free_math_prompt")
         if st.button("✨ ให้ Gemini คิดหัวข้อและโจทย์หน้านี้ใหม่", key="ai_free_math_btn"):
             conn_now = st.session_state.get("gemini_conn_state", {})
-            model_candidates = get_model_candidates(conn_now.get("model") or LATEST_GEMINI_MODEL)
             ai_pack = None
-            for cand_model in model_candidates:
-                ai_pack = generate_creative_math_pack_with_gemini(
-                    grade_level=cfg.grade_level,
-                    difficulty=cfg.difficulty,
-                    api_key=conn_now.get("api_key") or active_gemini_key,
-                    model_name=cand_model,
-                    theme_prompt=ai_math_prompt,
-                    num_problems=10,
-                )
+            for cand_model in get_model_candidates(conn_now.get("model") or LATEST_GEMINI_MODEL):
+                ai_pack = generate_creative_math_pack_with_gemini(cfg.grade_level, cfg.difficulty, conn_now.get("api_key") or active_gemini_key, cand_model, ai_math_prompt, 10)
                 if ai_pack:
                     break
             if ai_pack and current_pg:
                 updated_list = copy.deepcopy(pages_data)
                 target_p = updated_list[int(p_target) - 1]
-                target_p.format_kind = "add_row"
-                target_p.title = ai_pack["title"]
-                target_p.instruction = ai_pack["instruction"]
-                pool_fn = _wg("get_pool_for_categories")
-                pick_fn = _wg("pick_unique_sources")
-                if callable(pool_fn) and callable(pick_fn):
-                    pool_now = pool_fn(categories_map, cfg.selected_categories)
-                    srcs_now = pick_fn(len(ai_pack["problems"]), random.SystemRandom(), pool_now)
-                else:
-                    srcs_now = [("cat", None)] * len(ai_pack["problems"])
-                new_items = []
-                for idx_p, pr in enumerate(ai_pack["problems"], start=1):
-                    new_items.append({
-                        "idx": idx_p,
-                        "src": srcs_now[idx_p - 1],
-                        "op_sym": pr["op"],
-                        "left_n": pr["a"],
-                        "right_n": pr["b"],
-                        "answer": pr["answer"],
-                    })
-                target_p.items = new_items
+                target_p.title, target_p.instruction = ai_pack["title"], ai_pack["instruction"]
+                target_p.items = [{"idx": i, "src": ("cat", None), "op_sym": pr["op"], "left_n": pr["a"], "right_n": pr["b"], "answer": pr["answer"]} for i, pr in enumerate(ai_pack["problems"], 1)]
                 st.session_state["std_pages_data"] = updated_list
                 st.session_state.pop("std_art_cache_key", None)
-                st.session_state["gemini_pack_msg"] = f"Gemini คิดหัวข้อ '{ai_pack['title']}' และโจทย์ {len(new_items)} ข้อให้หน้า {int(p_target)} แล้ว"
                 st.rerun()
-            else:
-                st.warning("ยังไม่ได้เชื่อมต่อ Gemini API หรือโมเดลไม่ส่ง JSON กลับมา กรุณาตรวจสอบ GEMINI_API_KEY ในแถบด้านซ้าย")
 
-        st.divider()
-        i_target = st.number_input("ข้อที่", min_value=1, max_value=20, value=1, key="rt_item_num")
-        act_choice = st.selectbox(
-            "เลือกรายการที่ต้องการแก้",
-            [
-                "เปลี่ยนหัวข้อหน้านี้ (Title)",
-                "เปลี่ยนคำสั่งหน้านี้ (Instruction)",
-                "แก้ตัวเลขข้อนี้ (Update Numbers)",
-                "สุ่มรูปภาพข้อนี้ใหม่ (Change Picture)",
-                "สุ่มหน้านี้ใหม่ทั้งหมด (Regenerate Page)",
-            ],
-            key="rt_action",
-        )
-        default_txt = (
-            getattr(current_pg, "title", "")
-            if "หัวข้อ" in act_choice
-            else getattr(current_pg, "instruction", "")
-        )
-        txt_in = st.text_input("ข้อความหัวข้อหรือคำสั่งใหม่", value=default_txt, key="rt_txt")
-        n1_in = st.number_input("ตัวเลข A / จำนวน", min_value=1, max_value=30, value=5, key="rt_n1")
-        n2_in = st.number_input("ตัวเลข B / ตัวลบ", min_value=1, max_value=30, value=2, key="rt_n2")
-        if st.button("ใช้การแก้ไขทันที", key="rt_apply_btn"):
-            patched, msg = apply_real_patch_to_pages(
-                pages_data,
-                int(p_target),
-                int(i_target),
-                act_choice,
-                txt_in,
-                int(n1_in),
-                int(n2_in),
-                cfg,
-                categories_map,
-            )
-            st.session_state["std_pages_data"] = patched
-            st.session_state.pop("std_art_cache_key", None)
-            st.success(msg)
-            st.rerun()
-
-
-if st.session_state["idea_mix_msg"]:
-    st.info(f"✨ {st.session_state['idea_mix_msg']}")
-
-if st.session_state["gemini_pack_msg"]:
-    st.success(f"🤖 {st.session_state['gemini_pack_msg']}")
-
-if st.session_state["dedup_status_msg"]:
-    st.success(f"✨ {st.session_state['dedup_status_msg']}")
-
-if st.session_state["ai_cover_msg"]:
-    st.info(f"🎨 {st.session_state['ai_cover_msg']}")
-
-if st.session_state["gh_manage_msg"]:
-    st.info(f"🐙 {st.session_state['gh_manage_msg']}")
+for msg_key, icon in [("idea_mix_msg", "✨"), ("gemini_pack_msg", "🤖"), ("dedup_status_msg", "⚡"), ("ai_cover_msg", "🎨"), ("gh_manage_msg", "🐙")]:
+    if st.session_state.get(msg_key):
+        st.info(f"{icon} {st.session_state[msg_key]}")
 
 audit_summary = _audit_packet_full(pages_data)
-within_dups = audit_summary["within_page_dups"]
-cross_dups = audit_summary["cross_page_dups"]
 qa_report = verify_worksheet_packet(pages_data)
+m1, m2, m3, m4 = st.columns(4)
+m1.metric("📄 จำนวนหน้าใบงาน", f"{audit_summary['total_pages']} หน้า")
+m2.metric("📝 โจทย์ทั้งหมด", f"{audit_summary['total_items']} ข้อ")
+m3.metric("✅ โจทย์ไม่ซ้ำ", f"{audit_summary['unique_items']} ข้อ")
+m4.metric("🛡️ โจทย์ซ้ำ", f"{audit_summary['total_dups']} ข้อ")
 
-m_col1, m_col2, m_col3, m_col4 = st.columns(4)
-m_col1.metric("📄 จำนวนหน้าใบงาน", f"{audit_summary['total_pages']} หน้า")
-m_col2.metric("📝 โจทย์ทั้งหมดในชุด", f"{audit_summary['total_items']} ข้อ")
-m_col3.metric("✅ โจทย์ไม่ซ้ำกัน", f"{audit_summary['unique_items']} ข้อ")
-m_col4.metric("🛡️ โจทย์ซ้ำทั้งชุด", f"{audit_summary['total_dups']} ข้อ")
-
-q_col1, q_col2 = st.columns([3.0, 1.4])
-with q_col1:
-    if qa_report.passed and within_dups == 0 and cross_dups == 0:
-        st.success(
-            f"✅ **Duplicate Audit ผ่าน 100%:** ชุดนี้มีทั้งหมด **{audit_summary['total_items']} ข้อ** "
-            f"({audit_summary['total_pages']} หน้า) และ **ซ้ำ 0 ข้อ** ทั้งในหน้าเดียวกันและข้ามหน้า พร้อมดาวน์โหลดไปลงขาย"
-        )
-    else:
-        st.info(
-            f"🔍 **Duplicate Audit:** {audit_summary['total_pages']} หน้า ({audit_summary['total_items']} ข้อ) "
-            f"— ซ้ำในหน้าเดียวกัน {within_dups} จุด / ซ้ำข้ามหน้า {cross_dups} จุด"
-        )
-with q_col2:
-    if st.button(
-        "⚡ คลิกเดียวแก้โจทย์ซ้ำให้เปลี่ยนจริง",
-        type="primary",
-        use_container_width=True,
-        key="banner_dedup_btn",
-    ):
+q1, q2 = st.columns([3.0, 1.4])
+with q1:
+    st.success("✅ Duplicate Audit ผ่าน 100%") if (qa_report.passed and audit_summary["total_dups"] == 0) else st.info(f"🔍 ซ้ำในหน้า {audit_summary['within_page_dups']} / ข้ามหน้า {audit_summary['cross_page_dups']}")
+with q2:
+    if st.button("⚡ คลิกเดียวแก้โจทย์ซ้ำให้เปลี่ยนจริง", type="primary", use_container_width=True, key="banner_dedup_btn"):
         _run_one_click_dedup()
         st.rerun()
 
-with st.expander("📊 ดูรายละเอียด Duplicate Audit รายหน้า"):
-    st.dataframe(audit_summary["per_page"], use_container_width=True, hide_index=True)
-
-
 art_cache_key = (
-    cfg_key,
-    cfg.frame_style,
-    cfg.font_choice,
-    str(effective_font_path),
-    cfg.include_answer_key,
-    len(pages_data),
-    tuple((p.title, p.instruction, p.layout_id, p.accent_hex, len(p.items)) for p in pages_data),
-    getattr(cover_plan, "headline", ""),
-    getattr(cover_plan, "subheadline", ""),
-    getattr(cover_plan, "badge_text", ""),
-    getattr(cover_plan, "story_caption", ""),
-    getattr(cover_plan, "bg_top_rgb", None),
-    getattr(cover_plan, "bg_bot_rgb", None),
-    getattr(cover_plan, "accent_rgb", None),
-    float(st.session_state["cover_headline_scale"]),
-    float(st.session_state["cover_subheadline_scale"]),
-    bool(st.session_state.get("ai_cover_png_bytes")),
-    len(st.session_state.get("ai_cover_png_bytes") or b""),
-    len(active_logo_bytes or b""),
-    tuple((st.session_state.get("tpt_listing_meta") or {}).get("subject_areas", [])),
-    getattr(listing_plan, "title", ""),
-    getattr(listing_plan, "tags", ""),
-    getattr(listing_plan, "description", ""),
+    cfg_key, cfg.frame_style, cfg.font_choice, str(effective_font_path), active_print_mode,
+    cfg.include_answer_key, len(pages_data), getattr(cover_plan, "headline", ""),
+    getattr(cover_plan, "subheadline", ""), getattr(cover_plan, "badge_text", ""),
+    float(st.session_state["cover_headline_scale"]), float(st.session_state["cover_subheadline_scale"]),
+    bool(st.session_state.get("ai_cover_png_bytes")), len(active_logo_bytes or b""),
+    getattr(listing_plan, "title", ""), getattr(listing_plan, "tags", ""), getattr(listing_plan, "description", ""),
 )
-
 if st.session_state.get("std_art_cache_key") != art_cache_key:
     st.session_state["std_artifacts"] = _build_standard_artifacts(
-        pages_data=pages_data,
-        cfg=cfg,
-        effective_font_path=effective_font_path,
-        include_answer_key=include_answer_key,
-        categories_map=categories_map,
-        seed_val=int(seed),
-        cover_plan=cover_plan,
-        listing_plan=listing_plan,
-        ai_cover_bytes=st.session_state.get("ai_cover_png_bytes"),
+        pages_data=pages_data, cfg=cfg, effective_font_path=effective_font_path,
+        include_answer_key=include_answer_key, categories_map=categories_map, seed_val=int(seed),
+        cover_plan=cover_plan, listing_plan=listing_plan, ai_cover_bytes=st.session_state.get("ai_cover_png_bytes"),
         headline_scale=float(st.session_state["cover_headline_scale"]),
         subheadline_scale=float(st.session_state["cover_subheadline_scale"]),
-        logo_bytes=active_logo_bytes,
+        logo_bytes=active_logo_bytes, print_mode=active_print_mode,
     )
     st.session_state["std_art_cache_key"] = art_cache_key
 
 art = st.session_state["std_artifacts"]
-full_pdf = art["full_pdf"]
-preview_pdf = art["preview_pdf"]
-cover_png = _ensure_valid_image_bytes(
-    art.get("cover_png"),
-    fallback_title=getattr(cover_plan, "headline", "KINDERGARTEN MATH"),
-    fallback_sub=getattr(cover_plan, "subheadline", "US Curriculum • Medium"),
-    font_path=effective_font_path,
-    logo_bytes=active_logo_bytes,
-)
-preview_pngs = art["preview_pngs"]
-listing_kit = art["listing_kit"]
-zip_bytes = art["zip_bytes"]
+full_pdf, preview_pdf, preview_pngs, listing_kit, zip_bytes = art["full_pdf"], art["preview_pdf"], art["preview_pngs"], art["listing_kit"], art["zip_bytes"]
+cover_png = _ensure_valid_image_bytes(art.get("cover_png"), font_path=effective_font_path, logo_bytes=active_logo_bytes, print_mode=active_print_mode)
 
-st.subheader(f"📥 ดาวน์โหลดไฟล์ทั้งหมด ({len(pages_data)} หน้าใบงาน)")
+st.subheader(f"📥 ดาวน์โหลดไฟล์ทั้งหมด ({len(pages_data)} หน้าใบงาน • {active_print_mode})")
 d1, d2, d3, d4 = st.columns(4)
-with d1:
-    st.download_button(
-        "📄 ดาวน์โหลด PDF ทั้งชุด",
-        data=full_pdf,
-        file_name=f"math_worksheet_seed_{seed}.pdf",
-        mime="application/pdf",
-        use_container_width=True,
-    )
-with d2:
-    st.download_button(
-        "👀 พรีวิว TpT 4 หน้า (PDF)",
-        data=preview_pdf,
-        file_name=f"tpt_4_page_preview_seed_{seed}.pdf",
-        mime="application/pdf",
-        use_container_width=True,
-    )
-with d3:
-    st.download_button(
-        "🖼️ ดาวน์โหลดปก 1:1 (PNG)",
-        data=cover_png,
-        file_name="cover_1x1_square.png",
-        mime="image/png",
-        use_container_width=True,
-    )
-with d4:
-    st.download_button(
-        "📦 ดาวน์โหลด ZIP แพ็กเกจ TpT",
-        data=zip_bytes,
-        file_name=f"happy_paws_bundle_seed_{seed}.zip",
-        mime="application/zip",
-        use_container_width=True,
-    )
+d1.download_button("📄 ดาวน์โหลด PDF ทั้งชุด", data=full_pdf, file_name=f"math_worksheet_seed_{seed}.pdf", mime="application/pdf", use_container_width=True)
+d2.download_button("👀 พรีวิว TpT 4 หน้า (PDF)", data=preview_pdf, file_name=f"tpt_4_page_preview_seed_{seed}.pdf", mime="application/pdf", use_container_width=True)
+d3.download_button("🖼️ ดาวน์โหลดปก 1:1 (PNG)", data=cover_png, file_name="cover_1x1_square.png", mime="image/png", use_container_width=True)
+d4.download_button("📦 ดาวน์โหลด ZIP แพ็กเกจ TpT", data=zip_bytes, file_name=f"happy_paws_bundle_seed_{seed}.zip", mime="application/zip", use_container_width=True)
 
-with st.expander("📁 จัดการรูปภาพบน GitHub (ยืนยันอัปโหลด / ค้นหาลบรูปเดี่ยว / ลบทั้งโฟลเดอร์)", expanded=False):
-    gh_folder = st.text_input(
-        "โฟลเดอร์เป้าหมายบน GitHub",
-        value="assets/animals",
-        key="gh_target_folder_input",
-    ).strip("/")
+with st.expander("📁 จัดการรูปภาพบน GitHub", expanded=False):
+    gh_folder = st.text_input("โฟลเดอร์เป้าหมายบน GitHub", value="assets/animals", key="gh_target_folder_input").strip("/")
     gh_mgr = _get_github_manager(folder=gh_folder or "assets/animals")
-
     if gh_mgr is None:
-        st.warning("ยังไม่ได้ตั้งค่า `GITHUB_TOKEN` หรือ `GITHUB_REPO` ใน Secrets / Environment ของแอปครับ")
+        st.warning("ยังไม่ได้ตั้งค่า `GITHUB_TOKEN` หรือ `GITHUB_REPO`")
     else:
         gh_active_folder = _gh_folder_path(gh_mgr)
-        st.caption(f"Repo: `{gh_mgr.repo}` | Branch: `{gh_mgr.branch}` | Folder: `{gh_active_folder or '(root)'}`")
-
-        st.markdown("#### 1. อัปโหลดรูปภาพขึ้น GitHub (ต้องติ๊กยืนยันก่อน)")
-        gh_up_files = st.file_uploader(
-            "เลือกไฟล์ภาพ (จะใช้รูปเดิมไปก่อนหรืออัปชุดที่ตั้งชื่อใหม่แล้วก็ได้)",
-            type=["png", "jpg", "jpeg", "webp"],
-            accept_multiple_files=True,
-            key="gh_panel_uploader",
-        )
-        if gh_up_files:
-            for uf in gh_up_files:
-                st.write(f"- `{uf.name}` ({round(len(uf.getvalue()) / 1024, 1)} KB)")
-            gh_confirm_up = st.checkbox("ยืนยันว่าต้องการอัปโหลดไฟล์เหล่านี้ขึ้น GitHub", key="gh_confirm_upload_chk")
-            if st.button("ยืนยันและอัปโหลดขึ้น GitHub", disabled=not gh_confirm_up, key="gh_confirm_upload_btn"):
-                try:
-                    for uf in gh_up_files:
-                        target_path = _gh_join_path(gh_active_folder, uf.name)
-                        res_up = gh_mgr.upload_bytes(
-                            target_path,
-                            uf.getvalue(),
-                            commit_message=f"Upload/update image: {uf.name}",
-                        )
-                        if not res_up.get("ok"):
-                            raise RuntimeError(res_up.get("error") or "อัปโหลดไม่สำเร็จ")
-                    st.session_state["gh_manage_msg"] = f"อัปโหลดไฟล์ขึ้น GitHub สำเร็จ {len(gh_up_files)} ไฟล์"
-                    st.rerun()
-                except Exception as e:
-                    st.error(f"อัปโหลดไม่สำเร็จ: {e}")
-
-        st.divider()
-        st.markdown("#### 2. ค้นหาและลบภาพเดี่ยวบน GitHub")
-        gh_kw = st.text_input("ค้นหาชื่อไฟล์หรือชื่อสัตว์", value="", placeholder="เช่น bunny, panda, fox", key="gh_search_kw")
-        try:
-            gh_all = gh_mgr.list_files(gh_active_folder)
-            kw_low = (gh_kw or "").strip().lower()
-            gh_matches = (
-                [
-                    f
-                    for f in gh_all
-                    if kw_low in str(f.get("name", "")).lower() or kw_low in str(f.get("path", "")).lower()
-                ]
-                if kw_low
-                else gh_all
-            )
-            if not gh_matches:
-                st.info("ไม่พบไฟล์ในโฟลเดอร์นี้")
-            for f_item in gh_matches:
-                gc1, gc2 = st.columns([4, 1])
-                with gc1:
-                    st.write(f"`{f_item['path']}`")
-                with gc2:
-                    if st.button("ลบภาพนี้", key=f"gh_del_item_{f_item['sha']}"):
-                        try:
-                            res_del = gh_mgr.delete_file(
-                                f_item["path"],
-                                commit_message=f"Delete image: {f_item['name']}",
-                            )
-                            if not res_del.get("ok"):
-                                raise RuntimeError(res_del.get("error") or "ลบภาพไม่สำเร็จ")
-                            st.session_state["gh_manage_msg"] = f"ลบภาพ `{f_item['name']}` บน GitHub แล้ว"
-                            st.rerun()
-                        except Exception as e:
-                            st.error(f"ลบภาพไม่สำเร็จ: {e}")
-        except Exception as e:
-            st.error(f"ดึงรายการไฟล์จาก GitHub ไม่สำเร็จ: {e}")
-
-        st.divider()
-        st.markdown("#### 3. ลบทั้งโฟลเดอร์บน GitHub")
-        gh_confirm_del_folder = st.checkbox(
-            f"ยืนยันว่าต้องการลบไฟล์ทั้งหมดในโฟลเดอร์ `{gh_active_folder or '(root)'}`",
-            key="gh_confirm_del_folder_chk",
-        )
-        if st.button("ลบทั้งโฟลเดอร์", disabled=not gh_confirm_del_folder, key="gh_confirm_del_folder_btn"):
-            try:
-                folder_files = gh_mgr.list_files(gh_active_folder)
-                removed_n = 0
-                for f_item in folder_files:
-                    fpath = f_item.get("path")
-                    if fpath:
-                        res_del = gh_mgr.delete_file(fpath, commit_message=f"Delete folder item: {fpath}")
-                        if res_del.get("ok"):
-                            removed_n += 1
-                st.session_state["gh_manage_msg"] = f"ลบไฟล์ในโฟลเดอร์ `{gh_active_folder or '(root)'}` แล้ว {removed_n} ไฟล์"
+        gh_up_files = st.file_uploader("เลือกไฟล์ภาพ", type=["png", "jpg", "jpeg", "webp"], accept_multiple_files=True, key="gh_panel_uploader")
+        if gh_up_files and st.checkbox("ยืนยันอัปโหลดขึ้น GitHub", key="gh_confirm_upload_chk"):
+            if st.button("ยืนยันและอัปโหลดขึ้น GitHub", key="gh_confirm_upload_btn"):
+                for uf in gh_up_files:
+                    res_up = gh_mgr.upload_bytes(_gh_join_path(gh_active_folder, uf.name), uf.getvalue(), commit_message=f"Upload {uf.name}")
+                    if not res_up.get("ok"):
+                        st.error(res_up.get("error") or "อัปโหลดไม่สำเร็จ")
+                st.session_state["gh_manage_msg"] = f"อัปโหลด {len(gh_up_files)} ไฟล์สำเร็จ"
                 st.rerun()
-            except Exception as e:
-                st.error(f"ลบโฟลเดอร์ไม่สำเร็จ: {e}")
+        gh_matches = gh_mgr.list_files(gh_active_folder)
+        for f_item in gh_matches:
+            gc1, gc2 = st.columns([4, 1])
+            gc1.write(f"`{f_item['path']}`")
+            if gc2.button("ลบภาพนี้", key=f"gh_del_item_{f_item['sha']}"):
+                gh_mgr.delete_file(f_item["path"], commit_message=f"Delete {f_item['name']}")
+                st.rerun()
 
-section_labels = [
-    "🎨 หน้าสร้างหน้าปก 1:1 & AI",
-    "⚡ พรีวิว 1 ใบ (ฟอนต์/ภาพ/กรอบเร็ว)",
-    "📄 พรีวิวทุกหน้า & เฉลย",
-    "🛍️ ชื่อเรื่อง & รายละเอียดมาตรฐาน TpT",
-]
-if "current_section" not in st.session_state:
-    st.session_state["current_section"] = section_labels[0]
-
-selected_section = st.radio(
-    "เลือกส่วนทำงาน",
-    section_labels,
-    index=section_labels.index(st.session_state["current_section"]),
-    horizontal=True,
-    label_visibility="collapsed",
-)
-if selected_section != st.session_state["current_section"]:
-    st.session_state["current_section"] = selected_section
+section_labels = ["🎨 หน้าสร้างหน้าปก 1:1 & AI", "⚡ พรีวิว 1 ใบ", "📄 พรีวิวทุกหน้า & เฉลย", "🛍️ ชื่อเรื่อง & รายละเอียด TpT"]
+selected_section = st.radio("เลือกส่วนทำงาน", section_labels, horizontal=True, label_visibility="collapsed")
 
 if selected_section == section_labels[0]:
-    st.session_state["current_section"] = section_labels[0]
     c_left, c_right = st.columns([1.05, 1.35])
-
     with c_left:
-        st.markdown("### หน้าปก 1:1 สไตล์ TpT (1200x1200 px)")
         st.image(cover_png, use_container_width=True)
-        st.caption(f"แหล่งปก: {getattr(cover_plan, 'source', 'Standard Local Design')} | จำนวนหน้า: {len(pages_data)} PAGES")
-
-        st.markdown("#### โลโก้ร้านมุมล่างขวา (บันทึกถาวรจนกว่าจะกดลบ)")
-        logo_upload = st.file_uploader(
-            "อัปโหลดโลโก้ร้าน (PNG / JPG / WEBP)",
-            type=["png", "jpg", "jpeg", "webp"],
-            accept_multiple_files=False,
-            key="persistent_logo_uploader",
-        )
+        logo_upload = st.file_uploader("อัปโหลดโลโก้ร้าน", type=["png", "jpg", "jpeg", "webp"], key="persistent_logo_uploader")
         if logo_upload is not None:
             raw_up_logo = logo_upload.getvalue()
             if _save_persistent_logo_bytes(raw_up_logo):
-                active_logo_bytes = raw_up_logo
+                sync_logo_to_github(_get_github_manager("assets/brand"), raw_up_logo)
                 st.session_state["ai_cover_png_bytes"] = None
                 st.session_state.pop("std_art_cache_key", None)
-                st.session_state["logo_manage_msg"] = "บันทึกโลโก้ถาวรแล้ว (จะอยู่ตลอดไปจนกว่าจะกดลบโลโก้)"
                 st.rerun()
-
-        b_lg1, b_lg2 = st.columns([1.3, 1.0])
-        with b_lg1:
-            if active_logo_bytes:
-                st.caption("✅ มีโลโก้ที่บันทึกไว้ใช้งานบนมุมล่างขวาแล้ว")
-            else:
-                st.caption("ℹ️ ยังไม่มีโลโก้ (แสดงชื่อร้าน Happy Paws Learning ฝั่งซ้าย)")
-        with b_lg2:
-            if active_logo_bytes and st.button("🗑️ ลบโลโก้ออก", key="remove_logo_btn", use_container_width=True):
-                _clear_persistent_logo()
-                active_logo_bytes = None
-                st.session_state["ai_cover_png_bytes"] = None
-                st.session_state.pop("std_art_cache_key", None)
-                st.session_state["logo_manage_msg"] = "ลบโลโก้ออกจากระบบแล้ว"
-                st.rerun()
-
-        if st.session_state["logo_manage_msg"]:
-            st.caption(st.session_state["logo_manage_msg"])
-
-        st.markdown("#### 4. สร้างภาพหน้าปกโหมดฟรี (Free Tier)")
-        ai_cov_prompt = st.text_input(
-            "คำสั่งเพิ่มเติมสำหรับหน้าปก",
-            value="",
-            key="ai_cover_custom_prompt",
-        )
-        b_ai1, b_ai2 = st.columns(2)
-        with b_ai1:
-            if st.button("🤖 สร้างภาพหน้าปก (โหมดฟรี)", type="primary", use_container_width=True, key="gen_ai_cover_btn"):
-                conn_now = st.session_state["gemini_conn_state"]
-                with st.spinner("กำลังสร้างภาพหน้าปก 1:1 โหมดฟรี..."):
-                    gen_b, gen_msg = _generate_real_ai_cover_image(
-                        cfg=cfg,
-                        cover_plan=cover_plan,
-                        api_key=conn_now.get("api_key") or active_gemini_key,
-                        model_name=conn_now.get("model") or get_primary_model(),
-                        custom_prompt=ai_cov_prompt,
-                        font_path=effective_font_path,
-                        logo_bytes=active_logo_bytes,
-                    )
-                if gen_b:
-                    st.session_state["ai_cover_png_bytes"] = gen_b
-                st.session_state["ai_cover_msg"] = gen_msg
-                st.session_state.pop("std_art_cache_key", None)
-                st.rerun()
-        with b_ai2:
-            if st.button("↩️ ใช้ปกจัดวางในเครื่อง", use_container_width=True, key="reset_local_cover_btn"):
-                st.session_state["ai_cover_png_bytes"] = None
-                st.session_state["ai_cover_msg"] = "กลับไปใช้ปก 1:1 ที่เรนเดอร์ในเครื่อง (อยู่หน้าเดิมแล้ว)"
-                st.session_state.pop("std_art_cache_key", None)
-                st.rerun()
-
+        if active_logo_bytes and st.button("🗑️ ลบโลโก้ออก", key="remove_logo_btn", use_container_width=True):
+            _clear_persistent_logo()
+            delete_logo_from_github(_get_github_manager("assets/brand"))
+            st.session_state["ai_cover_png_bytes"] = None
+            st.session_state.pop("std_art_cache_key", None)
+            st.rerun()
     with c_right:
-        st.markdown("### แก้ไขข้อความ และขนาดฟอนต์บนปก (อยู่หน้าเดิมทันที)")
-
-        s_col1, s_col2 = st.columns(2)
-        with s_col1:
-            h1_scale_val = st.slider(
-                "ขนาดฟอนต์หัวข้อใหญ่",
-                min_value=0.8,
-                max_value=1.6,
-                value=float(st.session_state["cover_headline_scale"]),
-                step=0.05,
-                key="cov_h1_scale_slider",
-            )
-            if h1_scale_val != st.session_state["cover_headline_scale"]:
-                st.session_state["cover_headline_scale"] = h1_scale_val
-                st.session_state["ai_cover_png_bytes"] = None
-                st.session_state.pop("std_art_cache_key", None)
-                st.rerun()
-        with s_col2:
-            h2_scale_val = st.slider(
-                "ขนาดฟอนต์หัวข้อรอง",
-                min_value=0.8,
-                max_value=1.5,
-                value=float(st.session_state["cover_subheadline_scale"]),
-                step=0.05,
-                key="cov_h2_scale_slider",
-            )
-            if h2_scale_val != st.session_state["cover_subheadline_scale"]:
-                st.session_state["cover_subheadline_scale"] = h2_scale_val
-                st.session_state["ai_cover_png_bytes"] = None
-                st.session_state.pop("std_art_cache_key", None)
-                st.rerun()
-
-        st.divider()
-        st.markdown("#### ปรับข้อความบนปกโดยตรง (อัปเดตแล้วอยู่หน้าเดิม)")
         h1_edit = st.text_input("หัวข้อใหญ่บนปก", value=cover_plan.headline, key="cov_h1")
         h2_edit = st.text_input("หัวข้อรองบนปก", value=cover_plan.subheadline, key="cov_h2")
         b_edit = st.text_input("ข้อความป้ายเด่นบนปก", value=cover_plan.badge_text, key="cov_badge")
         if st.button("อัปเดตข้อความบนปก", key="cov_save_btn", use_container_width=True):
-            cover_plan.headline = h1_edit.strip() or cover_plan.headline
-            cover_plan.subheadline = h2_edit.strip() or cover_plan.subheadline
-            cover_plan.badge_text = b_edit.strip() or cover_plan.badge_text
-            cover_plan.source = "Custom Edited"
-            st.session_state["cover_plan"] = cover_plan
+            cover_plan.headline, cover_plan.subheadline, cover_plan.badge_text = h1_edit.strip() or cover_plan.headline, h2_edit.strip() or cover_plan.subheadline, b_edit.strip() or cover_plan.badge_text
             st.session_state["ai_cover_png_bytes"] = None
             st.session_state.pop("std_art_cache_key", None)
             st.rerun()
-
-        theme_note = st.text_input(
-            "พล็อตหรือธีมให้ Gemini ช่วยคิดข้อความปก + รายละเอียด TpT",
-            value="",
-            key="gemini_cover_note",
-        )
-        if st.button("✨ ให้ Gemini คิดข้อความปก + ชื่อเรื่อง + รายละเอียดมาตรฐาน", use_container_width=True):
+        if st.button("🤖 สร้างภาพหน้าปก (โหมดฟรี)", type="primary", use_container_width=True, key="gen_ai_cover_btn"):
             conn_now = st.session_state["gemini_conn_state"]
-            if not conn_now["connected"] and active_gemini_key:
-                ok, mdl, msg = test_and_cache_gemini_connection(active_gemini_key)
-                mdl = normalize_gemini_model(mdl)
-                st.session_state["gemini_conn_state"] = {
-                    "connected": ok,
-                    "api_key": active_gemini_key,
-                    "model": mdl,
-                    "message": msg,
-                }
-                conn_now = st.session_state["gemini_conn_state"]
-            with st.spinner("กำลังให้ Gemini ออกแบบข้อความบนปกและรายละเอียดมาตรฐาน..."):
-                new_cov, new_lst = generate_gemini_cover_and_listing(
-                    cfg=cfg,
-                    pages=pages_data,
-                    api_key=conn_now["api_key"] or active_gemini_key,
-                    model_name=normalize_gemini_model(conn_now["model"]),
-                    custom_theme_note=theme_note,
-                )
-                st.session_state["cover_plan"] = new_cov
-                st.session_state["listing_plan"] = new_lst
-                st.session_state["tpt_listing_meta"] = _analyze_tpt_listing_metadata(cfg, pages_data, new_lst)
-                st.session_state["ai_cover_png_bytes"] = None
-                st.session_state.pop("std_art_cache_key", None)
-                st.rerun()
+            gen_b, gen_msg = _generate_real_ai_cover_image(cfg, cover_plan, conn_now.get("api_key") or active_gemini_key, conn_now.get("model") or get_primary_model(), font_path=effective_font_path, logo_bytes=active_logo_bytes, print_mode=active_print_mode)
+            st.session_state["ai_cover_png_bytes"] = gen_b
+            st.session_state["ai_cover_msg"] = gen_msg
+            st.session_state.pop("std_art_cache_key", None)
+            st.rerun()
 
 elif selected_section == section_labels[1]:
-    st.session_state["current_section"] = section_labels[1]
-    st.markdown("### หน้าพรีวิวใบงาน 1 ใบ (เรนเดอร์เร็วทันใจเวลาเปลี่ยนฟอนต์ เปลี่ยนภาพ เปลี่ยนกรอบ)")
-    p1_c1, p1_c2, p1_c3, p1_c4 = st.columns([1.3, 1.2, 0.9, 1.0])
-
-    with p1_c1:
-        quick_font = st.selectbox(
-            "🔤 ฟอนต์ (15 แบบ TpT)",
-            combined_font_names,
-            index=combined_font_names.index(current_font_choice),
-            key="quick_1p_font",
-        )
-        if quick_font != st.session_state["active_font_choice"]:
-            st.session_state["active_font_choice"] = quick_font
-            _save_persisted_state({"active_font_choice": quick_font})
-            st.session_state.pop("std_art_cache_key", None)
-            st.rerun()
-
-    with p1_c2:
-        quick_frame = st.selectbox(
-            "🖼️ กรอบใบงาน",
-            list(FRAME_OPTIONS.keys()),
-            index=list(FRAME_OPTIONS.keys()).index(st.session_state["active_frame_choice"]),
-            key="quick_1p_frame",
-        )
-        if quick_frame != st.session_state["active_frame_choice"]:
-            st.session_state["active_frame_choice"] = quick_frame
-            st.session_state["frame_dropdown_main"] = quick_frame
-            _save_persisted_state({"active_frame_choice": quick_frame})
-            st.session_state.pop("std_art_cache_key", None)
-            st.rerun()
-
-    max_pg_len = max(1, len(pages_data))
-    default_pg_val = min(max_pg_len, max(1, int(st.session_state.get("quick_1p_num", 1))))
-    with p1_c3:
-        quick_pg_num = st.number_input(
-            "เลือกหน้า",
-            min_value=1,
-            max_value=max_pg_len,
-            value=default_pg_val,
-            key="quick_1p_num",
-        )
-    safe_pg_num = min(max_pg_len, max(1, int(quick_pg_num)))
-
-    with p1_c4:
-        st.write("")
-        if st.button("🖼️ สุ่มเปลี่ยนภาพหน้านี้", key="quick_1p_reimg_btn", use_container_width=True):
-            upd_pgs = copy.deepcopy(pages_data)
-            upd_pgs[safe_pg_num - 1] = rebind_page_to_categories(
-                upd_pgs[safe_pg_num - 1],
-                categories_map,
-                selected_categories,
-                seed_salt=random.SystemRandom().randint(10, 9999999),
-            )
-            st.session_state["std_pages_data"] = upd_pgs
-            st.session_state.pop("std_art_cache_key", None)
-            st.rerun()
-
-    single_cfg = _build_safe_config(
-        grade_level=cfg.grade_level,
-        subject=cfg.subject,
-        topic_choice=cfg.topic_choice,
-        custom_topic=cfg.custom_topic,
-        difficulty=cfg.difficulty,
-        selected_topics=cfg.selected_topics,
-        selected_categories=cfg.selected_categories,
-        total_pages=len(pages_data),
-        seed=cfg.seed,
-        variant_offset=int(getattr(cfg, "variant_offset", 0) or 0),
-        topic_order_mode=cfg.topic_order_mode,
-        include_answer_key=False,
-        frame_style=st.session_state["active_frame_choice"],
-        font_choice=st.session_state["active_font_choice"],
-    )
-    single_font_path = _resolve_font_override(st.session_state["active_font_choice"], custom_font_path, tpt_15_map)
-    one_pdf = render_pdf_from_pages(
-        pages_data,
-        single_cfg,
-        custom_font_path=single_font_path,
-        page_subset=[safe_pg_num],
-        include_answer_key=False,
-    )
-    one_png_list = _render_pdf_to_png_bytes_list(one_pdf, zoom=1.45, page_indices=[0])
+    safe_pg_num = st.number_input("เลือกหน้า", min_value=1, max_value=max(1, len(pages_data)), value=1, key="quick_1p_num")
+    one_pdf = render_pdf_from_pages(pages_data, cfg, custom_font_path=effective_font_path, page_subset=[int(safe_pg_num)], include_answer_key=False)
+    one_png_list = _render_pdf_to_png_bytes_list(one_pdf, zoom=1.45, page_indices=[0], print_mode=active_print_mode)
     if one_png_list:
-        st.image(
-            one_png_list[0][1],
-            caption=f"หน้า {safe_pg_num} • กรอบ: {st.session_state['active_frame_choice']} • ฟอนต์: {st.session_state['active_font_choice']}",
-            use_container_width=True,
-        )
+        st.image(one_png_list[0][1], use_container_width=True)
 
 elif selected_section == section_labels[2]:
-    st.session_state["current_section"] = section_labels[2]
     total_pdf_pages = len(pages_data) * (2 if include_answer_key else 1)
-    per_batch = 12
-    num_batches = max(1, math.ceil(total_pdf_pages / per_batch))
-    batch_idx = st.selectbox(
-        f"เลือกช่วงหน้าพรีวิว (ทั้งหมด {total_pdf_pages} หน้า)",
-        list(range(num_batches)),
-        format_func=lambda b: f"หน้า {b * per_batch + 1} – {min((b + 1) * per_batch, total_pdf_pages)}",
-    )
-
-    rendered_batch = _render_pdf_to_png_bytes_list(
-        full_pdf,
-        zoom=1.15,
-        page_indices=list(range(batch_idx * per_batch, min(total_pdf_pages, (batch_idx + 1) * per_batch))),
-    )
-    if rendered_batch:
-        view_cols = st.columns(3)
-        for col_i, (pdf_pg_num, png_b) in enumerate(rendered_batch):
-            lbl = f"ใบงาน หน้า {pdf_pg_num}" if pdf_pg_num <= len(pages_data) else f"เฉลย หน้า {pdf_pg_num - len(pages_data)}"
-            with view_cols[col_i % 3]:
-                st.image(_ensure_valid_image_bytes(png_b, fallback_title=lbl), caption=lbl, use_container_width=True)
-    else:
-        st.info("ดาวน์โหลดไฟล์ PDF เพื่อเปิดดูครบทุกหน้าครับ")
+    rendered_batch = _render_pdf_to_png_bytes_list(full_pdf, zoom=1.15, page_indices=list(range(min(12, total_pdf_pages))), print_mode=active_print_mode)
+    view_cols = st.columns(3)
+    for col_i, (pdf_pg_num, png_b) in enumerate(rendered_batch):
+        lbl = f"ใบงาน หน้า {pdf_pg_num}" if pdf_pg_num <= len(pages_data) else f"เฉลย หน้า {pdf_pg_num - len(pages_data)}"
+        view_cols[col_i % 3].image(png_b, caption=lbl, use_container_width=True)
 
 else:
-    st.session_state["current_section"] = section_labels[3]
-    st.caption(f"แหล่งข้อมูลปัจจุบัน: {getattr(listing_plan, 'source', 'Analyzed From Actual Pages')}")
-
-    if "tpt_listing_meta" not in st.session_state or not st.session_state.get("tpt_listing_meta"):
-        st.session_state["tpt_listing_meta"] = _analyze_tpt_listing_metadata(cfg, pages_data, listing_plan)
-    tpt_meta = st.session_state["tpt_listing_meta"]
-
-    c_tpt1, c_tpt2 = st.columns([2.2, 1.0])
-    with c_tpt1:
-        st.markdown("### 🏷️ Math Sub Areas (วิเคราะห์จากใบงานจริง • สูงสุด 3 หมวด)")
-    with c_tpt2:
-        if st.button("🔍 วิเคราะห์ใบงานใหม่ทั้งหมด", key="reanalyze_tpt_meta_btn", use_container_width=True):
-            re_meta = _analyze_tpt_listing_metadata(cfg, pages_data, None)
-            st.session_state["tpt_listing_meta"] = re_meta
-            listing_plan.title = re_meta["title"]
-            listing_plan.tags = re_meta["tags"]
-            listing_plan.description = re_meta["description"]
-            listing_plan.source = "Analyzed From Actual Pages"
-            st.session_state["listing_plan"] = listing_plan
-            st.session_state.pop("std_art_cache_key", None)
-            st.rerun()
-
-    default_subs = [s for s in tpt_meta.get("subject_areas", []) if s in TPT_MATH_SUB_AREAS][:3]
-    selected_subs = st.multiselect(
-        "Math Sub Areas (ตรงตามตัวเลือกหมวด Math บน TpT สูงสุด 3 หมวด)",
-        options=TPT_MATH_SUB_AREAS,
-        default=default_subs or ["Arithmetic"],
-        max_selections=3,
-        key="tpt_subject_areas_select",
-    )
-
-    for row in tpt_meta.get("analysis", {}).get("details", []):
-        st.caption(f"• **{row['subject']}**: {row['reason']}")
-
-    st.divider()
-    edited_title = st.text_input(
-        f"TpT Title (มาตรฐานสูงสุด 100 ตัวอักษร • ปัจจุบัน {len(listing_plan.title)}/100)",
-        value=listing_plan.title,
-        max_chars=100,
-        key="lst_title_in",
-    )
+    tpt_meta = st.session_state.get("tpt_listing_meta") or _analyze_tpt_listing_metadata(cfg, pages_data, listing_plan)
+    edited_title = st.text_input("TpT Title", value=listing_plan.title, max_chars=100, key="lst_title_in")
     edited_tags = st.text_area("TpT Tags", value=listing_plan.tags, height=80, key="lst_tags_in")
-    edited_desc = st.text_area("TpT Description", value=listing_plan.description, height=340, key="lst_desc_in")
-    if st.button("บันทึก Sub Areas, ชื่อเรื่อง & รายละเอียดนี้ลงไฟล์ ZIP", type="primary", key="lst_save_btn"):
-        clean_subs = list(selected_subs)[:3] if selected_subs else ["Arithmetic"]
-        listing_plan.title = edited_title.strip()[:100] or listing_plan.title
-        listing_plan.tags = edited_tags.strip() or listing_plan.tags
-        listing_plan.description = edited_desc.strip() or listing_plan.description
-        listing_plan.source = "Custom Edited"
-        tpt_meta["subject_areas"] = clean_subs
-        tpt_meta["title"] = listing_plan.title
-        tpt_meta["tags"] = listing_plan.tags
-        tpt_meta["description"] = listing_plan.description
-        st.session_state["listing_plan"] = listing_plan
-        st.session_state["tpt_listing_meta"] = tpt_meta
+    edited_desc = st.text_area("TpT Description", value=listing_plan.description, height=320, key="lst_desc_in")
+    if st.button("บันทึกลงไฟล์ ZIP", type="primary", key="lst_save_btn"):
+        listing_plan.title, listing_plan.tags, listing_plan.description = edited_title.strip()[:100], edited_tags.strip(), edited_desc.strip()
+        st.session_state["tpt_listing_meta"] = _analyze_tpt_listing_metadata(cfg, pages_data, listing_plan)
         st.session_state.pop("std_art_cache_key", None)
-        st.success(f"อัปเดต Math Sub Areas ({', '.join(clean_subs)}), ชื่อเรื่อง และรายละเอียดลงแพ็กเกจ ZIP เรียบร้อยแล้ว")
         st.rerun()
-
-# --- ส่วนแสดงผล TPT Subject Area, Title & Description ---
-tpt_meta = st.session_state.get("tpt_listing_meta")
-if tpt_meta:
-    st.markdown("### TPT Subject Area, Title & Description")
-    st.write("**Subject Areas (เลือกสูงสุด 3):**", ", ".join(tpt_meta["subject_areas"]))
-    for row in tpt_meta["analysis"]["details"]:
-        st.caption(f"- {row['subject']}: {row['reason']}")
-    st.text_input("TPT Title", value=tpt_meta["title"], key="tpt_title_out")
-    st.text_area("TPT Description", value=tpt_meta["description"], height=320, key="tpt_desc_out")
