@@ -8,9 +8,6 @@ import os
 import random
 import re
 import tempfile
-import urllib.error
-import urllib.parse
-import urllib.request
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -25,6 +22,11 @@ st.set_page_config(
 )
 
 import worksheet_generator as wg
+from gemini_config import (
+    get_model_candidates,
+    get_primary_model,
+    normalize_gemini_model,
+)
 from gemini_studio_qa import (
     LATEST_GEMINI_MODEL,
     CoverDesignPlan,
@@ -34,6 +36,7 @@ from gemini_studio_qa import (
     test_and_cache_gemini_connection,
     verify_worksheet_packet,
 )
+from github_image_manager import GitHubImageManager
 
 try:
     from google import genai
@@ -53,113 +56,6 @@ try:
 except Exception:
     letter = None
     rl_canvas = None
-
-
-class GitHubImageManager:
-    """จัดการไฟล์ภาพบน GitHub Repository ผ่าน GitHub Contents API (ใช้ urllib ในตัว Python)"""
-
-    def __init__(self, token: str, repo: str, branch: str = "main", base_folder: str = "assets/animals"):
-        self.token = (token or "").strip()
-        self.repo = (repo or "").strip()
-        self.branch = (branch or "main").strip()
-        self.base_folder = (base_folder or "").strip("/")
-        self.api_base = f"https://api.github.com/repos/{self.repo}/contents"
-
-    def _headers(self) -> dict[str, str]:
-        return {
-            "Authorization": f"Bearer {self.token}",
-            "Accept": "application/vnd.github+json",
-            "X-GitHub-Api-Version": "2022-11-28",
-            "Content-Type": "application/json",
-            "User-Agent": "HappyPaws-WorksheetStudio",
-        }
-
-    def _request_json(self, method: str, url: str, payload: dict | None = None):
-        data = json.dumps(payload).encode("utf-8") if payload is not None else None
-        req = urllib.request.Request(url, data=data, headers=self._headers(), method=method)
-        try:
-            with urllib.request.urlopen(req, timeout=25) as resp:
-                raw = resp.read().decode("utf-8")
-                return resp.status, (json.loads(raw) if raw else None)
-        except urllib.error.HTTPError as e:
-            if e.code == 404:
-                return 404, None
-            body = e.read().decode("utf-8", errors="replace")
-            raise RuntimeError(f"GitHub API error {e.code}: {body}") from e
-
-    def list_files(self, folder: str | None = None) -> list[dict]:
-        target_dir = (self.base_folder if folder is None else folder).strip("/")
-        base_url = f"{self.api_base}/{target_dir}" if target_dir else self.api_base
-        query = urllib.parse.urlencode({"ref": self.branch})
-        status, data = self._request_json("GET", f"{base_url}?{query}")
-        if status == 404 or not isinstance(data, list):
-            return []
-        return [item for item in data if item.get("type") == "file"]
-
-    def search_files(self, keyword: str, folder: str | None = None) -> list[dict]:
-        kw = (keyword or "").strip().lower()
-        files = self.list_files(folder)
-        if not kw:
-            return files
-        return [
-            f
-            for f in files
-            if kw in str(f.get("name", "")).lower() or kw in str(f.get("path", "")).lower()
-        ]
-
-    def _get_file_sha(self, file_path: str) -> str | None:
-        clean_path = file_path.strip("/")
-        query = urllib.parse.urlencode({"ref": self.branch})
-        status, data = self._request_json("GET", f"{self.api_base}/{clean_path}?{query}")
-        if status == 404 or not isinstance(data, dict):
-            return None
-        return data.get("sha")
-
-    def upload_file(
-        self,
-        filename: str,
-        file_bytes: bytes,
-        folder: str | None = None,
-        message: str | None = None,
-    ) -> dict:
-        target_dir = (self.base_folder if folder is None else folder).strip("/")
-        clean_name = filename.strip().lstrip("/")
-        path = f"{target_dir}/{clean_name}" if target_dir else clean_name
-        sha = self._get_file_sha(path)
-
-        payload: dict = {
-            "message": message or f"Upload/update image: {clean_name}",
-            "content": base64.b64encode(file_bytes).decode("utf-8"),
-            "branch": self.branch,
-        }
-        if sha:
-            payload["sha"] = sha
-
-        _, data = self._request_json("PUT", f"{self.api_base}/{path}", payload=payload)
-        return data or {}
-
-    def delete_file(self, file_path: str, message: str | None = None) -> bool:
-        clean_path = file_path.strip("/")
-        sha = self._get_file_sha(clean_path)
-        if not sha:
-            return False
-
-        payload = {
-            "message": message or f"Delete image: {clean_path}",
-            "sha": sha,
-            "branch": self.branch,
-        }
-        self._request_json("DELETE", f"{self.api_base}/{clean_path}", payload=payload)
-        return True
-
-    def delete_folder(self, folder: str | None = None) -> int:
-        files = self.list_files(folder)
-        deleted_count = 0
-        for f in files:
-            fpath = f.get("path")
-            if fpath and self.delete_file(fpath, message=f"Delete folder item: {fpath}"):
-                deleted_count += 1
-        return deleted_count
 
 
 def _wg(name: str, fallback=None):
@@ -1499,7 +1395,8 @@ def _generate_real_ai_cover_image(
     local_plan = copy.deepcopy(cover_plan)
     if custom_prompt and custom_prompt.strip():
         local_plan.subheadline = custom_prompt.strip()[:48]
-    local_plan.source = "Gemini Free Mode (3-Sheet + Happy Paws Learning)"
+    active_model = normalize_gemini_model(model_name or get_primary_model())
+    local_plan.source = f"Gemini Free Mode ({active_model} • 3-Sheet + Happy Paws Learning)"
 
     preview_list: list[tuple[int, bytes]] = []
     cur_art = st.session_state.get("std_artifacts")
@@ -1547,20 +1444,24 @@ def _ensure_valid_image_bytes(
 
 def _download_tpt_font_ttf(label: str, css_family: str) -> Path | None:
     try:
+        import requests
+
         safe_stem = re.sub(r"[^A-Za-z0-9_-]+", "_", label).strip("_") or "tpt_font"
         dest = FONT_CACHE_DIR / f"{safe_stem}.ttf"
         if dest.exists() and dest.stat().st_size > 8000:
             return dest
 
         css_url = f"https://fonts.googleapis.com/css2?family={css_family}&display=swap"
-        req = urllib.request.Request(
+        resp = requests.get(
             css_url,
             headers={
                 "User-Agent": "Mozilla/5.0 (Windows NT 6.1; WOW64; rv:40.0) Gecko/20100101 Firefox/40.0"
             },
+            timeout=8,
         )
-        with urllib.request.urlopen(req, timeout=8) as resp:
-            css_text = resp.read().decode("utf-8", errors="ignore")
+        if resp.status_code != 200:
+            return None
+        css_text = resp.text
 
         ttf_url = None
         for line in css_text.splitlines():
@@ -1576,9 +1477,10 @@ def _download_tpt_font_ttf(label: str, css_family: str) -> Path | None:
         if not ttf_url:
             return None
 
-        f_req = urllib.request.Request(ttf_url, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(f_req, timeout=10) as f_resp:
-            content = f_resp.read()
+        f_resp = requests.get(ttf_url, headers={"User-Agent": "Mozilla/5.0"}, timeout=10)
+        if f_resp.status_code != 200:
+            return None
+        content = f_resp.content
         if len(content) > 8000:
             dest.write_bytes(content)
             return dest
@@ -1680,7 +1582,20 @@ def _get_github_manager(folder: str = "assets/animals") -> GitHubImageManager | 
     branch = _get_secret("GITHUB_BRANCH", "main").strip() or "main"
     if not token or not repo:
         return None
-    return GitHubImageManager(token=token, repo=repo, branch=branch, base_folder=folder)
+    mgr = GitHubImageManager(token=token, repo=repo, branch=branch)
+    mgr.base_folder = (folder or "").strip("/")
+    return mgr
+
+
+def _gh_folder_path(mgr: GitHubImageManager, folder: str | None = None) -> str:
+    target = getattr(mgr, "base_folder", "") if folder is None else folder
+    return str(target or "").strip("/")
+
+
+def _gh_join_path(folder: str, filename: str) -> str:
+    clean_folder = str(folder or "").strip("/")
+    clean_name = str(filename or "").strip().lstrip("/")
+    return f"{clean_folder}/{clean_name}" if clean_folder else clean_name
 
 
 def _build_safe_config(**kwargs):
@@ -2070,9 +1985,9 @@ def _build_standard_artifacts(
 persisted_init = _load_persisted_state()
 secret_gemini_key = _get_secret("GEMINI_API_KEY", "").strip()
 saved_gemini_key = str(persisted_init.get("gemini_api_key") or "").strip()
-saved_gemini_model = str(persisted_init.get("gemini_model") or LATEST_GEMINI_MODEL).strip()
-if "2.5" in saved_gemini_model:
-    saved_gemini_model = LATEST_GEMINI_MODEL
+saved_gemini_model = normalize_gemini_model(
+    str(persisted_init.get("gemini_model") or get_primary_model() or LATEST_GEMINI_MODEL).strip()
+)
 saved_gemini_ok = bool(persisted_init.get("gemini_connected") and (saved_gemini_key or secret_gemini_key))
 
 if "std_seed_val" not in st.session_state:
@@ -2146,6 +2061,7 @@ with st.sidebar:
 
     if active_gemini_key and (not conn_state["connected"] or conn_state["api_key"] != active_gemini_key):
         ok, mdl, msg = test_and_cache_gemini_connection(active_gemini_key)
+        mdl = normalize_gemini_model(mdl)
         st.session_state["gemini_conn_state"] = {
             "connected": ok,
             "api_key": active_gemini_key,
@@ -2169,6 +2085,7 @@ with st.sidebar:
     with c_conn2:
         if st.button("รีเช็ก", key="recheck_gemini_btn"):
             ok, mdl, msg = test_and_cache_gemini_connection(active_gemini_key)
+            mdl = normalize_gemini_model(mdl)
             st.session_state["gemini_conn_state"] = {
                 "connected": ok,
                 "api_key": active_gemini_key,
@@ -2596,14 +2513,19 @@ with col_a4:
         )
         if st.button("✨ ให้ Gemini คิดหัวข้อและโจทย์หน้านี้ใหม่", key="ai_free_math_btn"):
             conn_now = st.session_state.get("gemini_conn_state", {})
-            ai_pack = generate_creative_math_pack_with_gemini(
-                grade_level=cfg.grade_level,
-                difficulty=cfg.difficulty,
-                api_key=conn_now.get("api_key") or active_gemini_key,
-                model_name=conn_now.get("model") or LATEST_GEMINI_MODEL,
-                theme_prompt=ai_math_prompt,
-                num_problems=10,
-            )
+            model_candidates = get_model_candidates(conn_now.get("model") or LATEST_GEMINI_MODEL)
+            ai_pack = None
+            for cand_model in model_candidates:
+                ai_pack = generate_creative_math_pack_with_gemini(
+                    grade_level=cfg.grade_level,
+                    difficulty=cfg.difficulty,
+                    api_key=conn_now.get("api_key") or active_gemini_key,
+                    model_name=cand_model,
+                    theme_prompt=ai_math_prompt,
+                    num_problems=10,
+                )
+                if ai_pack:
+                    break
             if ai_pack and current_pg:
                 updated_list = copy.deepcopy(pages_data)
                 target_p = updated_list[int(p_target) - 1]
@@ -2829,7 +2751,8 @@ with st.expander("📁 จัดการรูปภาพบน GitHub (ยื
     if gh_mgr is None:
         st.warning("ยังไม่ได้ตั้งค่า `GITHUB_TOKEN` หรือ `GITHUB_REPO` ใน Secrets / Environment ของแอปครับ")
     else:
-        st.caption(f"Repo: `{gh_mgr.repo}` | Branch: `{gh_mgr.branch}` | Folder: `{gh_mgr.base_folder or '(root)'}`")
+        gh_active_folder = _gh_folder_path(gh_mgr)
+        st.caption(f"Repo: `{gh_mgr.repo}` | Branch: `{gh_mgr.branch}` | Folder: `{gh_active_folder or '(root)'}`")
 
         st.markdown("#### 1. อัปโหลดรูปภาพขึ้น GitHub (ต้องติ๊กยืนยันก่อน)")
         gh_up_files = st.file_uploader(
@@ -2845,7 +2768,14 @@ with st.expander("📁 จัดการรูปภาพบน GitHub (ยื
             if st.button("ยืนยันและอัปโหลดขึ้น GitHub", disabled=not gh_confirm_up, key="gh_confirm_upload_btn"):
                 try:
                     for uf in gh_up_files:
-                        gh_mgr.upload_file(uf.name, uf.getvalue(), folder=gh_mgr.base_folder)
+                        target_path = _gh_join_path(gh_active_folder, uf.name)
+                        res_up = gh_mgr.upload_bytes(
+                            target_path,
+                            uf.getvalue(),
+                            commit_message=f"Upload/update image: {uf.name}",
+                        )
+                        if not res_up.get("ok"):
+                            raise RuntimeError(res_up.get("error") or "อัปโหลดไม่สำเร็จ")
                     st.session_state["gh_manage_msg"] = f"อัปโหลดไฟล์ขึ้น GitHub สำเร็จ {len(gh_up_files)} ไฟล์"
                     st.rerun()
                 except Exception as e:
@@ -2855,7 +2785,17 @@ with st.expander("📁 จัดการรูปภาพบน GitHub (ยื
         st.markdown("#### 2. ค้นหาและลบภาพเดี่ยวบน GitHub")
         gh_kw = st.text_input("ค้นหาชื่อไฟล์หรือชื่อสัตว์", value="", placeholder="เช่น bunny, panda, fox", key="gh_search_kw")
         try:
-            gh_matches = gh_mgr.search_files(gh_kw, folder=gh_mgr.base_folder)
+            gh_all = gh_mgr.list_files(gh_active_folder)
+            kw_low = (gh_kw or "").strip().lower()
+            gh_matches = (
+                [
+                    f
+                    for f in gh_all
+                    if kw_low in str(f.get("name", "")).lower() or kw_low in str(f.get("path", "")).lower()
+                ]
+                if kw_low
+                else gh_all
+            )
             if not gh_matches:
                 st.info("ไม่พบไฟล์ในโฟลเดอร์นี้")
             for f_item in gh_matches:
@@ -2865,7 +2805,12 @@ with st.expander("📁 จัดการรูปภาพบน GitHub (ยื
                 with gc2:
                     if st.button("ลบภาพนี้", key=f"gh_del_item_{f_item['sha']}"):
                         try:
-                            gh_mgr.delete_file(f_item["path"])
+                            res_del = gh_mgr.delete_file(
+                                f_item["path"],
+                                commit_message=f"Delete image: {f_item['name']}",
+                            )
+                            if not res_del.get("ok"):
+                                raise RuntimeError(res_del.get("error") or "ลบภาพไม่สำเร็จ")
                             st.session_state["gh_manage_msg"] = f"ลบภาพ `{f_item['name']}` บน GitHub แล้ว"
                             st.rerun()
                         except Exception as e:
@@ -2876,13 +2821,20 @@ with st.expander("📁 จัดการรูปภาพบน GitHub (ยื
         st.divider()
         st.markdown("#### 3. ลบทั้งโฟลเดอร์บน GitHub")
         gh_confirm_del_folder = st.checkbox(
-            f"ยืนยันว่าต้องการลบไฟล์ทั้งหมดในโฟลเดอร์ `{gh_mgr.base_folder or '(root)'}`",
+            f"ยืนยันว่าต้องการลบไฟล์ทั้งหมดในโฟลเดอร์ `{gh_active_folder or '(root)'}`",
             key="gh_confirm_del_folder_chk",
         )
         if st.button("ลบทั้งโฟลเดอร์", disabled=not gh_confirm_del_folder, key="gh_confirm_del_folder_btn"):
             try:
-                removed_n = gh_mgr.delete_folder(folder=gh_mgr.base_folder)
-                st.session_state["gh_manage_msg"] = f"ลบไฟล์ในโฟลเดอร์ `{gh_mgr.base_folder or '(root)'}` แล้ว {removed_n} ไฟล์"
+                folder_files = gh_mgr.list_files(gh_active_folder)
+                removed_n = 0
+                for f_item in folder_files:
+                    fpath = f_item.get("path")
+                    if fpath:
+                        res_del = gh_mgr.delete_file(fpath, commit_message=f"Delete folder item: {fpath}")
+                        if res_del.get("ok"):
+                            removed_n += 1
+                st.session_state["gh_manage_msg"] = f"ลบไฟล์ในโฟลเดอร์ `{gh_active_folder or '(root)'}` แล้ว {removed_n} ไฟล์"
                 st.rerun()
             except Exception as e:
                 st.error(f"ลบโฟลเดอร์ไม่สำเร็จ: {e}")
@@ -2964,7 +2916,7 @@ if selected_section == section_labels[0]:
                         cfg=cfg,
                         cover_plan=cover_plan,
                         api_key=conn_now.get("api_key") or active_gemini_key,
-                        model_name=conn_now.get("model") or LATEST_GEMINI_MODEL,
+                        model_name=conn_now.get("model") or get_primary_model(),
                         custom_prompt=ai_cov_prompt,
                         font_path=effective_font_path,
                         logo_bytes=active_logo_bytes,
@@ -3038,6 +2990,7 @@ if selected_section == section_labels[0]:
             conn_now = st.session_state["gemini_conn_state"]
             if not conn_now["connected"] and active_gemini_key:
                 ok, mdl, msg = test_and_cache_gemini_connection(active_gemini_key)
+                mdl = normalize_gemini_model(mdl)
                 st.session_state["gemini_conn_state"] = {
                     "connected": ok,
                     "api_key": active_gemini_key,
@@ -3050,7 +3003,7 @@ if selected_section == section_labels[0]:
                     cfg=cfg,
                     pages=pages_data,
                     api_key=conn_now["api_key"] or active_gemini_key,
-                    model_name=conn_now["model"],
+                    model_name=normalize_gemini_model(conn_now["model"]),
                     custom_theme_note=theme_note,
                 )
                 st.session_state["cover_plan"] = new_cov
